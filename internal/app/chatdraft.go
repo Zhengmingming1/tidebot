@@ -89,7 +89,8 @@ func (st *chatDraftState) pick(skillID string) (int, error) {
 	return -1, webui.ErrChatDraftNone
 }
 
-// chatDraftMu serializes draft changes (start, save, adopt, discard).
+// chatDraftMu serializes draft changes (start, save, adopt, discard) with
+// each other, with deleting a session and with a turn starting.
 var chatDraftMu sync.Mutex
 
 func (a *App) chatSessionDir(sid string) string {
@@ -242,8 +243,14 @@ func (a *App) draftSessionIdle(ctx context.Context, sid string) (chatRow, error)
 	if c.Status == "running" {
 		return c, webui.ErrChatSessionBusy
 	}
+	if chatDraftIdleHook != nil {
+		chatDraftIdleHook()
+	}
 	return c, nil
 }
+
+// chatDraftIdleHook runs after a draft change found its session idle (tests).
+var chatDraftIdleHook func()
 
 // ChatDraft is the session's drafts as the page shows them.
 func (a *App) ChatDraft(ctx context.Context, sid string) (webui.ChatDraft, error) {

@@ -633,9 +633,15 @@ func (a *App) SendChatTurn(ctx context.Context, sid, message string) (webui.Chat
 	if _, err := a.ResolveProfile(c.Provider); err != nil {
 		return webui.ChatTurnStarted{}, err
 	}
-	// an untitled session (a blank one) is named after its first message
+	// an untitled session (a blank one) is named after its first message.
+	// Draft changes check that the session is idle and then change the draft
+	// under chatDraftMu: taking it here keeps a turn from starting (and staging
+	// a draft) between that check and the change, e.g. from a discard that is
+	// removing the folder the turn would load and --add-dir.
+	chatDraftMu.Lock()
 	res, err := a.DB.ExecContext(ctx, `UPDATE chat_sessions SET status='running', updated_at=?, title=CASE WHEN title='' THEN ? ELSE title END WHERE id=? AND status='idle' AND bindings_json=?`,
 		chatNow(), textclip.Ellipsis(strings.Join(strings.Fields(message), " "), chatTitleMax), sid, c.bindingsRaw)
+	chatDraftMu.Unlock()
 	if err != nil {
 		return webui.ChatTurnStarted{}, err
 	}
