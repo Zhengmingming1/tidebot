@@ -110,15 +110,20 @@ func TestChatSessionListSince(t *testing.T) {
 		}
 	}
 	// any change in what the column shows is a new fingerprint
-	for name, edit := range map[string]func(){
-		"status":  func() { base.list[1].Status = "idle" },
-		"turns":   func() { base.list[1].Turns = 1 },
-		"cost":    func() { base.list[0].CostUSD = 0.75 },
-		"title":   func() { base.list[0].Title = "renamed" },
-		"new":     func() { base.list = append([]ChatSession{{ID: "chat_c", Status: "idle"}}, base.list...) },
-		"deleted": func() { base.list = base.list[1:] },
+	// in this order (a slice, not a map): later edits index the list the earlier ones left
+	for _, e := range []struct {
+		name string
+		edit func()
+	}{
+		{"status", func() { base.list[1].Status = "idle" }},
+		{"turns", func() { base.list[1].Turns = 1 }},
+		{"cost", func() { base.list[0].CostUSD = 0.75 }},
+		{"title", func() { base.list[0].Title = "renamed" }},
+		{"new", func() { base.list = append([]ChatSession{{ID: "chat_c", Status: "idle"}}, base.list...) }},
+		{"deleted", func() { base.list = base.list[1:] }},
 	} {
-		edit()
+		name := e.name
+		e.edit()
 		rr, out = listGet(t, c, "/api/chat-sessions?limit=200&bindings=0&since="+sig)
 		if out["unchanged"] != nil || out["sessions"] == nil {
 			t.Fatalf("%s: change not seen: %s", name, rr.Body)

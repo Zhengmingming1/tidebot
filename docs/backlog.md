@@ -8374,7 +8374,7 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - **测试**：新增 `TestChatSessionListSince`（不带 `bindings=0` 是完整列表、无 sig、标题 JSON 转义；`bindings=0` 走摘要接口、`bindings` 为 `[]`；同一指纹回 `{unchanged}` 且 `no-store`、≤64 字节；过期 / 伪造 / 截断的指纹回完整列表；状态、轮数、花费、标题、新建、删除都换指纹；只改绑定不换；没有摘要接口时退回并清空绑定；空列表 `[]`；错误码照旧）、`TestChatListSinceUI`（node 下跑 `csListPath` / `csListFrom`：首次不带 since、之后带转义后的 sig、未变复用同一数组、旧服务端无 sig 不带 since、失败为空）、`TestListChatSessionSummaries`（除绑定外与完整列表逐字段相同、`limit` 生效）、`BenchmarkChatSessionListJSON200`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
 - **截图**：`/workspace/tidebot-shots/2026-11-29-2000-chat-list-since-zh-CN-graphite.png`（1024×655，石墨，zh-CN，200 个会话的历史列，切换 12 次无脚本错误；外观不变）。
 
-**心得**：指纹直接取「将要发出的那份 JSON」，比另写一条只读部分列的指纹查询更稳：以后列表多一个字段也不会忘了算进去；代价是仍要组出列表，但省下的是传输、解析和绑定名称查询。
+**心得**：指纹直接取「将要发出的那份 JSON」，比另写一条只读部分列的指纹查询更稳：以后列表多一个字段也不会忘了算进去；代价是仍要组出列表，但省下的是传输、解析和绑定名称查询。推送后 CI 的 ubuntu 1.26 一格挂在新测试上：按顺序依赖的改动写成了 map，遍历顺序随机，本机和其他三格碰巧过了；改成切片后本机 `-count 30` 通过。有先后依赖的表驱动用例一律用切片。
 
 **参考**：open-webui/open-webui `backend/open_webui/models/chats.py`（`ChatTitleIdResponse`：侧栏的会话列表只返回 id / 标题 / 时间等少量字段，完整会话另取）；只借思路，不抄代码。
 
