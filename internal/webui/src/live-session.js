@@ -192,9 +192,11 @@
     if (!st || typeof st.rev !== "string") return;
     var prev = evs.st;
     evs.st = st; evs.at = Date.now();
-    if (!prev || !state.csrf) return; // the page loaded these itself just now
+    if (!state.csrf) return;
+    if (!prev) { csListPoke(false); return; } // the page loaded the rest itself just now
     if (st.notif !== prev.notif) api("/api/notifications/center", { fresh: true }).then(noteNotifs).catch(function () {});
     if (st.busy !== prev.busy) { cc.at = 0; loadCC(false); }
+    if (st.busy !== prev.busy || st.rev !== prev.rev) csListPoke(st.busy !== prev.busy); // 会话 history column
   }
   function evsDown() { evs.st = null; evs.at = 0; }
   function evsOpen() {

@@ -1,0 +1,122 @@
+package webui
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestChatListLive runs the 会话 history column's refresh under node: a poke from the event
+// stream asks with since=<sig>, {unchanged} touches nothing, a changed list replaces only the
+// rows whose HTML moved (others are the same nodes, reordered), drops deleted rows, keeps the
+// active row and focus, and an unmatched {unchanged} forgets the sig. rev pokes wait out the
+// gap; busy pokes go at once; a poke while a request is out runs once after it.
+func TestChatListLive(t *testing.T) {
+	b, err := os.ReadFile("src/chat-page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(b), "\r\n", "\n")
+	start := strings.Index(src, "  var csListLast = null;")
+	end := strings.Index(src, "  function renderChat(")
+	if start < 0 || end < start {
+		t.Fatal("list section not found")
+	}
+	if !strings.Contains(src, `$$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });`) {
+		t.Fatal("renderChat doesn't tag the first rows with their HTML")
+	}
+	if strings.Contains(src[start:end], "\n  setInterval(") || !strings.Contains(src, "if (list.length) csListTimer();") {
+		t.Fatal("the fallback check must start with the page, not when the script loads")
+	}
+	live, err := os.ReadFile("src/live-session.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(live), "csListPoke(st.busy !== prev.busy)") || !strings.Contains(string(live), "if (!prev) { csListPoke(false); return; }") {
+		t.Fatal("evsApply doesn't poke the history column")
+	}
+	if !strings.Contains(appJS(t), "function csListPatch(nav, list)") {
+		t.Fatal("bundle lacks csListPatch")
+	}
+	runNode(t, `
+function El(html) { this.outerHTML = html; this.parent = null; var m = /data-cs="([^"]*)"/.exec(html); this.cs = m ? m[1] : ""; this.cls = /class="([^"]*)"/.exec(html)[1].split(" "); }
+El.prototype.getAttribute = function (k) { return k === "data-cs" ? this.cs : null; };
+El.prototype.remove = function () { if (this.parent) { var k = this.parent.children; k.splice(k.indexOf(this), 1); this.parent = null; } };
+El.prototype.focus = function () { document.activeElement = this; };
+var nav = { children: [], contains: function (e) { return !!e && e.parent === nav; },
+  insertBefore: function (el, ref) { el.remove(); var i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, el); el.parent = nav; } };
+var document = { hidden: false, activeElement: null, contains: function (n) { return n === nav && mounted; },
+  createElement: function () { var d = {}; Object.defineProperty(d, "innerHTML", { set: function (h) { d.firstChild = new El(h); } }); return d; } };
+var mounted = true;
+function has(el, sel) {
+  if (sel === ".cs-item") return el.cls.indexOf("cs-item") >= 0;
+  if (sel === ".cs-item.active") return el.cls.indexOf("cs-item") >= 0 && el.cls.indexOf("active") >= 0;
+  if (sel === ".cs-none") return el.cls.indexOf("cs-none") >= 0;
+  var m = /^\[data-cs="(.*)"\]$/.exec(sel); return !!m && el.cs === m[1];
+}
+function $(sel, root) { if (sel === "#cs-list") return mounted ? nav : null; return nav.children.filter(function (e) { return has(e, sel); })[0] || null; }
+function $$(sel) { return nav.children.filter(function (e) { return has(e, sel); }); }
+function enc(s) { return encodeURIComponent(s); }
+function evsLive() { return true; }
+var state = { csrf: "x" };
+var timers = [];
+function setTimeout(f, ms) { var t = { f: f, ms: ms }; timers.push(t); return t; }
+function clearTimeout(t) { if (t) t.off = true; }
+function setInterval() {}
+function csItemHtml(s, cur) { return '<a class="cs-item' + (s.id === cur ? " active" : "") + '" data-cs="' + s.id + '">' + s.title + "·" + s.status + "</a>"; }
+var calls = [], replies = [];
+function api(p) { calls.push(p); var r = replies.shift(); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); }
+`+src[start:end]+`
+var bad = [];
+function ok(c, m) { if (!c) bad.push(m); }
+function row(id, title, status) { return { id: id, title: title, status: status || "idle" }; }
+function mount(list, cur) { nav.children = []; list.forEach(function (x) { var e = new El(csItemHtml(x, cur)); e._h = e.outerHTML; nav.insertBefore(e, null); }); }
+function due() { var t = timers.filter(function (x) { return !x.off && !x.done; }); t.forEach(function (x) { x.done = true; }); return t; }
+var tick = function () { return new Promise(function (r) { setImmediate(r); }); };
+(async function () {
+  var A = row("ses_a", "A"), B = row("ses_b", "B"), C = row("ses_c", "C");
+  csListFrom({ sessions: [A, B, C], sig: "s1" });
+  mount([A, B, C], "ses_b");
+  var a0 = nav.children[0], b0 = nav.children[1], c0 = nav.children[2];
+  b0.focus();
+  // no change: one 52 B ask, nothing touched
+  replies.push({ unchanged: true, sig: "s1" });
+  csListPoke(true); var t = due(); ok(t.length === 1 && t[0].ms === 0, "busy poke not at once"); t[0].f(); await tick(); await tick();
+  ok(calls[0] === "/api/chat-sessions?limit=200&bindings=0&since=s1", "since " + calls[0]);
+  ok(nav.children[0] === a0 && nav.children[1] === b0 && nav.children[2] === c0, "unchanged touched rows");
+  // C starts answering in another tab and moves to the top; A is deleted; D is new
+  var C2 = row("ses_c", "C", "running"), D = row("ses_d", "D");
+  replies.push({ sessions: [C2, D, B], sig: "s2" });
+  csListPoke(true); due()[0].f(); await tick(); await tick();
+  var ids = nav.children.map(function (e) { return e.cs; }).join();
+  ok(ids === "ses_c,ses_d,ses_b", "order " + ids);
+  ok(nav.children[2] === b0, "unchanged row B replaced");
+  ok(nav.children[0] !== c0 && /running/.test(nav.children[0].outerHTML), "changed row C not redrawn");
+  ok(a0.parent === null, "deleted row A left");
+  ok(/active/.test(b0.outerHTML) && document.activeElement === b0, "active / focus lost");
+  ok(calls[1] === "/api/chat-sessions?limit=200&bindings=0&since=s1" && csListPath().indexOf("since=s2") > 0, "sig not advanced " + csListPath());
+  // rev pokes wait out the gap after the last ask and don't stack
+  csListPoke(false); csListPoke(false); t = due();
+  ok(t.length === 1 && t[0].ms > 2000 && t[0].ms <= 3000, "rev poke gap " + (t[0] && t[0].ms));
+  // a busy poke during a rev wait goes at once
+  csListPoke(false); csListPoke(true); t = due();
+  ok(t.length === 1 && t[0].ms === 0, "busy poke didn't jump the wait");
+  // a poke while asking runs once afterwards
+  var hold; replies.push(new Promise(function (r) { hold = r; }));
+  t[0].f(); csListPoke(true); csListPoke(false);
+  ok(due().length === 0, "poked while busy");
+  hold({ unchanged: true, sig: "s2" }); await tick(); await tick(); await tick();
+  t = due(); ok(t.length === 1, "no follow-up after busy " + t.length);
+  // an {unchanged} with another sig: rows stay, sig forgotten (full list next time)
+  replies.push({ unchanged: true, sig: "zz" }); t[0].f(); await tick(); await tick();
+  ok(nav.children.length === 3 && csListPath().indexOf("since") < 0, "unmatched unchanged");
+  // a failed ask or an empty list leaves the column alone
+  replies.push(new Error("down")); csListPoke(true); due()[0].f(); await tick(); await tick();
+  replies.push({ sessions: [], sig: "s3" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.length === 3, "empty / failed list cleared the column");
+  // off the page: no ask
+  mounted = false; var n = calls.length; csListPoke(true); ok(due().length === 0 && calls.length === n, "asked off the page");
+  if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+})();
+`, nil)
+}

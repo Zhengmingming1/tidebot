@@ -277,7 +277,7 @@ function grant(){
 function ES(url){ this.url=url; this.readyState=1; sources.push(this); }
 ES.prototype.close = function(){ this.readyState=2; this.closed=true; };
 function tab(name){
-  var c = { name:name, calls:[], ccLoads:0 };
+  var c = { name:name, calls:[], ccLoads:0, pokes:[] };
   c.ctx = vm.createContext({
     window: { EventSource: ES, BroadcastChannel: BC }, EventSource: ES, BroadcastChannel: BC,
     navigator: { locks: locks }, document: { hidden:false, addEventListener: function(){} },
@@ -286,6 +286,7 @@ function tab(name){
     state: { csrf: "x" }, cc: { at: 5 }, Promise: Promise, JSON: JSON, Math: Math, Date: Date,
     api: function(p, o){ c.calls.push(p + (o && o.fresh ? "!" : "")); return Promise.resolve({}); },
     noteNotifs: function(){}, loadCC: function(){ c.ccLoads++; c.ctxCCat = c.ctx.cc.at; },
+    csListPoke: function(now){ c.pokes.push(now); },
   });
   vm.runInContext(SECTION, c.ctx);
   c.run = function(code){ return vm.runInContext(code, c.ctx); };
@@ -303,13 +304,19 @@ var bad = [];
   es.onmessage({ data: JSON.stringify({ rev:"1.1", notif:"n1", busy:"0" }) });
   if (!a.run("evsLive()") || !b.run("evsLive()")) bad.push("not live after first message");
   if (a.calls.length || b.calls.length || a.ccLoads || b.ccLoads) bad.push("first message refreshed");
+  // the 会话 history column: one check on (re)connect, then rev = throttled, busy = at once
+  if (a.pokes.join() !== "false" || b.pokes.join() !== "false") bad.push("connect poke " + a.pokes + " / " + b.pokes);
+  es.onmessage({ data: JSON.stringify({ rev:"1.1", notif:"n1", busy:"0" }) });
+  if (a.pokes.length !== 1) bad.push("same state poked " + a.pokes);
   es.onmessage({ data: JSON.stringify({ rev:"2.1", notif:"n1", busy:"0" }) });
+  if (a.pokes.join() !== "false,false" || b.pokes.join() !== "false,false") bad.push("rev poke " + a.pokes + " / " + b.pokes);
   if (a.calls.length || b.calls.length) bad.push("rev alone refreshed the bell");
   if (b.run("evs.st.rev") !== "2.1") bad.push("follower rev");
   es.onmessage({ data: JSON.stringify({ rev:"3.1", notif:"n2", busy:"0" }) });
   if (a.calls.join() !== "/api/notifications/center!" || b.calls.join() !== "/api/notifications/center!") bad.push("bell: " + a.calls + " / " + b.calls);
   es.onmessage({ data: JSON.stringify({ rev:"4.1", notif:"n2", busy:"1" }) });
   if (a.ccLoads !== 1 || b.ccLoads !== 1 || a.ctxCCat !== 0) bad.push("status refresh " + a.ccLoads + " " + b.ccLoads + " " + a.ctxCCat);
+  if (a.pokes[a.pokes.length-1] !== true || b.pokes[b.pokes.length-1] !== true) bad.push("busy poke not at once " + a.pokes);
   es.onmessage({ data: "not json" });
   // refused for good: both tabs fall back to polling, the leader retries after 1 s, then 2 s
   es.readyState = 2; es.onerror();

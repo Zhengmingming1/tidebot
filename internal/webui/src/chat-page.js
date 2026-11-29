@@ -97,11 +97,71 @@
     csListLast = r && r.sig && r.sessions ? { sig: r.sig, list: list } : null;
     return list;
   }
+  // The history column follows the other sessions too (one answering in another tab, a
+  // turn finishing, a session made or deleted elsewhere). The event stream already says
+  // when runs start or stop (busy) and when anything was written (rev): busy asks at once,
+  // rev at most every CS_LIST_GAP_MS, and without the stream a CS_LIST_POLL_MS check does
+  // it while the page is visible. Each ask sends since=<sig>, so a list that didn't move
+  // costs a 52 B {unchanged}; a list that moved patches only the rows whose HTML changed and
+  // moves the rest into order (no redraw, focus and scroll kept); a stream that (re)connects
+  // checks once, since changes may have been missed while it was down. Idea:
+  // open-webui/open-webui src/lib/components/layout/Sidebar.svelte (chatActiveEventHandler
+  // marks rows from socket "chat:active" / "chat:list" events, refreshChatRows on reconnect,
+  // while the open chat keeps its own state); only the idea, not the code.
+  var CS_LIST_GAP_MS = 3000, CS_LIST_POLL_MS = 15000;
+  var csListWatch = { at: 0, t: null, busy: false, again: false, iv: null };
+  function csListPoke(now) {
+    if (!$("#cs-list")) return;
+    if (csListWatch.busy) { csListWatch.again = true; return; }
+    var wait = now ? 0 : Math.max(0, csListWatch.at + CS_LIST_GAP_MS - Date.now());
+    if (csListWatch.t && !now) return; // already due
+    clearTimeout(csListWatch.t);
+    csListWatch.t = setTimeout(function () { csListWatch.t = null; csListRefresh(); }, wait);
+  }
+  function csListRefresh() {
+    var nav = $("#cs-list");
+    if (!nav || csListWatch.busy || document.hidden) return Promise.resolve();
+    csListWatch.busy = true; csListWatch.at = Date.now();
+    var keep = csListLast;
+    return api(csListPath(), { fresh: true }).then(function (r) {
+      if (r && r.unchanged && keep && r.sig === keep.sig) return;
+      var list = csListFrom(r); // an {unchanged} we can't match drops the sig: full list next time
+      if (!r || !Array.isArray(r.sessions) || !document.contains(nav)) return;
+      csListPatch(nav, list);
+    }).catch(function () {}).then(function () {
+      csListWatch.busy = false;
+      if (csListWatch.again) { csListWatch.again = false; csListPoke(false); }
+    });
+  }
+  function csListPatch(nav, list) {
+    if (!list.length) return; // emptied elsewhere: the next visit shows the empty page
+    var act = $(".cs-item.active", nav), cur = act ? act.getAttribute("data-cs") : "";
+    var a = document.activeElement, focus = a && nav.contains(a) ? a.getAttribute("data-cs") : null;
+    var kids = $$(".cs-item", nav), old = {}, keep = new Set(), out = [];
+    kids.forEach(function (el) { old[el.getAttribute("data-cs")] = el; });
+    list.forEach(function (x) {
+      var html = csItemHtml(x, cur), el = old[x.id];
+      if (!el || (el._h !== html && el.outerHTML !== html)) {
+        var tmp = document.createElement("div"); tmp.innerHTML = html; el = tmp.firstChild;
+      }
+      el._h = html; keep.add(el); out.push(el);
+    });
+    var none = $(".cs-none", nav); if (none) none.remove();
+    kids.forEach(function (el) { if (!keep.has(el)) el.remove(); });
+    out.forEach(function (el, i) { if (nav.children[i] !== el) nav.insertBefore(el, nav.children[i] || null); });
+    if (focus) { var f = $('[data-cs="' + focus + '"]', nav); if (f && f !== document.activeElement) f.focus({ preventScroll: true }); }
+  }
+  function csListTimer() { // started by the first 会话 page, then idles off it
+    if (csListWatch.iv) return;
+    csListWatch.iv = setInterval(function () { if (state.csrf && !document.hidden && !evsLive() && $("#cs-list")) csListRefresh(); }, CS_LIST_POLL_MS);
+  }
   function renderChat(id) {
     if (id && !CS_ID.test(id)) id = "";
     return Promise.all([api(csListPath(), { fresh: true }), id ? api("/api/chat-sessions/" + enc(id) + "?caps=1&drafts=1", { fresh: true }) : null]).then(function (r) {
       var list = csListFrom(r[0]), s = r[1];
       mount(csPageHtml(list, s), "chat", s ? [[T("nav.chat"), "#/chat"], [csTitle(s)]] : [[T("nav.chat")]]);
+      $$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });
+      if (list.length) csListTimer();
       var sec = $("#rc"), thread = $("#rc-thread", sec), stick = true;
       thread.addEventListener("scroll", function () { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 32; }, { passive: true });
       var bottom = function () { if (stick) thread.scrollTop = thread.scrollHeight; };
