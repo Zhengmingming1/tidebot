@@ -25,7 +25,7 @@ func TestChatListLive(t *testing.T) {
 	if !strings.Contains(src, `$$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });`) {
 		t.Fatal("renderChat doesn't tag the first rows with their HTML")
 	}
-	if strings.Contains(src[start:end], "\n  setInterval(") || !strings.Contains(src, "if (list.length) csListTimer();") {
+	if strings.Contains(src[start:end], "\n  setInterval(") || !strings.Contains(src, "csListWatch.cur = s ? s.id : \"\";\n      csListTimer();") {
 		t.Fatal("the fallback check must start with the page, not when the script loads")
 	}
 	live, err := os.ReadFile("src/live-session.js")
@@ -45,16 +45,20 @@ El.prototype.remove = function () { if (this.parent) { var k = this.parent.child
 El.prototype.focus = function () { document.activeElement = this; };
 var nav = { children: [], contains: function (e) { return !!e && e.parent === nav; },
   insertBefore: function (el, ref) { el.remove(); var i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, el); el.parent = nav; } };
-var document = { hidden: false, activeElement: null, contains: function (n) { return n === nav && mounted; },
+var hasNav = true, page = { cls: ["cs", "cs-no-history"],
+  classList: { remove: function (c) { page.cls = page.cls.filter(function (x) { return x !== c; }); } },
+  insertAdjacentHTML: function (where, html) { hasNav = true; page.side = html; nav.children = [];
+    (html.match(/<a class="cs-item[^]*?<\/a>/g) || []).forEach(function (h) { nav.insertBefore(new El(h), null); }); } };
+var document = { hidden: false, activeElement: null, contains: function (n) { return (n === nav || n === page) && mounted; },
   createElement: function () { var d = {}; Object.defineProperty(d, "innerHTML", { set: function (h) { d.firstChild = new El(h); } }); return d; } };
 var mounted = true;
 function has(el, sel) {
-  if (sel === ".cs-item") return el.cls.indexOf("cs-item") >= 0;
+  if (sel === ".cs-item" || sel === "#cs-list .cs-item") return el.cls.indexOf("cs-item") >= 0;
   if (sel === ".cs-item.active") return el.cls.indexOf("cs-item") >= 0 && el.cls.indexOf("active") >= 0;
   if (sel === ".cs-none") return el.cls.indexOf("cs-none") >= 0;
   var m = /^\[data-cs="(.*)"\]$/.exec(sel); return !!m && el.cs === m[1];
 }
-function $(sel, root) { if (sel === "#cs-list") return mounted ? nav : null; return nav.children.filter(function (e) { return has(e, sel); })[0] || null; }
+function $(sel, root) { if (sel === "#cs-list") return mounted && hasNav ? nav : null; if (sel === "#cs") return mounted ? page : null; return nav.children.filter(function (e) { return has(e, sel); })[0] || null; }
 function $$(sel) { return nav.children.filter(function (e) { return has(e, sel); }); }
 function enc(s) { return encodeURIComponent(s); }
 function evsLive() { return true; }
@@ -63,6 +67,7 @@ var timers = [];
 function setTimeout(f, ms) { var t = { f: f, ms: ms }; timers.push(t); return t; }
 function clearTimeout(t) { if (t) t.off = true; }
 function setInterval() {}
+function csSideHtml(items, open) { return '<aside data-open="' + open + '"><nav id="cs-list">' + items + "</nav></aside>"; }
 function csItemHtml(s, cur) { return '<a class="cs-item' + (s.id === cur ? " active" : "") + '" data-cs="' + s.id + '">' + s.title + "·" + s.status + "</a>"; }
 var calls = [], replies = [];
 function api(p) { calls.push(p); var r = replies.shift(); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); }
@@ -116,6 +121,25 @@ var tick = function () { return new Promise(function (r) { setImmediate(r); }); 
   ok(nav.children.length === 3, "empty / failed list cleared the column");
   // off the page: no ask
   mounted = false; var n = calls.length; csListPoke(true); ok(due().length === 0 && calls.length === n, "asked off the page");
+  // a page opened with no history (no column): still watched; nothing yet leaves it alone,
+  // the first session made elsewhere adds the column in place with tagged rows
+  mounted = true; hasNav = false; nav.children = []; csListLast = null; csListWatch.cur = "";
+  replies.push({ sessions: [], sig: "e0" }); csListPoke(true); t = due();
+  ok(t.length === 1, "no-history page not watched"); t[0].f(); await tick(); await tick();
+  ok(!hasNav && page.cls.indexOf("cs-no-history") >= 0, "empty list added a column");
+  var E = row("ses_e", "E<b>", "running");
+  replies.push({ sessions: [E], sig: "e1" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(calls[calls.length - 1] === "/api/chat-sessions?limit=200&bindings=0&since=e0", "since on empty " + calls[calls.length - 1]);
+  ok(hasNav && page.cls.indexOf("cs-no-history") < 0 && /data-open="false"/.test(page.side), "column not added " + page.cls);
+  ok(nav.children.length === 1 && nav.children[0].cs === "ses_e" && nav.children[0]._h === csItemHtml(E, ""), "added rows " + nav.children.length);
+  // later changes patch the added column like any other
+  var e0 = nav.children[0], F = row("ses_f", "F");
+  replies.push({ sessions: [F, E], sig: "e2" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.map(function (e) { return e.cs; }).join() === "ses_f,ses_e" && nav.children[1] === e0, "patch after add");
+  // an open session not yet listed: the added column knows which row is current
+  hasNav = false; nav.children = []; csListLast = null; csListWatch.cur = "ses_e";
+  replies.push({ sessions: [E], sig: "e3" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(/data-open="true"/.test(page.side) && /active/.test(nav.children[0].outerHTML), "current row not marked");
   if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
 })();
 `, nil)

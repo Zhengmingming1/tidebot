@@ -312,6 +312,10 @@ var bad = [];
   if (a.pokes.join() !== "false,false" || b.pokes.join() !== "false,false") bad.push("rev poke " + a.pokes + " / " + b.pokes);
   if (a.calls.length || b.calls.length) bad.push("rev alone refreshed the bell");
   if (b.run("evs.st.rev") !== "2.1") bad.push("follower rev");
+  // only the minute (or a scheduled wait) moved: no write, the list can't have changed
+  es.onmessage({ data: JSON.stringify({ rev:"2.2", notif:"n1", busy:"0" }) });
+  es.onmessage({ data: JSON.stringify({ rev:"2.2.w1", notif:"n1", busy:"0" }) });
+  if (a.pokes.length !== 2 || b.pokes.length !== 2) bad.push("minute / wait tick poked " + a.pokes + " / " + b.pokes);
   es.onmessage({ data: JSON.stringify({ rev:"3.1", notif:"n2", busy:"0" }) });
   if (a.calls.join() !== "/api/notifications/center!" || b.calls.join() !== "/api/notifications/center!") bad.push("bell: " + a.calls + " / " + b.calls);
   es.onmessage({ data: JSON.stringify({ rev:"4.1", notif:"n2", busy:"1" }) });

@@ -69,6 +69,10 @@
       '<button type="button" class="btn sm ghost" id="cs-save-task" data-tip="' + esc(T("cs.save_task_tip")) + '">' + ic("tasks", "sm") + esc(T("rd.save_task")) + "</button>" +
       '<button type="button" class="icon-btn sm danger-text" id="cs-del" aria-label="' + esc(T("cs.del")) + '" data-tip="' + esc(T("cs.del")) + '">' + ic("trash", "sm") + "</button></header>";
   }
+  function csSideHtml(items, open) {
+    return '<aside class="cs-side" aria-label="' + esc(T("cs.list")) + '">' +
+      '<a class="btn sm cs-new' + (open ? "" : " active") + '" href="#/chat"' + (open ? "" : ' aria-current="page"') + '>' + ic("plus", "sm") + esc(T("cs.new")) + '</a><nav class="cs-list" id="cs-list" aria-label="' + esc(T("cs.list")) + '">' + items + "</nav></aside>";
+  }
   function csPageHtml(list, s) {
     var cur = s ? s.id : "", hasHistory = list.length > 0;
     var items = list.length ? list.map(function (x) { return csItemHtml(x, cur); }).join("") : '<p class="cs-none">' + esc(T("cs.none")) + "</p>";
@@ -76,8 +80,7 @@
       '<div class="cs-empty">' + ic("chat") + "<strong>" + esc(T("cs.empty")) + "</strong><span>" + esc(T("cs.empty_sub")) + "</span></div>";
     // An empty history column shifts the first-use welcome and composer off center.
     // Keep the history accessible when it exists, without reserving space for an empty list.
-    var side = hasHistory ? '<aside class="cs-side" aria-label="' + esc(T("cs.list")) + '">' +
-      '<a class="btn sm cs-new' + (s ? "" : " active") + '" href="#/chat"' + (s ? "" : ' aria-current="page"') + '>' + ic("plus", "sm") + esc(T("cs.new")) + '</a><nav class="cs-list" id="cs-list" aria-label="' + esc(T("cs.list")) + '">' + items + "</nav></aside>" : "";
+    var side = hasHistory ? csSideHtml(items, !!s) : "";
     return '<h1 class="sr-only">' + esc(T("nav.chat")) + '</h1><div class="cs' + (!s ? " cs-blank" : "") + (!hasHistory ? " cs-no-history" : "") + '" id="cs">' + side +
       '<section class="cs-main" id="rc" aria-label="' + esc(csTitle(s)) + '">' + csHeadHtml(s) +
       '<div class="rc-thread cs-thread" id="rc-thread" aria-live="polite" tabindex="-1">' + thread + "</div>" +
@@ -104,14 +107,17 @@
   // it while the page is visible. Each ask sends since=<sig>, so a list that didn't move
   // costs a 52 B {unchanged}; a list that moved patches only the rows whose HTML changed and
   // moves the rest into order (no redraw, focus and scroll kept); a stream that (re)connects
-  // checks once, since changes may have been missed while it was down. Idea:
+  // checks once, since changes may have been missed while it was down. A page opened with no
+  // history (no column, see csPageHtml) watches too: the first session made elsewhere adds
+  // the column in place (composer, its text and focus untouched) instead of needing a reload.
+  // Idea:
   // open-webui/open-webui src/lib/components/layout/Sidebar.svelte (chatActiveEventHandler
   // marks rows from socket "chat:active" / "chat:list" events, refreshChatRows on reconnect,
   // while the open chat keeps its own state); only the idea, not the code.
   var CS_LIST_GAP_MS = 3000, CS_LIST_POLL_MS = 15000;
-  var csListWatch = { at: 0, t: null, busy: false, again: false, iv: null };
+  var csListWatch = { at: 0, t: null, busy: false, again: false, iv: null, cur: "" };
   function csListPoke(now) {
-    if (!$("#cs-list")) return;
+    if (!$("#cs")) return;
     if (csListWatch.busy) { csListWatch.again = true; return; }
     var wait = now ? 0 : Math.max(0, csListWatch.at + CS_LIST_GAP_MS - Date.now());
     if (csListWatch.t && !now) return; // already due
@@ -119,15 +125,16 @@
     csListWatch.t = setTimeout(function () { csListWatch.t = null; csListRefresh(); }, wait);
   }
   function csListRefresh() {
-    var nav = $("#cs-list");
-    if (!nav || csListWatch.busy || document.hidden) return Promise.resolve();
+    var page = $("#cs"), nav = $("#cs-list");
+    if (!page || csListWatch.busy || document.hidden) return Promise.resolve();
     csListWatch.busy = true; csListWatch.at = Date.now();
     var keep = csListLast;
     return api(csListPath(), { fresh: true }).then(function (r) {
       if (r && r.unchanged && keep && r.sig === keep.sig) return;
       var list = csListFrom(r); // an {unchanged} we can't match drops the sig: full list next time
-      if (!r || !Array.isArray(r.sessions) || !document.contains(nav)) return;
-      csListPatch(nav, list);
+      if (!r || !Array.isArray(r.sessions) || !document.contains(page)) return;
+      if (nav) csListPatch(nav, list);
+      else csListAdd(page, list);
     }).catch(function () {}).then(function () {
       csListWatch.busy = false;
       if (csListWatch.again) { csListWatch.again = false; csListPoke(false); }
@@ -151,9 +158,17 @@
     out.forEach(function (el, i) { if (nav.children[i] !== el) nav.insertBefore(el, nav.children[i] || null); });
     if (focus) { var f = $('[data-cs="' + focus + '"]', nav); if (f && f !== document.activeElement) f.focus({ preventScroll: true }); }
   }
+  // The first session(s) on a page that had none: add the column like csPageHtml would.
+  function csListAdd(page, list) {
+    if (!list.length || $("#cs-list")) return;
+    var cur = csListWatch.cur;
+    page.insertAdjacentHTML("afterbegin", csSideHtml(list.map(function (x) { return csItemHtml(x, cur); }).join(""), !!cur));
+    page.classList.remove("cs-no-history");
+    $$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], cur); });
+  }
   function csListTimer() { // started by the first 会话 page, then idles off it
     if (csListWatch.iv) return;
-    csListWatch.iv = setInterval(function () { if (state.csrf && !document.hidden && !evsLive() && $("#cs-list")) csListRefresh(); }, CS_LIST_POLL_MS);
+    csListWatch.iv = setInterval(function () { if (state.csrf && !document.hidden && !evsLive() && $("#cs")) csListRefresh(); }, CS_LIST_POLL_MS);
   }
   function renderChat(id) {
     if (id && !CS_ID.test(id)) id = "";
@@ -161,7 +176,8 @@
       var list = csListFrom(r[0]), s = r[1];
       mount(csPageHtml(list, s), "chat", s ? [[T("nav.chat"), "#/chat"], [csTitle(s)]] : [[T("nav.chat")]]);
       $$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });
-      if (list.length) csListTimer();
+      csListWatch.cur = s ? s.id : "";
+      csListTimer();
       var sec = $("#rc"), thread = $("#rc-thread", sec), stick = true;
       thread.addEventListener("scroll", function () { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 32; }, { passive: true });
       var bottom = function () { if (stick) thread.scrollTop = thread.scrollHeight; };

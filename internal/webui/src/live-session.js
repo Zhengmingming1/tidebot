@@ -196,8 +196,11 @@
     if (!prev) { csListPoke(false); return; } // the page loaded the rest itself just now
     if (st.notif !== prev.notif) api("/api/notifications/center", { fresh: true }).then(noteNotifs).catch(function () {});
     if (st.busy !== prev.busy) { cc.at = 0; loadCC(false); }
-    if (st.busy !== prev.busy || st.rev !== prev.rev) csListPoke(st.busy !== prev.busy); // 会话 history column
+    // 会话 history column: rev is "<writes>.<minute>[.<wait>]"; a minute or a scheduled wait
+    // alone can't change the list, so only new writes (or busy) ask.
+    if (st.busy !== prev.busy || revWrites(st.rev) !== revWrites(prev.rev)) csListPoke(st.busy !== prev.busy);
   }
+  function revWrites(rev) { return String(rev).split(".")[0]; }
   function evsDown() { evs.st = null; evs.at = 0; }
   function evsOpen() {
     if (evs.es || !evs.on) return;
