@@ -8303,3 +8303,28 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - `capability_recovery.go` 确认技能优化提议时也把会话改成 `running`，目前不碰草稿所以无害；以后若分析过程要读草稿，同样要进这把锁。
 - 技能很多时草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、会话列表增量更新、`allowAllUnixSockets` 显式开关、macOS CI 跑 Seatbelt 端到端仍待做。
+
+### 2026-11-29（续 2）：会话列表按技能 / 扩展去重取名，不再每行每个绑定各查一次（性能 / 资源浪费）
+
+这是 2026-11-29 12:00 Asia/Shanghai 的优化，接 2026-11-28 起的后续想法「会话列表 `/api/chat-sessions?limit=200` 每次打开会话都整份取回」。先看服务端这一份取回本身的开销。
+
+- **问题**：会话页每次打开（含从列表切换会话）都请求 `GET /api/chat-sessions?limit=200`。`ListChatSessions` 对每一行调用 `chatBindingViews`，每个技能绑定一条 `SELECT name FROM skills`，每个扩展绑定一次 `caps().Get`（查表 + 解析 lock JSON + 读本地技能状态）。各行绑定的通常是同几个技能 / 扩展，200 个会话 × 6 个绑定就是约 1200 次查询，全部排在单连接的数据库池上，会和正在跑的运行抢连接。
+- **改法**：新增 `chatBindNamer`，一次列表内每个技能 / 扩展 id 只查一次（查不到也记住，同一列表里各行都显示为「已删除」，与原来逐行查询的结果一致）。单个会话的 `chatBindingViews` 改为用一次性的 namer，行为不变。没有缓存跨请求：删掉技能后下一次列表立即显示为缺失。查询仍是参数化的单条语句。接口、页面不变，没有加任何限制。
+- **数字**（本机 Linux 8 核，`go test -bench BenchmarkListChatSessions200 -benchmem -count=3`，200 个会话，每个绑定 3 个技能 + 1 个已删技能 + 1 个扩展 + 1 个已删扩展）：
+
+| | 改动前 | 改动后 |
+| --- | ---: | ---: |
+| 每次列表耗时 | 14.1–17.7 ms | 1.23–1.45 ms |
+| 内存 / 次 | 2.15 MB | 0.76 MB |
+| 分配次数 / 次 | 35 270 | 7 007 |
+
+- **测试**：新增 `TestListChatSessionsBindingNames`（120 个会话的绑定名称与单个会话详情逐项相同，已删技能 / 扩展标为缺失；删掉一个技能后下一次列表即显示缺失）和 `BenchmarkListChatSessions200`；`importSkill` 测试辅助改收 `testing.TB` 以便基准复用。`go test ./...`、`-race`（会话 / 扩展相关）、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+
+**心得**：列表接口里「每行补一个名字」是最常见的 N+1；即使 SQLite 单条查询只要几十微秒，乘上行数 × 绑定数、再排在单连接池上，也会到十几毫秒，并挤占运行写库的连接。先在一次请求内按 id 去重是最小、最安全的改法（不引入跨请求缓存的失效问题）。
+
+**参考**：无外部借鉴；与本仓库 `skillrepo` 用一次 `git cat-file --batch` 代替按文件起进程是同一思路（按批而不是按条目）。
+
+**后续想法**：
+- 列表本身仍每次整份返回 200 行；可仿照会话详情的 `since` 指纹，给列表加 `?since=<sig>` 返回 `{unchanged}`，或由事件流增量更新。
+- 列表行其实不显示绑定（只在打开的会话里用），可考虑列表接口加 `?bindings=0` 完全跳过，需先确认没有其他调用方依赖。
+- 技能很多时草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、`allowAllUnixSockets` 显式开关、macOS CI 跑 Seatbelt 端到端仍待做。

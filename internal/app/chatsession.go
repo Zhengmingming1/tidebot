@@ -493,9 +493,10 @@ func (a *App) ListChatSessions(ctx context.Context, limit int) ([]webui.ChatSess
 	}
 	// Binding names and a cold FX cache query the same single-connection pool.
 	var out []webui.ChatSession
+	names := a.newChatBindNamer()
 	for _, c := range chats {
 		a.chatDisplayCost(&c.ChatSession)
-		c.Bindings = a.chatBindingViews(ctx, c.bindingsRaw)
+		c.Bindings = names.views(ctx, c.bindingsRaw)
 		out = append(out, c.ChatSession)
 	}
 	return out, nil

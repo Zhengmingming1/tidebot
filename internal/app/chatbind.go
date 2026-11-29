@@ -45,25 +45,57 @@ func parseChatBindings(raw string) chatBindings {
 // chatBindingViews names a session's bindings for the API. A skill or
 // capability that was deleted since is shown as missing (and not staged).
 func (a *App) chatBindingViews(ctx context.Context, raw string) []webui.ChatBinding {
+	return a.newChatBindNamer().views(ctx, raw)
+}
+
+// chatBindNamer names bindings for several sessions at once. The session list
+// (up to 200 rows) used to look up every binding of every row, although rows
+// mostly share the same few skills and capabilities: 200 sessions with 6
+// bindings each were 1200 queries on the single-connection pool. Each id is now
+// looked up once per list; a lookup that failed is remembered as missing for
+// that list too, exactly what every row would have shown.
+type chatBindNamer struct {
+	a      *App
+	skills map[string]chatBindName
+	caps   map[string]chatBindName
+}
+
+type chatBindName struct {
+	name string
+	ok   bool
+}
+
+func (a *App) newChatBindNamer() *chatBindNamer {
+	return &chatBindNamer{a: a, skills: map[string]chatBindName{}, caps: map[string]chatBindName{}}
+}
+
+func (n *chatBindNamer) views(ctx context.Context, raw string) []webui.ChatBinding {
 	b := parseChatBindings(raw)
 	out := []webui.ChatBinding{}
 	for _, id := range b.Skills {
-		v := webui.ChatBinding{Kind: "skill", ID: id}
-		if err := a.DB.QueryRowContext(ctx, `SELECT name FROM skills WHERE id=?`, id).Scan(&v.Name); err != nil {
-			v.Missing = true
+		v, seen := n.skills[id]
+		if !seen {
+			v.ok = n.a.DB.QueryRowContext(ctx, `SELECT name FROM skills WHERE id=?`, id).Scan(&v.name) == nil
+			n.skills[id] = v
 		}
-		out = append(out, v)
+		out = append(out, chatBindView("skill", id, v))
 	}
 	for _, id := range b.Capabilities {
-		v := webui.ChatBinding{Kind: "capability", ID: id}
-		if name, ok := a.capabilityTitle(ctx, id); ok {
-			v.Name = name
-		} else {
-			v.Missing = true
+		v, seen := n.caps[id]
+		if !seen {
+			v.name, v.ok = n.a.capabilityTitle(ctx, id)
+			n.caps[id] = v
 		}
-		out = append(out, v)
+		out = append(out, chatBindView("capability", id, v))
 	}
 	return out
+}
+
+func chatBindView(kind, id string, v chatBindName) webui.ChatBinding {
+	if !v.ok {
+		return webui.ChatBinding{Kind: kind, ID: id, Missing: true}
+	}
+	return webui.ChatBinding{Kind: kind, ID: id, Name: v.name}
 }
 
 // SetChatBindings replaces what a session is bound to; it applies from the

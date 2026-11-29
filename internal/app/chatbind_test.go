@@ -16,7 +16,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
 
-func importSkill(t *testing.T, a *App, name, body string) string {
+func importSkill(t testing.TB, a *App, name, body string) string {
 	t.Helper()
 	d := filepath.Join(t.TempDir(), name)
 	if err := os.MkdirAll(d, 0o755); err != nil {
