@@ -97,6 +97,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.go == '1.26.x'
         timeout-minutes: 6
         run: bash scripts/e2e-sandbox.sh
+      - name: command sandbox end to end (real Claude Code + Seatbelt, fake model API)
+        if: runner.os == 'macOS'
+        timeout-minutes: 6
+        run: bash scripts/e2e-sandbox.sh
 
   race:
     runs-on: ubuntu-latest

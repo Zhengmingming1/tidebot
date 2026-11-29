@@ -56,7 +56,7 @@ It never touches the real signing key.
 ## Testing the command sandbox
 
 ```bash
-scripts/e2e-sandbox.sh                                     # Linux x64: downloads a pinned, checksummed Claude Code
+scripts/e2e-sandbox.sh                                     # Linux x64 / macOS Apple Silicon: downloads a pinned, checksummed Claude Code
 TIDEBOT_E2E_CLAUDE=$(command -v claude) scripts/e2e-sandbox.sh  # or use your own build (Linux / macOS)
 ```
 

@@ -23,7 +23,8 @@ import (
 // --settings document SandboxSettings writes, and a scripted fake Messages API
 // (ANTHROPIC_BASE_URL) that asks for Bash commands. No model key, no network
 // beyond loopback. Opt-in: TIDEBOT_SANDBOX_E2E=1 (CI sets it on Linux after
-// installing bubblewrap, socat and a pinned Claude Code); missing parts then
+// installing bubblewrap and socat, and on macOS, each with a pinned Claude
+// Code: scripts/e2e-sandbox.sh); missing parts then
 // fail instead of skipping. TIDEBOT_E2E_CLAUDE picks the claude binary.
 //
 // The idea of a canned model that returns scripted tool calls follows LiteLLM's

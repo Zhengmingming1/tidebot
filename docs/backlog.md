@@ -8328,3 +8328,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 列表本身仍每次整份返回 200 行；可仿照会话详情的 `since` 指纹，给列表加 `?since=<sig>` 返回 `{unchanged}`，或由事件流增量更新。
 - 列表行其实不显示绑定（只在打开的会话里用），可考虑列表接口加 `?bindings=0` 完全跳过，需先确认没有其他调用方依赖。
 - 技能很多时草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、`allowAllUnixSockets` 显式开关、macOS CI 跑 Seatbelt 端到端仍待做。
+
+### 2026-11-29（续 3）：macOS CI 也用真 Claude Code + 真 Seatbelt 端到端测命令沙箱（测试缺口 / 安全）
+
+这是 2026-11-29 15:52 Asia/Shanghai 的优化，接 2026-11-28 起一直挂着的「macOS CI 跑 Seatbelt 端到端」。
+
+- **问题**：命令沙箱的端到端测试（`TestSandboxEndToEnd`：只能写工作目录、读不到密钥和 tidebot 自己的数据、看不到服务商 key、写不了 agent 配置、`dangerouslyDisableSandbox` 逃不出去，外加关掉沙箱的对照组）本身支持 macOS，但 CI 只在 Linux 上跑（bubblewrap）。macOS（Apple Silicon，Seatbelt）是主力平台之一，沙箱设置在 Seatbelt 上走的是另一条实现，回归在 CI 里看不见。
+- **改法**：
+  - `scripts/e2e-sandbox.sh` 按 `uname` 选固定版本的 Claude Code 包：Linux x64 与 macOS arm64（同为 2.1.301，各自的 sha256；macOS 包的 sha1 与 npm 登记一致），校验改用两边都有的 `shasum -a 256 -c`。bwrap 两层命名空间检查、CI 专用的 AppArmor 处理、`TestProbeBwrapReal` 只在 Linux 上跑；macOS 只确认 `sandbox-exec` 在。
+  - `full-matrix.yml` 的 `core` 作业在 macOS 上加一步「real Claude Code + Seatbelt」，6 分钟超时（仓库公开，macOS 分钟不计费）。
+  - 新增 `TestSandboxE2ECoversSandboxedRunners`：读工作流与脚本，断言 Linux、macOS 各有一步运行该脚本、各有带 64 位 sha256 的固定包，且校验命令在 macOS 上可用；去掉 macOS 那一步时测试失败（已手动验证）。Windows 检出的 CRLF 先归一。
+  - 产品代码不变，没有加任何限制。
+- **测试**：本机 Linux 跑 `bash scripts/e2e-sandbox.sh`（下载固定包 → `shasum` 校验 OK → 两层命名空间 OK → 9 步全部按预期、对照组逃出）通过；`go test ./...`、`go vet ./internal/guard`（含 GOOS=windows/darwin）、`gofmt -l` 通过。macOS 一步以本次推送后的 CI 结果为准。
+
+**心得**：端到端测试「支持某平台」和「在该平台上真的跑」是两回事；把 CI 覆盖本身写成一个便宜的单元测试，才不会在改工作流时悄悄丢掉一个平台。下载校验要用各平台都自带的工具（`sha256sum` 在 macOS 上没有）。
+
+**参考**：anthropic-experimental/sandbox-runtime `src/sandbox/sandbox-utils.ts`（`getDefaultWritePaths`：沙箱默认只放开 `/tmp/claude` 而不是宿主的 `$TMPDIR`，所以测试把假 HOME 放在 `t.TempDir()` 下在 macOS 上同样能测出越界写）；只借理解，不抄代码。
+
+**后续想法**：
+- Windows 没有系统沙箱，可在 CI 上跑同一套步骤验证「无系统沙箱」时权限规则至少挡住 `~/.claude` 的 Edit/Write 工具（Bash 挡不住，属已知）。
+- 固定的 Claude Code 版本可由 price-catalog 那样的定时工作流提醒升级、自动跑一遍 e2e。
+- 会话列表 `?since=<sig>` / `?bindings=0`、草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、`allowAllUnixSockets` 显式开关仍待做。
