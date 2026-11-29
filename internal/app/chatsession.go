@@ -470,6 +470,17 @@ func (a *App) chatTracksChanges(ws string, own bool) bool {
 
 // ListChatSessions lists sessions, most recently active first.
 func (a *App) ListChatSessions(ctx context.Context, limit int) ([]webui.ChatSession, error) {
+	return a.listChatSessions(ctx, limit, true)
+}
+
+// ListChatSessionSummaries is ListChatSessions without the binding names: the
+// session page's history column shows title, status, turns and cost, never the
+// bindings (the open session brings its own). Bindings is empty, not null.
+func (a *App) ListChatSessionSummaries(ctx context.Context, limit int) ([]webui.ChatSession, error) {
+	return a.listChatSessions(ctx, limit, false)
+}
+
+func (a *App) listChatSessions(ctx context.Context, limit int, bindings bool) ([]webui.ChatSession, error) {
 	rows, err := a.DB.QueryContext(ctx, `SELECT `+chatCols+` FROM chat_sessions ORDER BY updated_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -492,11 +503,18 @@ func (a *App) ListChatSessions(ctx context.Context, limit int) ([]webui.ChatSess
 		return nil, closeErr
 	}
 	// Binding names and a cold FX cache query the same single-connection pool.
-	var out []webui.ChatSession
-	names := a.newChatBindNamer()
+	out := make([]webui.ChatSession, 0, len(chats))
+	var names *chatBindNamer
+	if bindings {
+		names = a.newChatBindNamer()
+	}
 	for _, c := range chats {
 		a.chatDisplayCost(&c.ChatSession)
-		c.Bindings = names.views(ctx, c.bindingsRaw)
+		if names != nil {
+			c.Bindings = names.views(ctx, c.bindingsRaw)
+		} else {
+			c.Bindings = []webui.ChatBinding{}
+		}
 		out = append(out, c.ChatSession)
 	}
 	return out, nil

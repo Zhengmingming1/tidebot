@@ -2,6 +2,8 @@ package webui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/Zhengmingming1/tidebot/internal/guard"
@@ -113,6 +115,12 @@ type chatModeSetter interface {
 // --effort (PUT /api/chat-sessions/{id}/effort).
 type chatEffortSetter interface {
 	SetChatEffort(ctx context.Context, id, effort string) (ChatSession, error)
+}
+
+// chatSessionSummaryLister is optional: an app that can list sessions without
+// resolving their bindings' names (GET /api/chat-sessions?bindings=0).
+type chatSessionSummaryLister interface {
+	ListChatSessionSummaries(ctx context.Context, limit int) ([]ChatSession, error)
 }
 
 // chatSessionSigner is optional: an app that can fingerprint a session cheaply
@@ -318,7 +326,16 @@ func (s *Server) handleChatSessions(w http.ResponseWriter, r *http.Request) {
 		if limit <= 0 || limit > 200 {
 			limit = 50
 		}
-		list, err := api.ListChatSessions(r.Context(), limit)
+		q := r.URL.Query()
+		var list []ChatSession
+		var err error
+		// ?bindings=0: the history column never shows bindings, so skip naming them
+		lite := q.Get("bindings") == "0"
+		if sl, ok := api.(chatSessionSummaryLister); ok && lite {
+			list, err = sl.ListChatSessionSummaries(r.Context(), limit)
+		} else {
+			list, err = api.ListChatSessions(r.Context(), limit)
+		}
 		if err != nil {
 			chatErr(w, err)
 			return
@@ -326,7 +343,29 @@ func (s *Server) handleChatSessions(w http.ResponseWriter, r *http.Request) {
 		if list == nil {
 			list = []ChatSession{}
 		}
-		writeJSON(w, 200, map[string]any{"sessions": list})
+		if !lite {
+			writeJSON(w, 200, map[string]any{"sessions": list})
+			return
+		}
+		for i := range list {
+			list[i].Bindings = []ChatBinding{}
+		}
+		// The fingerprint is of the list as it would be sent, so it can't miss a
+		// change (status, turns, cost in the display currency, a new or deleted
+		// session); ?since=<sig> that still matches answers {"unchanged":true}.
+		b, err := json.Marshal(list)
+		if err != nil {
+			writeErrInfo(w, 500, err.Error())
+			return
+		}
+		sum := sha256.Sum256(b)
+		sig := hex.EncodeToString(sum[:12])
+		if since := q.Get("since"); since != "" && since == sig {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, 200, map[string]any{"unchanged": true, "sig": sig})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"sessions": json.RawMessage(b), "sig": sig})
 	case http.MethodPost:
 		var body ChatSessionCreate
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil || strings.TrimSpace(body.RunID) == "" && body.Origin != "chat" || body.Origin != "" && body.Origin != "chat" && body.Origin != "run" ||

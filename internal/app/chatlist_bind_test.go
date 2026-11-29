@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +84,59 @@ func BenchmarkListChatSessions200(b *testing.B) {
 		if _, err := a.ListChatSessions(ctx, 200); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// The summaries are the list without binding names: every other field the same,
+// bindings [] (not null), same order.
+func TestListChatSessionSummaries(t *testing.T) {
+	a, _, _ := listFixture(t, 30)
+	ctx := context.Background()
+	full, err := a.ListChatSessions(ctx, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lite, err := a.ListChatSessionSummaries(ctx, 200)
+	if err != nil || len(lite) != len(full) {
+		t.Fatalf("summaries %d %v", len(lite), err)
+	}
+	for i := range full {
+		if lite[i].Bindings == nil || len(lite[i].Bindings) != 0 || len(full[i].Bindings) != 6 {
+			t.Fatalf("%d bindings %+v / %+v", i, lite[i].Bindings, full[i].Bindings)
+		}
+		f := full[i]
+		f.Bindings = lite[i].Bindings
+		if fmt.Sprint(f) != fmt.Sprint(lite[i]) {
+			t.Fatalf("%d differs:\n%+v\n%+v", i, f, lite[i])
+		}
+	}
+	if b, _ := json.Marshal(lite[0]); !strings.Contains(string(b), `"bindings":[]`) {
+		t.Fatalf("json %s", b)
+	}
+	if lite, err = a.ListChatSessionSummaries(ctx, 5); err != nil || len(lite) != 5 || lite[0].ID != full[0].ID {
+		t.Fatalf("limit %d %v", len(lite), err)
+	}
+}
+
+// What GET /api/chat-sessions?limit=200 costs the server, list + JSON.
+func BenchmarkChatSessionListJSON200(b *testing.B) {
+	a, _, _ := listFixture(b, 200)
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		list func(context.Context, int) ([]webui.ChatSession, error)
+	}{{"full", a.ListChatSessions}, {"summaries", a.ListChatSessionSummaries}} {
+		b.Run(c.name, func(b *testing.B) {
+			n := 0
+			for i := 0; i < b.N; i++ {
+				l, err := c.list(ctx, 200)
+				if err != nil {
+					b.Fatal(err)
+				}
+				out, _ := json.Marshal(l)
+				n = len(out)
+			}
+			b.ReportMetric(float64(n), "bytes")
+		})
 	}
 }

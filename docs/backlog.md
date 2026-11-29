@@ -8349,3 +8349,36 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - Windows 没有系统沙箱，可在 CI 上跑同一套步骤验证「无系统沙箱」时权限规则至少挡住 `~/.claude` 的 Edit/Write 工具（Bash 挡不住，属已知）。
 - 固定的 Claude Code 版本可由 price-catalog 那样的定时工作流提醒升级、自动跑一遍 e2e。
 - 会话列表 `?since=<sig>` / `?bindings=0`、草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、`allowAllUnixSockets` 显式开关仍待做。
+
+### 2026-11-29（续 4）：会话页历史列不再每次整份取回 200 行（性能 / 资源浪费）
+
+这是 2026-11-29 19:48 Asia/Shanghai 的优化，接（续 2）的后续想法「会话列表 `?since=<sig>` / `?bindings=0`」。CI 最近 10 次在 main 上全绿（含新加的 macOS Seatbelt 一步），本轮不需要修 CI。
+
+- **问题**：会话页每次切换会话都重新请求 `GET /api/chat-sessions?limit=200`，整份返回最多 200 行，每行带上已解析名称的绑定列表。历史列只显示标题、时间、轮数、状态和花费，从不显示绑定（打开的会话自己带绑定），绑定名称是白算白传；列表没变时也整份重传、重新解析。
+- **改法**：
+  - 服务端：`GET /api/chat-sessions?bindings=0` 走新的可选接口 `ListChatSessionSummaries`，不查技能 / 扩展名称，`bindings` 为 `[]`（不是 `null`）；应用没有该接口时退回完整列表再清空绑定。只在 `bindings=0` 时带 `sig`：把要发出的 JSON 本身做 sha256（取 12 字节），所以状态、轮数、显示币种下的花费、新建 / 删除会话都一定改变指纹，不会漏；`?since=<sig>` 仍相同时只回 `{"unchanged":true,"sig":…}`（`no-store`，52 字节）。不带 `bindings=0` 的老请求逐字节不变（不加 sig、不多算一次 JSON），登录 + CSRF 不变，没有新路由。
+  - 前端：`chat-page.js` 记住上一次的列表和指纹（只在内存里，刷新页面即清空），请求 `?limit=200&bindings=0[&since=<sig>]`，`{unchanged}` 时直接用记住的列表；指纹对不上、旧服务端没有 `sig` 时下次照旧整份取。
+  - 不加任何限制，行为不变，只少传、少算。
+- **数字**（本机，HEAD 构建 vs 本次，演示数据 + 200 个会话、每个 1 个技能 + 3 个已删绑定；curl 200 次取 p50）：
+
+| 指标 | 改前 | 改后 |
+| --- | ---: | ---: |
+| 列表应答（未压缩） | 133,924 B | 79,957 B（`bindings=0`）/ 52 B（未变） |
+| 列表应答（gzip，线上） | 4,390 B | 3,925 B / 52 B（未变） |
+| 服务端 + 本机往返 p50 | 2.24 ms | 1.82 ms / 1.65–1.68 ms（未变） |
+| Go 基准：列表 + JSON（200 × 6 绑定） | 1.50–1.53 ms，151.0 KB | 0.90–0.94 ms，63.4 KB |
+| 切换会话时列表请求的线上字节（headless Chrome，含响应头，12 次切换） | 4,627 B | 256 B |
+| 切换会话到历史列就绪（中位数） | 82.8–88.4 ms | 78.6–86.7 ms（基本不变，主要是重画） |
+
+  演示标题高度重复，gzip 后差距小；真实标题、路径各不相同时压缩率更低，未变时省得更多。
+- **测试**：新增 `TestChatSessionListSince`（不带 `bindings=0` 是完整列表、无 sig、标题 JSON 转义；`bindings=0` 走摘要接口、`bindings` 为 `[]`；同一指纹回 `{unchanged}` 且 `no-store`、≤64 字节；过期 / 伪造 / 截断的指纹回完整列表；状态、轮数、花费、标题、新建、删除都换指纹；只改绑定不换；没有摘要接口时退回并清空绑定；空列表 `[]`；错误码照旧）、`TestChatListSinceUI`（node 下跑 `csListPath` / `csListFrom`：首次不带 since、之后带转义后的 sig、未变复用同一数组、旧服务端无 sig 不带 since、失败为空）、`TestListChatSessionSummaries`（除绑定外与完整列表逐字段相同、`limit` 生效）、`BenchmarkChatSessionListJSON200`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
+- **截图**：`/workspace/tidebot-shots/2026-11-29-2000-chat-list-since-zh-CN-graphite.png`（1024×655，石墨，zh-CN，200 个会话的历史列，切换 12 次无脚本错误；外观不变）。
+
+**心得**：指纹直接取「将要发出的那份 JSON」，比另写一条只读部分列的指纹查询更稳：以后列表多一个字段也不会忘了算进去；代价是仍要组出列表，但省下的是传输、解析和绑定名称查询。
+
+**参考**：open-webui/open-webui `backend/open_webui/models/chats.py`（`ChatTitleIdResponse`：侧栏的会话列表只返回 id / 标题 / 时间等少量字段，完整会话另取）；只借思路，不抄代码。
+
+**后续想法**：
+- 历史列在别的会话回答中时不会自己更新（只有打开的会话那一行跟着轮询），可由事件流在会话状态变化时带上 `sig`，页面再按需刷新。
+- 不带 `bindings=0` 的完整列表现在没有前端调用方，可以确认命令行 / 桌面都不用后再决定是否保留。
+- 技能很多时草稿栏超过 3 行折叠、扩展提议区多行按钮是否需要 subgrid、`allowAllUnixSockets` 显式开关、Windows CI 验证权限规则挡住 `~/.claude` 的 Edit/Write 仍待做。

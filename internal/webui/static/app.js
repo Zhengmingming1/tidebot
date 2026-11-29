@@ -8323,10 +8323,20 @@ return '<h1 class="sr-only">'+esc(T("nav.chat"))+'</h1><div class="cs'+(!s?" cs-
 (s?'<div class="cs-drafts" id="cs-draft" role="region" aria-label="'+esc(T("sd.label"))+'" hidden></div>':"")+
 rcBoxHtml({ph:s?"cs.ph":"cs.ph_new",label:"cs.label",read_tip:"cs.read_tip",tags:csDirTag(s)+csCapsTag(s),mode:s?s.permission_mode:"exec",effort:s?s.effort:""})+"</section></div>";
 }
+var csListLast=null;
+function csListPath(){
+return "/api/chat-sessions?limit=200&bindings=0"+(csListLast?"&since="+enc(csListLast.sig):"");
+}
+function csListFrom(r){
+if(r&&r.unchanged&&csListLast&&r.sig===csListLast.sig)return csListLast.list;
+var list=(r&&r.sessions)||[];
+csListLast=r&&r.sig&&r.sessions?{sig:r.sig,list:list}:null;
+return list;
+}
 function renderChat(id){
 if(id&&!CS_ID.test(id))id="";
-return Promise.all([api("/api/chat-sessions?limit=200",{fresh:true}),id?api("/api/chat-sessions/"+enc(id)+"?caps=1&drafts=1",{fresh:true}):null]).then(function(r){
-var list=(r[0]&&r[0].sessions)||[],s=r[1];
+return Promise.all([api(csListPath(),{fresh:true}),id?api("/api/chat-sessions/"+enc(id)+"?caps=1&drafts=1",{fresh:true}):null]).then(function(r){
+var list=csListFrom(r[0]),s=r[1];
 mount(csPageHtml(list,s),"chat",s?[[T("nav.chat"),"#/chat"],[csTitle(s)]]:[[T("nav.chat")]]);
 var sec=$("#rc"),thread=$("#rc-thread",sec),stick=true;
 thread.addEventListener("scroll",function(){stick=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-32;},{passive:true});
