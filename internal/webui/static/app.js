@@ -8081,16 +8081,23 @@ return '<label class="cap-grant-tool"><input type="checkbox" data-cap-tool value
 }).join(''):'<section class="cap-grant-empty"><h3>'+esc(T("cap.grant_empty_title"))+'</h3><p>'+esc(T("cap.grant_optional"))+'</p><ol><li>'+esc(T("cap.grant_step_bind"))+'</li><li>'+esc(T("cap.grant_step_test"))+'</li><li>'+esc(T("cap.grant_step_select"))+'</li></ol><button type="button" class="btn" data-cap-open-extensions>'+esc(T("cap.grant_open_extensions"))+'</button></section>')+
 '</div><div class="actions"><button type="button" class="btn" data-close>'+esc(T("btn.close"))+'</button></div>';
 }
-function capGrantsDialog(sid){
+var CAP_GRANT_STALE={not_bound:1,version_changed:1,discovery_required:1,discovery_changed:1,not_installed:1};
+function capGrantErrText(e){
+var code=e&&e.data&&e.data.code;
+return code&&state.dict["cap.grant_err_"+code]?T("cap.grant_err_"+code):rcErrText(e);
+}
+function capGrantsDialog(sid,onGone,note){
 return api("/api/capability-grants?session_id="+enc(sid),{fresh:true}).then(function(groups){
+var noted=null;
 modal(capGrantsHtml(groups),function(root,close){
-var box=$(".modal",root),open=$("[data-cap-open-extensions]",root);
+var box=$(".modal",root),open=$("[data-cap-open-extensions]",root),shut=false;
 box.classList.add("cap-grants-modal");box.setAttribute("aria-describedby","cap-grant-intro");
 if(open)open.addEventListener("click",function(){close();location.hash="#/plugins/installed";});
 $$("[data-cap-grant]",root).forEach(function(section){
 var g=groups[Number(section.getAttribute("data-cap-grant"))],busy=false;
+if(note&&!noted&&g.capability_id===note.cap&&g.component===note.component){noted=$("[data-cap-grant-error]",section);noted.textContent=note.text;}
 var write=function(revoke){
-if(busy)return;
+if(busy||shut)return;
 busy=true;section.setAttribute("aria-busy","true");
 $("[data-cap-grant-error]",section).textContent="";
 $$("button,input",section).forEach(function(b){b.disabled=true;});
@@ -8098,14 +8105,28 @@ var body={session_id:sid,capability_id:g.capability_id,version_id:g.version_id,c
 api("/api/capability-grants",{method:revoke?"DELETE":"PUT",body:body}).then(function(){
 toast(T("cap.grants_saved"));
 if(revoke)$$("[data-cap-tool]",section).forEach(function(t){t.checked=false;});
-}).catch(function(e){$("[data-cap-grant-error]",section).textContent=e.message;}).finally(function(){
-busy=false;section.removeAttribute("aria-busy");$$("button,input",section).forEach(function(b){b.disabled=false;});
+}).catch(function(e){
+if(e&&e.auth)return;
+if(onGone&&rcGone404(e)){shut=true;close();onGone();return;}
+if(CAP_GRANT_STALE[e&&e.data&&e.data.code]){
+shut=true;close();
+capGrantsDialog(sid,onGone,{cap:g.capability_id,component:g.component,text:capGrantErrText(e)}).catch(function(x){
+if(onGone&&rcGone404(x))onGone();else if(!x.auth)toast(rcErrText(x),true);
+});
+return;
+}
+$("[data-cap-grant-error]",section).textContent=capGrantErrText(e);
+}).finally(function(){
+busy=false;section.removeAttribute("aria-busy");
+if(!shut)$$("button,input",section).forEach(function(b){b.disabled=false;});
 });
 };
 $("[data-cap-grant-save]",section).addEventListener("click",function(){write(false);});
 $("[data-cap-grant-revoke]",section).addEventListener("click",function(){write(true);});
 });
 });
+if(noted&&noted.scrollIntoView)noted.scrollIntoView({block:"center"});
+if(note&&!noted)toast(note.text);
 });
 }
 function capLoginLabel(status){
@@ -8515,7 +8536,7 @@ if(old){tmp.firstChild.disabled=chat.isGone();old.replaceWith(tmp.firstChild);wi
 });
 };
 wireCaps();
-var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){if(!chat.isGone())capGrantsDialog(s.id).catch(lostOr(fail));});
+var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){if(!chat.isGone())capGrantsDialog(s.id,chat.lost).catch(lostOr(fail));});
 $("#cs-del").addEventListener("click",function(e){
 var b=e.currentTarget;
 b.disabled=true;

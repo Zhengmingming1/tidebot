@@ -126,7 +126,12 @@ func (a *App) CapabilityGrantRequest(ctx context.Context, method string, req web
 	}
 	defer tx.Rollback()
 	var bindings, status string
-	if err = tx.QueryRowContext(ctx, `SELECT bindings_json,status FROM chat_sessions WHERE id=?`, req.SessionID).Scan(&bindings, &status); err != nil {
+	err = tx.QueryRowContext(ctx, `SELECT bindings_json,status FROM chat_sessions WHERE id=?`, req.SessionID).Scan(&bindings, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		// deleted elsewhere while the dialog was open: the page's 404 not_found
+		return nil, webui.ErrChatSessionNotFound
+	}
+	if err != nil {
 		return nil, err
 	}
 	if status != "idle" {
@@ -149,7 +154,11 @@ func (a *App) CapabilityGrantRequest(ctx context.Context, method string, req web
 		return nil, capError(409, "not_bound", "capability must be bound to this session")
 	}
 	var current string
-	if err = tx.QueryRowContext(ctx, `SELECT current_version_id FROM capabilities WHERE id=? AND status='installed'`, req.CapabilityID).Scan(&current); err != nil {
+	err = tx.QueryRowContext(ctx, `SELECT current_version_id FROM capabilities WHERE id=? AND status='installed'`, req.CapabilityID).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, capError(409, "not_installed", "capability is no longer installed")
+	}
+	if err != nil {
 		return nil, err
 	}
 	if current != req.VersionID {

@@ -8595,3 +8595,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部工具授权对话框里的保存 / 撤销遇到会话没了仍在对话框内报错，可同样关闭并交给页面。
 - 回答中的「停止」、轮次的「撤销改动」在会话被删后的应答尚未逐一检查。
 - 冻结后的草稿行状态仍写「有改动」，可改成「已随会话删除」；技能很多时草稿栏折叠、`allowAllUnixSockets` 显式开关仍待做。
+
+### 2026-11-30（续）：外部工具授权的保存 / 撤销不再一律报 500；会话在别处被删除时关闭对话框交给页面说明，扩展已变时自动重新载入并点明原因（BUG / 状态不一致）
+
+这是 2026-11-30 11:47 America/Los_Angeles 的优化，接上一轮后续想法「外部工具授权对话框里的保存 / 撤销遇到会话没了仍在对话框内报错」。
+
+- **问题**（`tb-measure/cap_grants_err.py`：会话页打开「外部工具授权」，列表用一个 MCP 扩展填上，保存走真实服务器；HEAD 构建实测）：
+  - `handleCapabilityGrants` 把所有错误交给 `chatErr`，它不认识 `CapabilityError`：会话正在回答（`session_busy`）、扩展已更新（`version_changed`）、工具变了（`discovery_changed`）、扩展已不在会话里（`not_bound`）、未知工具（`unknown_tool`）全部变成 **HTTP 500**，对话框里显示英文原文（如「capability must be bound to this session」）。
+  - 会话在别处被删除后点保存：服务端 `Scan` 得到 `sql.ErrNoRows` 原样返回，500 加「找不到对应的记录，可能已被删除。」，对话框不关，说明条已经出现在后面；扩展被卸载时同理。
+  - 「扩展已变」这类错误只能自己关掉对话框再打开才能看到新的列表。
+- **改法**（不加任何限制，没有新接口）：
+  - 服务端：`webui.capErr` 统一写 `CapabilityError` 的状态码和 code（`handleCapabilities` 原有逻辑抽出来共用），其余错误照旧走 `chatErr`；授权写入时会话不存在返回 `ErrChatSessionNotFound`（404 `not_found`），扩展已不是已安装状态返回 409 `not_installed`。
+  - WebUI：`capGrantsDialog(sid, onGone)`：404 `not_found` 关闭对话框、调页面的 `chat.lost()`（与能力对话框同一条路，只由说明条解释）；`not_bound` / `version_changed` / `discovery_required` / `discovery_changed` / `not_installed` 关闭后用最新列表重新打开，原因写在那一行下面并滚到可见处（1024×655 下原本被吸底的「关闭」栏挡住）；那一行已不在（卸载 / 解绑）就用一条提示说。其余 code 用新的中英文案 `cap.grant_err_*`，没有对应文案的退回 `rcErrText`。登录失效交给 API 层，不写错误行。
+- **前后对比**（同一脚本，1024×655，zh-CN / en）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 扩展不在会话里时保存 | 500，「capability must be bound to this session」 | 409 `not_bound`，重新载入列表，该行写「这个扩展已不在本会话的能力里，列表已重新载入。」 |
+| 会话在别处被删除后保存 | 500，对话框内「找不到对应的记录，可能已被删除。」，对话框不关 | 404 `not_found`，对话框关闭，只剩页面说明条 |
+
+  四个场景都无脚本错误。
+- **测试**：新增 `TestCapabilityGrantGoneAnswers`（卸载后 409 `not_installed`；会话删除后 PUT / DELETE 都是 `ErrChatSessionNotFound`）、`TestCapabilityGrantErrorCodes`（`CapabilityError` 含包装后的保留状态码和 code，会话不存在 404 `not_found`；改前全部 500）；`testdata/capability-grants.cjs` 新增：删除后关闭并通知页面一次、不带 code 的 404 仍是普通错误、忙时翻译文案并恢复控件、工具变了时重新打开且原因在该行并滚到中间、行已不在时用提示、登录失效不写错误行。`TestChatActionsFindGone` 跟着接线更新。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`node --check`、`check-i18n.py` 通过。
+- **截图**：`/workspace/tidebot-shots/2026-11-30-1147-cap-grants-stale-zh-CN.png`、`-en.png`（1024×655，石墨；重新载入后原因显示在该扩展行下方）。
+
+**心得**：同一个 handler 文件里两个入口各用一套错误写法（`handleCapabilities` 认 `CapabilityError`，`handleCapabilityGrants` 只用 `chatErr`），结果服务端精心设计的 409 code 从来没到过页面。错误映射要做成一个函数让所有入口共用；另外 `Scan` 的 `sql.ErrNoRows` 不能原样往上抛，要在知道「是什么没了」的地方翻译成领域错误。
+
+**参考**：无外部借鉴。
+
+**后续想法**：
+- 回答中的「停止」、轮次的「撤销改动」在会话被删后的应答仍未逐一检查（它们以运行为目标，运行行不随会话删除，预计无害）。
+- 冻结后的草稿行状态仍写「有改动」，可改成「已随会话删除」；技能很多时草稿栏折叠、`allowAllUnixSockets` 显式开关仍待做。
+- 其他直接调用 `chatErr` 的非会话 handler 是否也吞掉了自己的错误类型，值得统一排查一次。

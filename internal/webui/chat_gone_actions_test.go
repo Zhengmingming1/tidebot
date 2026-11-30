@@ -26,7 +26,7 @@ func TestChatActionsFindGone(t *testing.T) {
 		`.then(done, function (x) { if (rcGone404(x)) done(); else throw x; });`,
 		`.catch(function (x) { b.disabled = chat.isGone(); if (!x.auth) toast(rcErrText(x), true); });`,
 		`.catch(lostOr(fail)).then(function () { b.disabled = chat.isGone(); });`,
-		`capGrantsDialog(s.id).catch(lostOr(fail))`,
+		`capGrantsDialog(s.id,chat.lost).catch(lostOr(fail))`,
 		`tmp.firstChild.disabled = chat.isGone();`,
 		`}, chat.lost).catch(fail);`,
 	} {

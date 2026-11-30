@@ -289,7 +289,7 @@
       wireCaps();
       // P5: one way to tune a skill here — 「改技能」 (the draft loop). The older AI
       // 「优化技能」 proposal lives on the skill page under 进阶.
-      var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){if(!chat.isGone())capGrantsDialog(s.id).catch(lostOr(fail));});
+      var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){if(!chat.isGone())capGrantsDialog(s.id,chat.lost).catch(lostOr(fail));});
       $("#cs-del").addEventListener("click", function (e) {
         var b = e.currentTarget;
         // a draft's unsaved changes live only in the session folder: name them before

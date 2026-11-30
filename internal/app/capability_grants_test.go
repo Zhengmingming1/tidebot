@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -177,5 +178,28 @@ func TestCapabilityGrantLaunchPinsAndRechecks(t *testing.T) {
 				t.Fatal("wrong pin count", count, want)
 			}
 		})
+	}
+}
+
+// A save / revoke whose session or extension went away while the dialog was
+// open answers with codes the page understands (404 not_found, 409
+// not_installed), not a raw "sql: no rows" 500.
+func TestCapabilityGrantGoneAnswers(t *testing.T) {
+	a, r, sid, req := grantFixture(t)
+	ctx := context.Background()
+	if _, err := a.DB.Exec(`UPDATE capabilities SET status='uninstalled' WHERE id=?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ce *webui.CapabilityError
+	if _, err := a.CapabilityGrantRequest(ctx, "PUT", req); !errors.As(err, &ce) || ce.Status != 409 || ce.Code != "not_installed" {
+		t.Fatalf("uninstalled extension: %v", err)
+	}
+	if err := a.DeleteChatSession(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"PUT", "DELETE"} {
+		if _, err := a.CapabilityGrantRequest(ctx, m, req); !errors.Is(err, webui.ErrChatSessionNotFound) {
+			t.Fatalf("%s on a deleted session: %v", m, err)
+		}
 	}
 }

@@ -41,7 +41,7 @@ func (s *Server) handleCapabilityGrants(w http.ResponseWriter, r *http.Request) 
 	}
 	result, err := api.CapabilityGrantRequest(r.Context(), r.Method, req)
 	if err != nil {
-		chatErr(w, err)
+		capErr(w, err)
 		return
 	}
 	writeJSON(w, 200, result)

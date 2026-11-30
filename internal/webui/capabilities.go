@@ -52,6 +52,18 @@ type CapabilityError struct {
 }
 
 func (e *CapabilityError) Error() string { return e.Message }
+
+// capErr writes a CapabilityError with its own status and code (409 busy /
+// stale review, 400 bad tool …); anything else goes through chatErr (a session
+// deleted elsewhere is 404 not_found).
+func capErr(w http.ResponseWriter, err error) {
+	var e *CapabilityError
+	if errors.As(err, &e) {
+		writeJSON(w, e.Status, map[string]string{"code": e.Code, "error": e.Message})
+		return
+	}
+	chatErr(w, err)
+}
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Capabilities == nil {
 		writeErr(w, 404, "not available")
@@ -174,12 +186,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := s.deps.Capabilities.CapabilityRequest(r.Context(), action, req)
 	if err != nil {
-		var e *CapabilityError
-		if errors.As(err, &e) {
-			writeJSON(w, e.Status, map[string]string{"code": e.Code, "error": e.Message})
-		} else {
-			chatErr(w, err)
-		}
+		capErr(w, err)
 		return
 	}
 	if action == "export" {
