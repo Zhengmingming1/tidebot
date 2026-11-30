@@ -2858,6 +2858,8 @@
   "rc.err_dir": "This session's folder can't be used now: {why} Put the folder back and send again, or start a new session.",
   "nav.chat": "Sessions",
   "rc.open_session": "Open in Sessions",
+  "rc.reset": "This run's conversation was deleted elsewhere. Sending again starts a new one from this run.",
+  "rc.reset_tip": "Another tab, device or the command line deleted this conversation. The text in the message box stays; the run itself and its log are not affected.",
   "cs.untitled": "New session",
   "cs.new": "New session",
   "cs.list": "Sessions",

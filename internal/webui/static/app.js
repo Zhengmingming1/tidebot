@@ -7590,8 +7590,19 @@ fix.addEventListener("click",function(){fix.disabled=true;api("/api/capabilities
 bindChat(sec,{
 id:r.chat_session?r.chat_session.id:"",key:rcDraftKey(r.id),pre:r._chat,turns:rcTurns,
 create:function(mode,effort){return api("/api/chat-sessions",{method:"POST",body:{run_id:r.id,permission_mode:mode,effort:effort}});},
-onPaint:function(s){var a=$("#rc-open",sec);if(a&&s&&/^[\w-]{1,64}$/.test(s.id||"")){a.href="#/chat/"+enc(s.id);a.hidden=false;}}
+onPaint:function(s){
+var a=$("#rc-open",sec),n=$("#rc-reset",sec);
+if(n)n.remove();
+if(a&&s&&/^[\w-]{1,64}$/.test(s.id||"")){a.href="#/chat/"+enc(s.id);a.hidden=false;}
+},
+onReset:function(){rcResetNote(sec);}
 });
+}
+function rcResetNote(sec){
+var a=$("#rc-open",sec),form=$("#rc-form",sec);
+if(a){a.hidden=true;a.href="#/chat";}
+if(!form||$("#rc-reset",sec))return;
+form.insertAdjacentHTML("beforebegin",'<div class="cs-gone" id="rc-reset" role="status">'+ic("info","sm")+'<span class="ell" data-tip="'+esc(T("rc.reset_tip"))+'">'+esc(T("rc.reset"))+"</span></div>");
 }
 function bindChat(sec,o){
 var thread=$("#rc-thread",sec),form=$("#rc-form",sec),ta=$("#rc-in",sec),send=$("#rc-send",sec),meta=$("#rc-meta",sec),err=$("#rc-err",sec);
@@ -7681,12 +7692,20 @@ if(!document.contains(sec))return;
 if(e.status===404){
 st.sig="";
 if(o.onGone){gone();return;}
-st.id="";st.ses=null;thread.innerHTML="";st.painted={};if($("#rc-sep",sec))$("#rc-sep",sec).hidden=true;sync();return;
+reset();return;
 }
 if(!st.ses)thread.innerHTML=errorState(rcErrText(e));
 });
 };
 var showErr=function(m){err.textContent=m||"";};
+var reset=function(){
+st.id="";st.ses=null;st.sig="";thread.innerHTML="";st.painted={};
+if(st.polling){stopPoll();st.polling=false;}
+stopChatStream();
+if($("#rc-sep",sec))$("#rc-sep",sec).hidden=true;
+showErr("");sync();
+if(o.onReset)o.onReset();
+};
 var gone=function(){
 if(st.gone)return;
 st.gone=true;showErr("");
@@ -7710,7 +7729,7 @@ return load().then(function(){var last=thread.lastElementChild;if(last&&last.scr
 }).catch(function(e){
 if(made&&o.dropEmpty){api("/api/chat-sessions/"+enc(made.id),{method:"DELETE"}).catch(function(){});st.id="";}
 if(e.auth||!document.contains(sec))return;
-if(e.status===404&&!made&&o.onGone){gone();return;}
+if(e.status===404&&!made){if(o.onGone)gone();else reset();return;}
 showErr(rcErrText(e));
 if(e.data&&e.data.code==="busy")load();
 }).then(function(){st.sending=false;if(document.contains(sec))sync();});

@@ -8,8 +8,8 @@ import (
 // TestChatGoneStopsSending runs bindChat under node with an o.onGone hook (the 会话 page):
 // a read that says 404 calls onGone once, stops polling, keeps the typed text and disables
 // send; later loads and sends ask nothing. A send that says 404 (deleted before the list
-// noticed) goes the same way without an error line. Without onGone (a run's chat) a send
-// 404 still shows the error.
+// noticed) goes the same way without an error line. Without onGone (a run's chat) a read
+// or send 404 starts over from the run (o.onReset once, text kept, next send creates).
 func TestChatGoneStopsSending(t *testing.T) {
 	js := appJS(t)
 	start := strings.Index(js, "\n  function bindChat(")
@@ -19,6 +19,9 @@ func TestChatGoneStopsSending(t *testing.T) {
 	end := strings.Index(js[start+20:], "\n  function") + start + 20
 	if end < start+20 {
 		t.Fatal("bindChat not found")
+	}
+	if !strings.Contains(js, "onReset: function () { rcResetNote(sec); }") || !strings.Contains(js, `id="rc-reset"`) {
+		t.Fatal("a run's chat doesn't explain a conversation deleted elsewhere")
 	}
 	if !strings.Contains(js, "onGone: function () { csGone(sec, s.id); }") || !strings.Contains(js, "csListWatch.check = chat.load;") {
 		t.Fatal("the 会话 page doesn't mark a session deleted elsewhere in place")
@@ -84,12 +87,25 @@ function submit() { els["#rc-form"].on.submit({ preventDefault: function () {} }
   status = 404; submit(); await tick(); await tick(); await tick();
   ok(requests[0] === "POST /api/chat-sessions/chat_1/turns" && gone === 1, "send 404 not gone " + gone + " " + requests);
   ok(els["#rc-err"].textContent === "" && els["#rc-send"].disabled === true && els["#rc-in"].value === "hello", "send 404 state " + els["#rc-err"].textContent);
-  // a run's chat (no onGone): the error is shown as before
-  fresh(); requests = [];
-  c = bindChat(sec, { id: "chat_1", key: "k", pre: { id: "chat_1", sig: "s1", status: "idle", turns: 1, turn_list: [] } });
+  // a run's chat (no onGone): a send 404 starts over from the run instead of failing on
+  // every send; onReset is told once, the typed text stays, no error line
+  fresh(); requests = []; var resets = 0;
+  c = bindChat(sec, { id: "chat_1", key: "k", pre: { id: "chat_1", sig: "s1", status: "idle", turns: 1, turn_list: [{ index: 1, status: "succeeded" }] },
+    create: function () { requests.push("CREATE"); return Promise.resolve({ id: "chat_2" }); }, onReset: function () { resets++; } });
   els["#rc-in"].value = "hello"; els["#rc-in"].on.input();
   submit(); await tick(); await tick(); await tick();
-  ok(els["#rc-err"].textContent === "ERR gone", "run chat error " + els["#rc-err"].textContent);
+  ok(resets === 1 && els["#rc-err"].textContent === "", "run chat send 404: resets " + resets + " err " + els["#rc-err"].textContent);
+  ok(els["#rc-in"].value === "hello" && els["#rc-send"].disabled === false && els["#rc-thread"].children.length === 0, "run chat send 404 state");
+  // the next send makes a new conversation from the run
+  status = 200; n = requests.length; submit(); await tick(); await tick(); await tick(); await tick();
+  ok(requests[n] === "CREATE" && requests[n + 1] === "POST /api/chat-sessions/chat_2/turns", "no new conversation: " + requests.slice(n));
+  // a read 404 resets the same way (stops a poll that was running)
+  fresh(); resets = 0; stops = 0;
+  c = bindChat(sec, { id: "chat_1", key: "k", pre: pre, onReset: function () { resets++; } });
+  status = 404; await c.load();
+  ok(resets === 1 && stops >= 1, "run chat read 404: resets " + resets + " stops " + stops);
+  n = requests.length; await c.load();
+  ok(requests.length === n, "read after reset asked " + requests.slice(n));
   if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
 })().catch(function (e) { console.error(e); process.exit(1); });
 `, map[string]string{"SECTION": js[start:end]})
