@@ -22,8 +22,8 @@ It's not a platform and doesn't want to become one. Single user, runs locally, o
 
 There is one main line: **skill → run or chat → adopt → save as a task → add limits when you need them**.
 
-- **Run it first.** Type a sentence in the home composer and hit Run for a one-off, or Chat to take it into a session and work on it back and forth. Every skill has a Chat button: it opens a session with that skill bound; click Tune and the model edits a draft of the skill as you go, "Save version" stores it, and "Adopt" makes it current (always after asking you).
-- **Three permission levels.** Runs, tasks, sessions and workflows can be Read-only, Can edit or Run commands; new ones default to Run commands. Commands run in the system sandbox (macOS Seatbelt; Linux needs bubblewrap + socat; native Windows has no system sandbox, which is labelled and explained the first time). Without a folder, a run works in a temporary folder that is removed afterwards. At every level, your local Claude Code and other agents' configuration (`~/.claude`, `.mcp.json`, `CLAUDE.md`, …) can't be changed and credential folders such as `~/.ssh` can't be read.
+- **Run it first.** Type a sentence in the home composer and hit Run for a one-off, or Chat to take it into a session and work on it back and forth. Every skill has a Chat button: it opens a session with that skill bound; click Tune and the model edits a draft of the skill as you go, "Save version" stores it, and "Adopt" makes it current (always after asking you). One session can work on several skills at once, with one draft per skill. The history column on the session page follows other windows: sessions started, answering or deleted elsewhere show up here within half a second.
+- **Three permission levels.** Runs, tasks, sessions and workflows can be Read-only, Can edit or Run commands; new ones default to Run commands. Commands run in the system sandbox (macOS Seatbelt; Linux needs bubblewrap + socat; native Windows has no system sandbox, which is labelled and explained the first time). If bubblewrap on Linux is blocked by AppArmor, a kernel setting or a container, tidebot tells you which one and Settings gives you a command to copy. Without a folder, a run works in a temporary folder that is removed afterwards. At every level, your local Claude Code and other agents' configuration (`~/.claude`, `.mcp.json`, `CLAUDE.md`, …) can't be changed and credential folders such as `~/.ssh` can't be read.
 - **Changes can be undone.** When a run, task or session changes files in your folder, tidebot records which ones: the run page lists them, and each session turn card shows a short summary. Before reverting it checks whether those files have been changed since, and flags the ones that have.
 - **Save as a task.** Run and session pages have "Save as task", which carries the instruction, folder, permission level and reasoning effort and pins skills to the version you adopted. New tasks are manual until you set a schedule; a time read from the instruction is only a suggestion you click to apply. Workflows get "Schedule / budget" too.
 - **Limits come later.** New tasks have no per-run spend cap and no time limit; add per-run / daily caps or a timeout when you want them, and workflows can take a total budget. Values you set on existing tasks and workflows stay as they are.
@@ -36,7 +36,7 @@ There is one main line: **skill → run or chat → adopt → save as a task →
 
 All screenshots are taken in a 1024×655 window, which is the size I actually keep it at on my Mac, in the default Graphite theme. The data comes from the demo script, not a real account.
 
-The task list. Each row ends with a strip of the last 10 runs, tags sit next to the name, and clicking a tag filters by it; "Failing" picks out the tasks whose latest run didn't make it. It works from the keyboard too: `j`/`k` to move, Enter to open, `r` to run now.
+The task list. Each row ends with a strip of the last 10 runs, tags sit next to the name, and clicking a tag filters by it; "Failing" picks out the tasks whose latest run didn't make it; tasks whose folder is gone or would be rejected are flagged too. It works from the keyboard too: `j`/`k` to move, Enter to open, `r` to run now.
 
 ![Task list](docs/images/tasks.png)
 
@@ -114,7 +114,7 @@ Optional skill optimization (off by default, under "Advanced" on the skill page)
 
 Buttons and plugins. Plugins install from Extensions, same as capability packages. A button is a one-click preset bound to a task or a prompt. The home page shows them in the order you set, by drag or Alt+arrow keys. When you install a plugin you tick its permissions one by one (high-risk ones start unticked), and you can revoke a single one later. Plugins with settings get a form; password-type fields can't be read back once saved.
 
-Keeping lots of tasks in order. Tasks take tags, which you can filter by and add or remove in bulk. Tasks export to a JSON file you can import on another machine (with a preview of each one first; imports start paused). Need a break? Pause all schedules with one click, or pause a single task for 1 hour, 4 hours or until 9 tomorrow, and it resumes on its own. Tasks that got paused automatically say why, e.g. repeated failures or an exhausted budget.
+Keeping lots of tasks in order. Tasks take tags, which you can filter by and add or remove in bulk. Tasks export to a JSON file you can import on another machine (with a preview of each one first). Imported and copied tasks start paused, labelled "Imported · to review" or "Copy · to review", so you look before turning them on. Need a break? Pause all schedules with one click, or pause a single task for 1 hour, 4 hours or until 9 tomorrow, and it resumes on its own. Tasks that got paused automatically say why, e.g. repeated failures or an exhausted budget.
 
 Schedules you can trust. Schedules follow the timezone you set (searchable in Settings → General), and the day clocks change for DST nothing is skipped or run twice. On a laptop running on battery, low-priority tasks can wait; when the disk is nearly full no new runs start, and they pick up again once there's space.
 
@@ -206,7 +206,7 @@ Whichever you pick, you still need the `claude` CLI installed to actually run ta
 - **Desktop app**: `.dmg` on macOS (universal, Intel and Apple silicon), `-Windows-x64-Setup.exe` on Windows (per-user, no admin),
   `.deb` or `.AppImage` on Linux (the AppImage doesn't bundle WebKitGTK; you need `libwebkit2gtk-4.1` on the system).
   Unsigned builds: on macOS right-click → Open the first time; Windows shows a SmartScreen prompt.
-- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.9`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
+- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.10`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
 
 Auto-update: the desktop app and the server check for a new version once a day (you can turn that off in Settings → About → Updates). By hand it's `agentctl update check` / `agentctl update apply`: the update manifest's signature and the package's sha256 are verified, the binaries are swapped in place (the old ones stay as `.prev`), and if the new version doesn't come up within 90 seconds it rolls back. Installs owned by a package manager, like `.deb` or Docker, only get a notification. If GitHub is slow or blocked where you are, Settings → Network has proxy and download mirror options.
 
@@ -345,7 +345,7 @@ Works today:
 - Skill import, versions, pinning, rollback; auto-optimization (off / suggest / canary), and a canary that does worse gets withdrawn automatically
 - A global daily spend cap (no cap set means no limit) plus per-task per-run / daily caps, reset at local midnight; per-model pricing with a weekly price catalog sync; spend export to CSV
 - Execution guard: read-only / can edit / can run commands; commands run in an OS sandbox (macOS Seatbelt, Linux bubblewrap), with fixed denies for editing Claude Code or other agents' config, reading credential folders such as `~/.ssh`, `sudo`, force-push and `curl | sh`; agent config is checked after each run; external input wrapped as data
-- Sessions: bind a skill and iterate, edit a skill draft in the session, try it, save it as a version, adopt it by hand, then save as a task; pick reasoning effort per turn, and each turn shows the provider and model it actually used
+- Sessions: bind a skill and iterate, edit skill drafts in the session (several skills at once), try it, save it as a version, adopt it by hand, then save as a task; the history column updates live from other windows; pick reasoning effort per turn, and each turn shows the provider and model it actually used
 - Change tracking and undo: files changed by each run and session turn are recorded, with a pre-check before reverting
 - Capability packages: install proposals, dependency plans, risk scans, credential forms, remote MCP OAuth, per-tool MCP approval, update / rollback / uninstall
 - Plugins: separate processes speaking JSON-RPC over stdio, versioned installs, permissions approved item by item, a breaker after 3 crashes; they can add MCP tools and triggers
@@ -356,7 +356,7 @@ Works today:
 - WebUI in English and Chinese, with a CI check that both dictionaries have the same keys; Graphite / Tide / Midnight themes, each light and dark or following the system; command palette and shortcuts; notifications grouped into failed / needs me / other
 - Optional two-factor sign-in (TOTP) with one-time recovery codes; after too many failed logins it tells you how long to wait; change your password, see and sign out other devices
 - A desktop app (tray + window)
-- CI runs the tests on Linux, macOS and Windows on every push; Windows uses a named pipe for local IPC; gitleaks scans the full history in CI so keys don't get committed
+- CI runs the tests on Linux, macOS and Windows on every push; Windows uses a named pipe for local IPC; the command sandbox gets end-to-end tests with the real Claude Code on Linux (bubblewrap) and macOS (Seatbelt); gitleaks scans the full history in CI so keys don't get committed
 - Auto-update: signed manifest + sha256 check, automatic rollback on failure; system proxy and download mirrors
 - Storage overview, adjustable retention, clean-up preview, low disk space warning
 
@@ -366,7 +366,7 @@ Not there yet:
 - No CPU limits for plugins; memory is only roughly capped with rlimit on Linux.
 - Secrets live in a local encrypted file; OS keychain support isn't wired up.
 - Windows has no OS sandbox, so "can run commands" there relies only on the fixed deny rules and the post-run check; the guard's path checks assume Unix paths, so the write-outside-workspace check isn't reliable on Windows.
-- The command sandbox hasn't been tested on a real Mac yet.
+- On macOS the command sandbox has so far only been tested end to end in CI (real Seatbelt).
 - I've installed the Linux packages and the macOS .dmg myself. The Windows installer comes out of CI and hasn't been clicked through on a real machine yet.
 - Builds are unsigned by default.
 
