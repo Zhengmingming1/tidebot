@@ -9,6 +9,9 @@
   // why it can't send); tidebot keeps one turn at a time (409 busy) instead of a queue.
   var RC_LIVE_MAX = 200, RC_POLL_MS = 1500, rcEs = null, rcEsRun = "", rcTick = null;
   function stopChatStream() { if (rcEs) { rcEs.close(); rcEs = null; rcEsRun = ""; } }
+  // rcGone404: the answer says the session itself is gone (deleted elsewhere), not that a
+  // route is unavailable (those 404s carry no code)
+  function rcGone404(e) { return !!(e && e.status === 404 && e.data && e.data.code === "not_found"); }
   function rcDone(st) { return st === "succeeded" || st === "failed" || st === "timeout" || st === "canceled"; }
   function rcBusy(st) { return st === "running" || st === "queued"; }
   function rcDraftKey(id) { return "rc_" + id; }
@@ -432,6 +435,8 @@
       if (st.polling) { stopPoll(); st.polling = false; }
       stopChatStream(); sync(); o.onGone();
     };
+    // lost: an action on the page found the session deleted: the same as a read saying so
+    var lost = function () { if (!document.contains(sec) || !st.id) return; st.sig = ""; if (o.onGone) gone(); else reset(); };
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var v = ta.value.trim();
@@ -465,7 +470,7 @@
         paintMode(v); sync();
         if (!st.id) { modeSel._prev = v; return; }
         return api("/api/chat-sessions/" + enc(st.id) + "/mode", { method: "PUT", body: { mode: v } }).then(function (x) { st.ses = Object.assign(st.ses || {}, { permission_mode: x.permission_mode }); modeSel._prev = v; toast(T("rc.mode_saved", { m: T("rn." + v) })); })
-          .catch(function (e) { paintMode(prev); sync(); showErr(rcErrText(e)); });
+          .catch(function (e) { paintMode(prev); if (rcGone404(e)) { lost(); return; } sync(); showErr(rcErrText(e)); });
       });
     });
     paintMode();
@@ -479,7 +484,7 @@
       api("/api/chat-sessions/" + enc(st.id) + "/effort", { method: "PUT", body: { effort: v } }).then(function (x) {
         st.ses = Object.assign(st.ses || {}, { effort: x.effort || "" }); effSel._prev = v;
         toast(T("rc.effort_saved", { e: T("rc.effort_" + (v || "auto")) }));
-      }).catch(function (e) { paintEffort(prev); showErr(rcErrText(e)); }).then(function () { effBusy = false; if (document.contains(sec)) sync(); });
+      }).catch(function (e) { paintEffort(prev); if (rcGone404(e)) lost(); else showErr(rcErrText(e)); }).then(function () { effBusy = false; if (document.contains(sec)) sync(); });
     });
     paintEffort(effSel ? effSel.value : "");
     // a web font that arrives later changes the text width
@@ -511,5 +516,7 @@
     });
     sync();
     if (o.pre) { st.sig = o.pre.sig || ""; st.sigId = st.id; turnsOf(o.pre).forEach(function (t) { st.painted[t.index] = rcTurnHtml(t); }); paint(o.pre); } else load();
-    return { load: load };
+    // lost / isGone: for the page's own buttons (删除, 存为任务, 能力 …) whose answers may
+    // be the first to find the session deleted, or come back after it was
+    return { load: load, lost: lost, isGone: function () { return !!st.gone; } };
   }

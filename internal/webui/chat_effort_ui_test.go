@@ -29,7 +29,7 @@ func TestChatEffortUI(t *testing.T) {
 		`api("/api/chat-sessions/" + enc(st.id) + "/effort", { method: "PUT", body: { effort: v } })`,
 		`if (effSel) effSel.disabled = b || !!st.gone;`,
 		`document.activeElement !== effSel && !effBusy) paintEffort(s.effort);`,
-		`.catch(function (e) { paintEffort(prev); showErr(rcErrText(e)); })`,
+		`.catch(function (e) { paintEffort(prev); if (rcGone404(e)) lost(); else showErr(rcErrText(e)); })`,
 	} {
 		if !strings.Contains(app, want) {
 			t.Errorf("app.js lacks %q", want)

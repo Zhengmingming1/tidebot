@@ -36,7 +36,9 @@
     var b = (s.bindings || []).filter(function (x) { return !x.missing; }), names = b.map(function (x) { return x.name; }).join("、");
     return '<button type="button" class="rc-tag rc-caps" id="cs-caps" data-tip="' + esc(b.length ? T("cs.caps_tip", { l: names }) : T("cs.caps_none_tip")) + '">' + ic("box", "sm") + esc(T("cs.caps", { n: num(b.length) })) + "</button>";
   }
-  function csCapsDialog(s, onSaved) {
+  // onGone: the save found the session deleted elsewhere — the dialog closes and the
+  // page explains (no error line asking to try again)
+  function csCapsDialog(s, onSaved, onGone) {
     return Promise.all([api("/api/skills").catch(function () { return []; }), typeof capList === "function" ? capList().catch(function () { return []; }) : []]).then(function (r) {
       var skills = r[0] || [], caps = r[1] || [], on = {};
       (s.bindings || []).forEach(function (b) { on[b.kind + ":" + b.id] = 1; });
@@ -55,6 +57,7 @@
           $$("input[data-k]", root).forEach(function (x) { if (x.checked) body[x.getAttribute("data-k") === "skill" ? "skills" : "capabilities"].push(x.value); });
           b.disabled = true;
           api("/api/chat-sessions/" + enc(s.id) + "/bindings", { method: "PUT", body: body }).then(function (x) { close(); toast(T("cs.caps_saved")); onSaved(x); }).catch(function (x) {
+            if (onGone && rcGone404(x)) { close(); onGone(); return; }
             b.disabled = false; if (!x.auth) $("#cs-caps-err", root).textContent = rcErrText(x);
           });
         });
@@ -264,41 +267,48 @@
       csListWatch.check = chat.load;
       thread.scrollTop = thread.scrollHeight;
       var drafts = csDraftBar(sec, s);
+      // The head buttons' answers may be the first to find the session deleted elsewhere,
+      // or come back after the page learned it: either way the gone note explains it, no
+      // error toast, and a button csGone turned off stays off (chat.lost / chat.isGone).
+      var lostOr = function (f) { return function (x) { if (rcGone404(x)) chat.lost(); else f(x); }; };
       $("#cs-save-task", sec).addEventListener("click", function (e) {
         var b = e.currentTarget; b.disabled = true;
-        api("/api/chat-sessions/" + enc(s.id) + "/task-preset", { fresh: true }).then(function (p) { taskFormModal(null, p); }).catch(fail).then(function () { b.disabled = false; });
+        api("/api/chat-sessions/" + enc(s.id) + "/task-preset", { fresh: true }).then(function (p) { if (!chat.isGone()) taskFormModal(null, p); }).catch(lostOr(fail)).then(function () { b.disabled = chat.isGone(); });
       });
       var cur = s, wireCaps = function () {
         var btn = $("#cs-caps");
         if (btn) btn.addEventListener("click", function () {
+          if (chat.isGone()) return;
           csCapsDialog(cur, function (x) {
             cur.bindings = x.bindings;
             var old = $("#cs-caps"), tmp = document.createElement("div"); tmp.innerHTML = csCapsTag(cur);
-            if (old) { old.replaceWith(tmp.firstChild); wireCaps(); }
-          }).catch(fail);
+            if (old) { tmp.firstChild.disabled = chat.isGone(); old.replaceWith(tmp.firstChild); wireCaps(); }
+          }, chat.lost).catch(fail);
         });
       };
       wireCaps();
       // P5: one way to tune a skill here — 「改技能」 (the draft loop). The older AI
       // 「优化技能」 proposal lives on the skill page under 进阶.
-      var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){capGrantsDialog(s.id).catch(fail);});
+      var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){if(!chat.isGone())capGrantsDialog(s.id).catch(lostOr(fail));});
       $("#cs-del").addEventListener("click", function (e) {
         var b = e.currentTarget;
         // a draft's unsaved changes live only in the session folder: name them before
         // they go with it (the bar's state may be a turn old, so ask once)
         b.disabled = true;
         (drafts ? drafts.unsaved() : Promise.resolve([])).then(function (u) {
-          b.disabled = false;
-          return confirmDialog({ title: T("cs.del_title"), body: csDelBody(u), ok: T("cs.del"), danger: true });
+          b.disabled = chat.isGone();
+          return !b.disabled && confirmDialog({ title: T("cs.del_title"), body: csDelBody(u), ok: T("cs.del"), danger: true });
         }).then(function (y) {
           if (!y) return;
           b.disabled = true;
-          return api("/api/chat-sessions/" + enc(s.id), { method: "DELETE" }).then(function () {
+          var done = function () {
             toast(T("cs.deleted"));
             draftClear("cs_" + s.id);
             if (location.hash === "#/chat/" + enc(s.id) || location.hash === "#/chat/" + s.id) location.hash = "#/chat";
-          });
-        }).catch(function (x) { b.disabled = false; if (!x.auth) toast(rcErrText(x), true); });
+          };
+          // deleted elsewhere while the confirmation was open: what was asked for is done
+          return api("/api/chat-sessions/" + enc(s.id), { method: "DELETE" }).then(done, function (x) { if (rcGone404(x)) done(); else throw x; });
+        }).catch(function (x) { b.disabled = chat.isGone(); if (!x.auth) toast(rcErrText(x), true); });
       });
     });
   }
