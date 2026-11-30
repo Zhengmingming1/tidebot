@@ -140,12 +140,15 @@
       if (csListWatch.again) { csListWatch.again = false; csListPoke(false); }
     });
   }
+  // Rows deleted elsewhere go, except the open session's: it stays in place until its own
+  // read says 404 (csListWatch.check, one short request: it may only have dropped out of the
+  // newest 200), then csGone greys it with the reason. A list emptied elsewhere leaves only
+  // that row, or 「还没有会话」 in the column (same width, nothing jumps).
   function csListPatch(nav, list) {
-    if (!list.length) return; // emptied elsewhere: the next visit shows the empty page
     var act = $(".cs-item.active", nav), cur = act ? act.getAttribute("data-cs") : "";
     var a = document.activeElement, focus = a && nav.contains(a) ? a.getAttribute("data-cs") : null;
-    var kids = $$(".cs-item", nav), old = {}, keep = new Set(), out = [];
-    kids.forEach(function (el) { old[el.getAttribute("data-cs")] = el; });
+    var kids = $$(".cs-item", nav), old = {}, keep = new Set(), out = [], curAt = -1;
+    kids.forEach(function (el, i) { old[el.getAttribute("data-cs")] = el; if (el === act) curAt = i; });
     list.forEach(function (x) {
       var html = csItemHtml(x, cur), el = old[x.id];
       if (!el || (el._h !== html && el.outerHTML !== html)) {
@@ -153,10 +156,46 @@
       }
       el._h = html; keep.add(el); out.push(el);
     });
-    var none = $(".cs-none", nav); if (none) none.remove();
+    var missing = act && !keep.has(act);
+    if (missing) { keep.add(act); out.splice(Math.min(curAt, out.length), 0, act); }
+    var none = $(".cs-none", nav); if (none && out.length) none.remove();
     kids.forEach(function (el) { if (!keep.has(el)) el.remove(); });
     out.forEach(function (el, i) { if (nav.children[i] !== el) nav.insertBefore(el, nav.children[i] || null); });
+    if (!out.length && !none) nav.insertAdjacentHTML("beforeend", '<p class="cs-none">' + esc(T("cs.none")) + "</p>");
     if (focus) { var f = $('[data-cs="' + focus + '"]', nav); if (f && f !== document.activeElement) f.focus({ preventScroll: true }); }
+    if (missing && !act.classList.contains("gone") && csListWatch.check) csListWatch.check();
+  }
+  // The open session was deleted elsewhere (its read or a send said 404). The page stays
+  // readable instead of jumping away: the row greys out with the reason, the actions that
+  // would only fail are disabled, and a note offers a new session that takes whatever is
+  // in the message box along (draft "cs_new"). Contrast:
+  // open-webui/open-webui src/lib/components/chat/Chat.svelte (refreshChat: a chat that
+  // fails to load is cleared and the page goes to "/"); only the idea, not the code.
+  function csRowGone(el) {
+    if (!el || el.classList.contains("gone")) return;
+    el.classList.add("gone"); el.setAttribute("aria-disabled", "true"); el.title = T("cs.gone_tip");
+  }
+  function csGone(sec, id) {
+    csRowGone($('#cs-list [data-cs="' + id + '"]'));
+    $$(".cs-head button, #cs-caps, #cs-draft button", sec).forEach(function (b) { b.disabled = true; });
+    if ($("#cs-gone", sec)) return;
+    var form = $("#rc-form", sec);
+    if (!form) return;
+    form.insertAdjacentHTML("beforebegin", '<div class="cs-gone" id="cs-gone" role="status">' + ic("info", "sm") + '<span class="ell" data-tip="' + esc(T("cs.gone_tip_long")) + '">' + esc(T("cs.gone")) + "</span>" +
+      '<button type="button" class="btn sm primary" id="cs-gone-new" data-tip="' + esc(T("cs.gone_new_tip")) + '">' + ic("plus", "sm") + esc(T("cs.gone_new")) + "</button></div>");
+    $("#cs-gone-new", sec).addEventListener("click", function () {
+      csGoneCarry(id, ($("#rc-in", sec) || {}).value || "");
+      location.hash = "#/chat";
+    });
+  }
+  // csGoneCarry moves the typed text to the new session's draft (after any text already
+  // waiting there) and drops the deleted session's draft.
+  function csGoneCarry(id, text) {
+    if (String(text).trim()) {
+      var was = draftLoad("cs_new"), prev = was ? was.text.replace(/\s+$/, "") : "";
+      draftSave("cs_new", prev && prev !== text ? prev + "\n\n" + text : text);
+    }
+    draftClear("cs_" + id);
   }
   // The first session(s) on a page that had none: add the column like csPageHtml would.
   function csListAdd(page, list) {
@@ -176,7 +215,7 @@
       var list = csListFrom(r[0]), s = r[1];
       mount(csPageHtml(list, s), "chat", s ? [[T("nav.chat"), "#/chat"], [csTitle(s)]] : [[T("nav.chat")]]);
       $$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });
-      csListWatch.cur = s ? s.id : "";
+      csListWatch.cur = s ? s.id : ""; csListWatch.check = null;
       csListTimer();
       var sec = $("#rc"), thread = $("#rc-thread", sec), stick = true;
       thread.addEventListener("scroll", function () { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 32; }, { passive: true });
@@ -190,7 +229,7 @@
         $("#rc-in", sec).focus();
         return;
       }
-      bindChat(sec, {
+      var chat = bindChat(sec, {
         id: s.id, key: "cs_" + s.id, ph: "cs.ph", send_tip: "cs.send_tip", pre: s, turns: csAll,
         // the skill drafts come with the session (when no turn is being answered)
         query: function () { return "drafts=1"; },
@@ -206,8 +245,9 @@
           if (el && el._h !== html && el.outerHTML !== html) { var tmp = document.createElement("div"); tmp.innerHTML = html; el.replaceWith(tmp.firstChild); $('[data-cs="' + s.id + '"]')._h = html; }
           requestAnimationFrame(bottom);
         },
-        onGone: function () { location.hash = "#/chat"; }
+        onGone: function () { csGone(sec, s.id); }
       });
+      csListWatch.check = chat.load;
       thread.scrollTop = thread.scrollHeight;
       var drafts = csDraftBar(sec, s);
       $("#cs-save-task", sec).addEventListener("click", function (e) {

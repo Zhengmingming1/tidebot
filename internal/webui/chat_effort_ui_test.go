@@ -27,7 +27,7 @@ func TestChatEffortUI(t *testing.T) {
 		`body: { origin: "chat", permission_mode: mode, effort: effort }`,
 		`mode: s ? s.permission_mode : "exec", effort: s ? s.effort : "" })`,
 		`api("/api/chat-sessions/" + enc(st.id) + "/effort", { method: "PUT", body: { effort: v } })`,
-		`if (effSel) effSel.disabled = b;`,
+		`if (effSel) effSel.disabled = b || !!st.gone;`,
 		`document.activeElement !== effSel && !effBusy) paintEffort(s.effort);`,
 		`.catch(function (e) { paintEffort(prev); showErr(rcErrText(e)); })`,
 	} {

@@ -25,7 +25,7 @@ func TestChatListLive(t *testing.T) {
 	if !strings.Contains(src, `$$("#cs-list .cs-item").forEach(function (el, i) { if (list[i]) el._h = csItemHtml(list[i], s ? s.id : ""); });`) {
 		t.Fatal("renderChat doesn't tag the first rows with their HTML")
 	}
-	if strings.Contains(src[start:end], "\n  setInterval(") || !strings.Contains(src, "csListWatch.cur = s ? s.id : \"\";\n      csListTimer();") {
+	if strings.Contains(src[start:end], "\n  setInterval(") || !strings.Contains(src, "csListWatch.cur = s ? s.id : \"\"; csListWatch.check = null;\n      csListTimer();") {
 		t.Fatal("the fallback check must start with the page, not when the script loads")
 	}
 	live, err := os.ReadFile("src/live-session.js")
@@ -39,12 +39,15 @@ func TestChatListLive(t *testing.T) {
 		t.Fatal("bundle lacks csListPatch")
 	}
 	runNode(t, `
-function El(html) { this.outerHTML = html; this.parent = null; var m = /data-cs="([^"]*)"/.exec(html); this.cs = m ? m[1] : ""; this.cls = /class="([^"]*)"/.exec(html)[1].split(" "); }
-El.prototype.getAttribute = function (k) { return k === "data-cs" ? this.cs : null; };
+function El(html) { this.outerHTML = html; this.parent = null; var m = /data-cs="([^"]*)"/.exec(html); this.cs = m ? m[1] : ""; this.cls = /class="([^"]*)"/.exec(html)[1].split(" "); var el = this; this.attrs = {};
+  this.classList = { contains: function (c) { return el.cls.indexOf(c) >= 0; }, add: function (c) { if (el.cls.indexOf(c) < 0) el.cls.push(c); } }; }
+El.prototype.getAttribute = function (k) { return k === "data-cs" ? this.cs : (this.attrs[k] == null ? null : this.attrs[k]); };
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
 El.prototype.remove = function () { if (this.parent) { var k = this.parent.children; k.splice(k.indexOf(this), 1); this.parent = null; } };
 El.prototype.focus = function () { document.activeElement = this; };
 var nav = { children: [], contains: function (e) { return !!e && e.parent === nav; },
-  insertBefore: function (el, ref) { el.remove(); var i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, el); el.parent = nav; } };
+  insertBefore: function (el, ref) { el.remove(); var i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, el); el.parent = nav; },
+  insertAdjacentHTML: function (where, html) { nav.insertBefore(new El(html), null); } };
 var hasNav = true, page = { cls: ["cs", "cs-no-history"],
   classList: { remove: function (c) { page.cls = page.cls.filter(function (x) { return x !== c; }); } },
   insertAdjacentHTML: function (where, html) { hasNav = true; page.side = html; nav.children = [];
@@ -58,7 +61,10 @@ function has(el, sel) {
   if (sel === ".cs-none") return el.cls.indexOf("cs-none") >= 0;
   var m = /^\[data-cs="(.*)"\]$/.exec(sel); return !!m && el.cs === m[1];
 }
-function $(sel, root) { if (sel === "#cs-list") return mounted && hasNav ? nav : null; if (sel === "#cs") return mounted ? page : null; return nav.children.filter(function (e) { return has(e, sel); })[0] || null; }
+function $(sel, root) { if (sel === "#cs-list") return mounted && hasNav ? nav : null; if (sel === "#cs") return mounted ? page : null; sel = sel.replace(/^#cs-list /, ""); return nav.children.filter(function (e) { return has(e, sel); })[0] || null; }
+function T(k) { return k; } function esc(s) { return String(s); }
+var drafts = {}; function draftLoad(k) { return drafts[k] ? { text: drafts[k] } : null; } function draftSave(k, v) { drafts[k] = v; } function draftClear(k) { delete drafts[k]; }
+var checks = 0;
 function $$(sel) { return nav.children.filter(function (e) { return has(e, sel); }); }
 function enc(s) { return encodeURIComponent(s); }
 function evsLive() { return true; }
@@ -79,7 +85,7 @@ function mount(list, cur) { nav.children = []; list.forEach(function (x) { var e
 function due() { var t = timers.filter(function (x) { return !x.off && !x.done; }); t.forEach(function (x) { x.done = true; }); return t; }
 var tick = function () { return new Promise(function (r) { setImmediate(r); }); };
 (async function () {
-  var A = row("ses_a", "A"), B = row("ses_b", "B"), C = row("ses_c", "C");
+  var F0, A = row("ses_a", "A"), B = row("ses_b", "B"), C = row("ses_c", "C");
   csListFrom({ sessions: [A, B, C], sig: "s1" });
   mount([A, B, C], "ses_b");
   var a0 = nav.children[0], b0 = nav.children[1], c0 = nav.children[2];
@@ -115,10 +121,34 @@ var tick = function () { return new Promise(function (r) { setImmediate(r); }); 
   // an {unchanged} with another sig: rows stay, sig forgotten (full list next time)
   replies.push({ unchanged: true, sig: "zz" }); t[0].f(); await tick(); await tick();
   ok(nav.children.length === 3 && csListPath().indexOf("since") < 0, "unmatched unchanged");
-  // a failed ask or an empty list leaves the column alone
+  // a failed ask leaves the column alone
+  csListWatch.check = function () { checks++; };
   replies.push(new Error("down")); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.length === 3 && checks === 0, "failed list touched the column");
+  // the open session B drops out of the list: its row stays in place (no jump) and its own
+  // read is asked once (it may only have left the newest 200); the others patch as usual
+  replies.push({ sessions: [C2, D], sig: "g1" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.map(function (e) { return e.cs; }).join() === "ses_c,ses_d,ses_b" && nav.children[2] === b0, "open row moved / dropped " + nav.children.map(function (e) { return e.cs; }));
+  ok(checks === 1, "open session not checked " + checks);
+  // its read said 404: greyed with the reason; later lists keep it and don't ask again
+  csRowGone(b0); csRowGone(b0);
+  ok(b0.cls.join(" ") === "cs-item active gone" && b0.attrs["aria-disabled"] === "true" && b0.title === "cs.gone_tip", "gone row " + b0.cls);
+  // emptied elsewhere: only the open (gone) row is left, nothing else, no 「还没有会话」 yet
   replies.push({ sessions: [], sig: "s3" }); csListPoke(true); due()[0].f(); await tick(); await tick();
-  ok(nav.children.length === 3, "empty / failed list cleared the column");
+  ok(nav.children.length === 1 && nav.children[0] === b0 && checks === 1, "empty list with the open row " + nav.children.length + " " + checks);
+  // with no open session in the column an emptied list says so, once, and a new session replaces it
+  nav.children = []; mount([A, D], ""); csListLast = { sig: "n0", list: [A, D] };
+  replies.push({ sessions: [], sig: "n1" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.length === 1 && nav.children[0].cls[0] === "cs-none" && checks === 1, "emptied column " + nav.children.map(function (e) { return e.cls; }));
+  replies.push({ sessions: [], sig: "n2" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.length === 1, "cs-none added twice");
+  replies.push({ sessions: [F0 = row("ses_g", "G")], sig: "n3" }); csListPoke(true); due()[0].f(); await tick(); await tick();
+  ok(nav.children.length === 1 && nav.children[0].cs === "ses_g", "cs-none kept beside a row");
+  // 在新会话中继续 takes the typed text after any text waiting for the new session
+  drafts = { cs_ses_b: "half", cs_new: "older  " };
+  csGoneCarry("ses_b", "half"); ok(drafts.cs_new === "older\n\nhalf" && !("cs_ses_b" in drafts), "carry " + JSON.stringify(drafts));
+  drafts = { cs_ses_b: "x" }; csGoneCarry("ses_b", "  "); ok(!("cs_new" in drafts) && !("cs_ses_b" in drafts), "carry blank " + JSON.stringify(drafts));
+  drafts = {}; csGoneCarry("ses_b", "same"); csGoneCarry("ses_b", "same"); ok(drafts.cs_new === "same", "carry twice " + drafts.cs_new);
   // off the page: no ask
   mounted = false; var n = calls.length; csListPoke(true); ok(due().length === 0 && calls.length === n, "asked off the page");
   // a page opened with no history (no column): still watched; nothing yet leaves it alone,

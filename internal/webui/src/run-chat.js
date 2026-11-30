@@ -325,7 +325,7 @@
     var busy = function () { return st.sending || !!(st.ses && (st.ses.status === "running" || (st.ses.turn_list || []).some(function (t) { return t.index > 0 && rcBusy(t.status); }))); };
     var sync = function () {
       var b = busy(), empty = !ta.value.trim();
-      send.disabled = b || empty;
+      send.disabled = b || empty || !!st.gone;
       ta.placeholder = T(o.ph || "rc.ph");
       send.setAttribute("data-tip", T(b ? "rc.busy_tip" : o.send_tip || "rc.send_tip"));
       var s = st.ses, html = "";
@@ -333,8 +333,8 @@
         '<span class="num" tabindex="0" data-tip="' + esc(T("rc.meta_tip", { n: num(s.turns), c: usd(s.cost_usd, 4) })) + '">' + esc(T("rc.meta", { n: num(s.turns) })) + "</span>";
       if (meta._h !== html) { meta.innerHTML = html; meta._h = html; }
       $("#rc-noweb", sec).hidden = !!(s && s.web_access) || !!(modeSel && modeSel.value === "exec"); // command sessions have network
-      if (modeSel) modeSel.disabled = b;
-      if (effSel) effSel.disabled = b;
+      if (modeSel) modeSel.disabled = b || !!st.gone;
+      if (effSel) effSel.disabled = b || !!st.gone;
     };
     // keyed by turn: only a turn whose content changed is redrawn (no flicker, the live
     // lines of the turn being answered are kept)
@@ -375,7 +375,7 @@
     // {unchanged} instead of sending every turn's answer again, and nothing is re-rendered
     // (each repaint used to turn every answer's markdown into HTML again to compare it).
     var load = function () {
-      if (!st.id) return Promise.resolve();
+      if (!st.id || st.gone) return Promise.resolve();
       var id = st.id, since = st.ses && st.sig && st.sigId === id ? "since=" + enc(st.sig) : "";
       // the session's extension proposals ride along (one request per poll, not two)
       var caps = typeof capSessionQuery === "function" ? capSessionQuery(sec) : "";
@@ -393,17 +393,25 @@
         if (!document.contains(sec)) return;
         if (e.status === 404) {
           st.sig = "";
-          if (o.onGone) { o.onGone(); return; }
+          if (o.onGone) { gone(); return; }
           st.id = ""; st.ses = null; thread.innerHTML = ""; st.painted = {}; if ($("#rc-sep", sec)) $("#rc-sep", sec).hidden = true; sync(); return;
         }
         if (!st.ses) thread.innerHTML = errorState(rcErrText(e));
       });
     };
     var showErr = function (m) { err.textContent = m || ""; };
+    // o.onGone: the session was deleted elsewhere (a read or a send said 404). Nothing more
+    // is sent or polled for it; the page decides what to show (the text typed stays).
+    var gone = function () {
+      if (st.gone) return;
+      st.gone = true; showErr("");
+      if (st.polling) { stopPoll(); st.polling = false; }
+      stopChatStream(); sync(); o.onGone();
+    };
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var v = ta.value.trim();
-      if (!v || busy()) return;
+      if (!v || busy() || st.gone) return;
       if (new Blob([v]).size > 16384) { showErr(T("rc.err_too_long")); return; }
       showErr(""); st.sending = true; sync();
       var made = null;
@@ -417,6 +425,7 @@
       }).catch(function (e) {
         if (made && o.dropEmpty) { api("/api/chat-sessions/" + enc(made.id), { method: "DELETE" }).catch(function () {}); st.id = ""; }
         if (e.auth || !document.contains(sec)) return;
+        if (e.status === 404 && !made && o.onGone) { gone(); return; }
         showErr(rcErrText(e));
         if (e.data && e.data.code === "busy") load();
       }).then(function () { st.sending = false; if (document.contains(sec)) sync(); });
