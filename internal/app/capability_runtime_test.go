@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/Zhengmingming1/tidebot/internal/contextplan"
 	"os"
@@ -184,5 +185,23 @@ func TestCapabilityExportDefaultsCurrentVersion(t *testing.T) {
 	}
 	if lock.ID != r.ID || len(files) == 0 {
 		t.Fatal("wrong export")
+	}
+}
+
+// Binding an extension uninstalled since the dialog opened is 409 not_installed
+// (before: sql.ErrNoRows, a 500 with "no rows in result set"); an owner deleted
+// meanwhile stays 400 invalid_owner.
+func TestCapabilityBindingGoneAnswers(t *testing.T) {
+	a, r := installedCap(t)
+	ctx := context.Background()
+	var ce *webui.CapabilityError
+	if _, err := a.CapabilityBindingRequest(ctx, "PUT", capability.Binding{OwnerKind: "task", OwnerID: "missing", CapabilityID: r.ID}); !errors.As(err, &ce) || ce.Status != 400 || ce.Code != "invalid_owner" {
+		t.Fatalf("deleted owner: %v", err)
+	}
+	if _, err := a.DB.Exec(`UPDATE capabilities SET status='uninstalled' WHERE id=?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CapabilityBindingRequest(ctx, "PUT", capability.Binding{OwnerKind: "task", OwnerID: "t1", CapabilityID: r.ID}); !errors.As(err, &ce) || ce.Status != 409 || ce.Code != "not_installed" {
+		t.Fatalf("uninstalled extension: %v", err)
 	}
 }

@@ -26,7 +26,7 @@ func (s *Server) handleCapabilityBindings(w http.ResponseWriter, r *http.Request
 	if r.URL.Path == "/api/capability-bindings/targets" && r.Method == "GET" {
 		v, e := s.deps.CapabilityBindings.CapabilityBindingTargets(r.Context())
 		if e != nil {
-			chatErr(w, e)
+			capErr(w, e)
 			return
 		}
 		writeJSON(w, 200, v)
@@ -52,7 +52,7 @@ func (s *Server) handleCapabilityBindings(w http.ResponseWriter, r *http.Request
 	}
 	v, e := s.deps.CapabilityBindings.CapabilityBindingRequest(r.Context(), r.Method, b)
 	if e != nil {
-		chatErr(w, e)
+		capErr(w, e)
 		return
 	}
 	writeJSON(w, 200, v)

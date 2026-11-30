@@ -8626,3 +8626,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 回答中的「停止」、轮次的「撤销改动」在会话被删后的应答仍未逐一检查（它们以运行为目标，运行行不随会话删除，预计无害）。
 - 冻结后的草稿行状态仍写「有改动」，可改成「已随会话删除」；技能很多时草稿栏折叠、`allowAllUnixSockets` 显式开关仍待做。
 - 其他直接调用 `chatErr` 的非会话 handler 是否也吞掉了自己的错误类型，值得统一排查一次。
+
+### 2026-11-30（续）：扩展绑定和依赖偏好设置的错误不再一律报 500 英文原文（BUG / 错误映射）
+
+这是 2026-11-30 15:46 America/Los_Angeles 的优化，接上一轮后续想法「其他直接调用 `chatErr` 的非会话 handler 是否也吞掉了自己的错误类型」。
+
+- **问题**（`tb-measure/cap_pref_err.py`：「扩展 → 工具与运行时 → 依赖偏好设置」里填 `dws` / 相对路径 `bin/dws` 保存；HEAD 构建实测）：
+  - `handleCapabilityDependencyPreferences`、`handleCapabilityBindings`（含 `/targets`）把错误交给 `chatErr`，它不认识 `CapabilityError`：相对路径（`invalid_path`）、命令名不合法（`invalid_tool`）、超过 128 条偏好（`preference_limit`）、每个任务 / 节点超过 16 个扩展（`binding_limit`）、绑定对象已删除（`invalid_owner`）全部变成 **HTTP 500**，对话框显示英文原文（如「configured executable path must be absolute」，中文界面也是）。
+  - 绑定对话框开着时扩展被卸载再点绑定：`Store.Get` 的 `sql.ErrNoRows` 原样上抛，500 加「找不到对应的记录」。
+- **改法**（不加任何限制，没有新接口）：
+  - 两个 handler 改用上一轮抽出的 `capErr`（保留 `CapabilityError` 的状态码和 code，其余照旧走 `chatErr`）。
+  - `CapabilityBindingRequest`：扩展已不是已安装状态返回 409 `not_installed`。
+  - WebUI 新增 `capErrText(e)`：有 `cap.err_<code>` 文案就用（6 条，中英），否则退回 `rcErrText`；登录失效交给登录框，不写错误行。绑定对话框的绑定 / 解绑、依赖偏好的保存 / 重置都用它。
+- **前后对比**（同一脚本，1024×655）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 依赖偏好填相对路径保存 | HTTP 500，「configured executable path must be absolute」 | HTTP 400 `invalid_path`，「可执行文件路径要写完整的绝对路径，或留空。」/ en 同义 |
+| 绑定时扩展已卸载 | 500，「找不到对应的记录…」 | 409 `not_installed`，「这个扩展已卸载，不能再绑定。」 |
+
+  无脚本错误。
+- **测试**：新增 `TestCapabilityBindingPreferenceErrorCodes`（绑定 PUT、`/targets`、偏好 PUT 三个入口：`CapabilityError` 含包装后保留状态码和 code，其余 500；改前全部 500）、`TestCapabilityBindingPreferenceErrorTexts`（两个对话框都用 `capErrText`，6 个 code 中英文案齐全，并在 node 下跑 `testdata/capability-errors.cjs`：翻译、退回、登录失效、绑定 / 解绑 / 保存偏好失败后错误行和按钮恢复）、`TestCapabilityBindingGoneAnswers`（绑定对象不存在 400 `invalid_owner`，扩展卸载后 409 `not_installed`）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
+- **截图**：`/workspace/tidebot-shots/2026-11-30-1600-cap-pref-err-zh-CN.png`、`-en.png`（1024×655，石墨）。
+
+**心得**：上一轮把 `capErr` 抽出来后，`rg chatErr\(` 一遍就能找到同类遗漏；错误映射函数存在不等于每个入口都用上了，抽函数的那一轮就该顺手把调用点扫完。
+
+**参考**：无外部借鉴。
+
+**后续想法**：
+- `invalid_owner` 时可以像授权对话框一样用最新的目标列表重新打开绑定对话框，而不是只提示。
+- 依赖偏好对话框保存成功后整个关掉再打开（会闪一下），可改为原地重画列表。
+- 冻结后的草稿行状态仍写「有改动」；技能很多时草稿栏折叠、`allowAllUnixSockets` 显式开关仍待做。

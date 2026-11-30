@@ -422,6 +422,9 @@ func (a *App) CapabilityBindingRequest(ctx context.Context, method string, b cap
 		return map[string]bool{"ok": true}, a.caps().Unbind(ctx, b)
 	}
 	if _, err := a.caps().Get(ctx, b.CapabilityID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) { // uninstalled since the dialog opened
+			return nil, capError(409, "not_installed", "capability is not installed")
+		}
 		return nil, err
 	}
 	targets, err := a.CapabilityBindingTargets(ctx)

@@ -206,11 +206,11 @@
         $("#cap-bind-save", root).addEventListener("click", function (e) {
           var value = $("#cap-bind-target", root).value, target = value !== "" && targets[Number(value)]; if (!target) return;
           var b = e.currentTarget; b.disabled = true;
-          api("/api/capability-bindings", { method: "PUT", body: { owner_kind: target.kind, owner_id: target.id, capability_id: capID } }).then(function () { close(); toast(T("cap.bound")); }).catch(function (err) { b.disabled = false; $("#cap-bind-error", root).textContent = err.message; });
+          api("/api/capability-bindings", { method: "PUT", body: { owner_kind: target.kind, owner_id: target.id, capability_id: capID } }).then(function () { close(); toast(T("cap.bound")); }).catch(function (err) { b.disabled = false; $("#cap-bind-error", root).textContent = capErrText(err); });
         });
         $$("[data-cap-unbind]", root).forEach(function (b) { b.addEventListener("click", function () {
           b.disabled = true; var value = bindings[Number(b.getAttribute("data-cap-unbind"))];
-          api("/api/capability-bindings", { method: "DELETE", body: value }).then(function () { b.closest(".cap-bound-row").remove(); toast(T("cap.unbound")); }).catch(function (err) { b.disabled = false; $("#cap-bind-error", root).textContent = err.message; });
+          api("/api/capability-bindings", { method: "DELETE", body: value }).then(function () { b.closest(".cap-bound-row").remove(); toast(T("cap.unbound")); }).catch(function (err) { b.disabled = false; $("#cap-bind-error", root).textContent = capErrText(err); });
         }); });
       });
     });
@@ -315,6 +315,14 @@
   function capGrantErrText(e) {
     var code = e && e.data && e.data.code;
     return code && state.dict["cap.grant_err_" + code] ? T("cap.grant_err_" + code) : rcErrText(e);
+  }
+  // Binding and dependency-preference answers: the server's CapabilityError
+  // code in the page's language (before, all of them came back as a 500 with
+  // the raw English message); a lost sign-in is left to the login dialog.
+  function capErrText(e) {
+    var code = e && e.data && e.data.code;
+    if (e && e.auth) return "";
+    return code && state.dict["cap.err_" + code] ? T("cap.err_" + code) : rcErrText(e);
   }
   function capGrantsDialog(sid, onGone, note) {
     return api("/api/capability-grants?session_id=" + enc(sid), { fresh: true }).then(function (groups) {
@@ -530,8 +538,8 @@
     return api('/api/capabilities/dependency-preferences',{fresh:true}).then(function(r){
       modal('<h2>'+esc(T('cap.dependency_preferences'))+'</h2><p class="muted sm">'+esc(T('cap.preferences_note'))+'</p><form id="cap-preference-form"><label class="field"><span>'+esc(T('cap.tool_name'))+'</span><input name="name" required maxlength="128"></label><label class="field"><span>'+esc(T('cap.executable_path'))+'</span><input name="path" maxlength="4096"></label><label class="cap-check"><input type="checkbox" name="prefer_managed"> '+esc(T('cap.prefer_managed'))+'</label><button type="submit" class="btn">'+esc(T('cap.save_preference'))+'</button></form><div data-preferences>'+ (r.preferences||[]).map(function(p){return '<p>'+esc(p.name+' · '+(p.path||'')+' · '+(p.prefer_managed?T('cap.prefer_managed'):T('cap.system_first')))+'</p><button type="button" class="btn sm ghost" data-preference-remove="'+esc(p.name)+'">'+esc(T('cap.reset_preference'))+'</button>';}).join('')+'</div><p data-preference-error class="field-err" role="alert"></p><div class="actions"><button class="btn ghost" data-close>'+esc(T('btn.close'))+'</button></div>',function(root,close){
         var err=$('[data-preference-error]',root);
-        $('#cap-preference-form',root).addEventListener('submit',function(e){e.preventDefault();var f=e.currentTarget,b=$('button',f);b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'PUT',body:{name:f.elements.name.value,path:f.elements.path.value,prefer_managed:f.elements.prefer_managed.checked}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=e.message;b.disabled=false;});});
-        $$('[data-preference-remove]',root).forEach(function(b){b.addEventListener('click',function(){b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'DELETE',body:{name:b.getAttribute('data-preference-remove')}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=e.message;b.disabled=false;});});});
+        $('#cap-preference-form',root).addEventListener('submit',function(e){e.preventDefault();var f=e.currentTarget,b=$('button',f);b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'PUT',body:{name:f.elements.name.value,path:f.elements.path.value,prefer_managed:f.elements.prefer_managed.checked}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});
+        $$('[data-preference-remove]',root).forEach(function(b){b.addEventListener('click',function(){b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'DELETE',body:{name:b.getAttribute('data-preference-remove')}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});});
       });
     });
   }

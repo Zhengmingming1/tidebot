@@ -40,7 +40,7 @@ func (s *Server) handleCapabilityDependencyPreferences(w http.ResponseWriter, r 
 	}
 	out, err := api.CapabilityDependencyPreferenceRequest(r.Context(), r.Method, req)
 	if err != nil {
-		chatErr(w, err)
+		capErr(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
