@@ -8485,7 +8485,11 @@ wireCaps();
 var grants=document.createElement("button");grants.type="button";grants.className="btn sm ghost";grants.textContent=T("cap.external_tools");$(".cs-head",sec).insertBefore(grants,$("#cs-del",sec));grants.addEventListener("click",function(){capGrantsDialog(s.id).catch(fail);});
 $("#cs-del").addEventListener("click",function(e){
 var b=e.currentTarget;
-confirmDialog({title:T("cs.del_title"),body:T("cs.del_body"),ok:T("cs.del"),danger:true}).then(function(y){
+b.disabled=true;
+(drafts?drafts.unsaved():Promise.resolve([])).then(function(u){
+b.disabled=false;
+return confirmDialog({title:T("cs.del_title"),body:csDelBody(u),ok:T("cs.del"),danger:true});
+}).then(function(y){
 if(!y)return;
 b.disabled=true;
 return api("/api/chat-sessions/"+enc(s.id),{method:"DELETE"}).then(function(){
@@ -8591,11 +8595,21 @@ d=e;return true;
 wasBusy=running();
 if(take(ses))paint();else load().catch(function(){});
 return{
+unsaved:function(){
+return load().catch(function(){return d;}).then(function(x){return csDraftUnsaved(x);});
+},
 session:function(x){
 var was=wasBusy,got=take(x);cur=x||cur;wasBusy=running();
 if(was&&!wasBusy&&!got&&csDraftList(d).length)load().catch(function(){});else paint();
 }
 };
+}
+function csDraftUnsaved(d){
+return csDraftList(d).filter(function(x){return x.unsaved;}).map(function(x){return x.skill_name||x.skill_id;});
+}
+function csDelBody(u){
+u=u||[];
+return T("cs.del_body")+(u.length?"\n"+T("cs.del_drafts",{n:u.length,l:u.slice(0,5).join(/^zh/.test(state.lang||"")?"、":", ")+(u.length>5?"…":"")}):"");
 }
 function draftStale(d){
 return!!(d&&d.current_version_id&&d.current_version_id!==d.base_version_id&&!(d.saved&&d.saved.version_id===d.current_version_id));

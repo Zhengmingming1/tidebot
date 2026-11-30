@@ -2874,6 +2874,7 @@
   "cs.del": "Delete session",
   "cs.del_title": "Delete this session?",
   "cs.del_body": "The conversation is deleted; each turn's run stays in Runs.",
+  "cs.del_drafts": "{n} skill draft(s) have changes not saved as a version ({l}); they are deleted with the session. To keep them, use Save version in the draft bar first. Saved versions are kept.",
   "cs.deleted": "Session deleted",
   "cs.gone": "This session was deleted elsewhere. You can't send to it any more.",
   "cs.gone_tip": "Deleted elsewhere",
