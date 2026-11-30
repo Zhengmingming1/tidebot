@@ -25,7 +25,7 @@ func TestChatDeleteNamesUnsavedDrafts(t *testing.T) {
 			t.Fatalf("%s: no cs.del_drafts text %v", lang, err)
 		}
 	}
-	src := fnSrc(t, js, "csDraftList") + fnSrc(t, js, "csDraftUnsaved") + fnSrc(t, js, "csDelBody") + fnSrc(t, js, "csDraftBar")
+	src := fnSrc(t, js, "csDraftList") + fnSrc(t, js, "csDraftUnsaved") + fnSrc(t, js, "csDelBody") + fnSrc(t, js, "csNameList") + fnSrc(t, js, "csDraftBar")
 	runNode(t, `
 function El() { this.on = {}; this.hidden = false; this.innerHTML = ""; }
 El.prototype.addEventListener = function (k, f) { this.on[k] = f; };

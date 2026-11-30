@@ -23,7 +23,7 @@ func TestChatGoneStopsSending(t *testing.T) {
 	if !strings.Contains(js, "onReset: function () { rcResetNote(sec); }") || !strings.Contains(js, `id="rc-reset"`) {
 		t.Fatal("a run's chat doesn't explain a conversation deleted elsewhere")
 	}
-	if !strings.Contains(js, "onGone: function () { csGone(sec, s.id); }") || !strings.Contains(js, "csListWatch.check = chat.load;") {
+	if !strings.Contains(js, "onGone: function () { csGone(sec, s.id, drafts ? drafts.gone() : []); }") || !strings.Contains(js, "csListWatch.check = chat.load;") {
 		t.Fatal("the 会话 page doesn't mark a session deleted elsewhere in place")
 	}
 	runNode(t, `

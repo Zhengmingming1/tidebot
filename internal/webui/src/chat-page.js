@@ -175,13 +175,17 @@
     if (!el || el.classList.contains("gone")) return;
     el.classList.add("gone"); el.setAttribute("aria-disabled", "true"); el.title = T("cs.gone_tip");
   }
-  function csGone(sec, id) {
+  // u: the skill drafts whose changes were not saved as a version (they lived in the
+  // session folder, so the delete took them along); named on a second line
+  function csGone(sec, id, u) {
     csRowGone($('#cs-list [data-cs="' + id + '"]'));
     $$(".cs-head button, #cs-caps, #cs-draft button", sec).forEach(function (b) { b.disabled = true; });
     if ($("#cs-gone", sec)) return;
     var form = $("#rc-form", sec);
     if (!form) return;
-    form.insertAdjacentHTML("beforebegin", '<div class="cs-gone" id="cs-gone" role="status">' + ic("info", "sm") + '<span class="ell" data-tip="' + esc(T("cs.gone_tip_long")) + '">' + esc(T("cs.gone")) + "</span>" +
+    var dr = csGoneDrafts(u);
+    form.insertAdjacentHTML("beforebegin", '<div class="cs-gone" id="cs-gone" role="status">' + ic("info", "sm") + '<span class="cs-gone-txt"><span class="ell" data-tip="' + esc(T("cs.gone_tip_long")) + '">' + esc(T("cs.gone")) + "</span>" +
+      (dr ? '<span class="ell" id="cs-gone-dr" data-tip="' + esc(dr + " " + T("cs.gone_drafts_tip")) + '">' + esc(dr) + "</span>" : "") + "</span>" +
       '<button type="button" class="btn sm primary" id="cs-gone-new" data-tip="' + esc(T("cs.gone_new_tip")) + '">' + ic("plus", "sm") + esc(T("cs.gone_new")) + "</button></div>");
     $("#cs-gone-new", sec).addEventListener("click", function () {
       csGoneCarry(id, ($("#rc-in", sec) || {}).value || "");
@@ -196,6 +200,14 @@
       draftSave("cs_new", prev && prev !== text ? prev + "\n\n" + text : text);
     }
     draftClear("cs_" + id);
+  }
+  function csGoneDrafts(u) {
+    u = u || [];
+    return u.length ? T("cs.gone_drafts", { n: u.length, l: csNameList(u) }) : "";
+  }
+  // up to 5 names, joined the way the UI language writes lists
+  function csNameList(u) {
+    return u.slice(0, 5).join(/^zh/.test(state.lang || "") ? "、" : ", ") + (u.length > 5 ? "…" : "");
   }
   // The first session(s) on a page that had none: add the column like csPageHtml would.
   function csListAdd(page, list) {
@@ -245,7 +257,9 @@
           if (el && el._h !== html && el.outerHTML !== html) { var tmp = document.createElement("div"); tmp.innerHTML = html; el.replaceWith(tmp.firstChild); $('[data-cs="' + s.id + '"]')._h = html; }
           requestAnimationFrame(bottom);
         },
-        onGone: function () { csGone(sec, s.id); }
+        // the drafts went with the session: the bar stops offering their buttons and
+        // names the unsaved ones (last known state; the server has nothing left to ask)
+        onGone: function () { csGone(sec, s.id, drafts ? drafts.gone() : []); }
       });
       csListWatch.check = chat.load;
       thread.scrollTop = thread.scrollHeight;
@@ -322,7 +336,7 @@
       '<button type="button" class="icon-btn sm" data-dr="discard"' + off + ' aria-label="' + esc(T("sd.discard_named", { s: x.skill_name })) + '" data-tip="' + esc(T("sd.discard_tip")) + '">' + ic("x", "sm") + "</button></div>";
   }
   function csDraftBar(sec, ses) {
-    var box = $("#cs-draft", sec), tune = $("#cs-tune", sec), d = null, cur = ses, wasBusy = false, busyOp = false;
+    var box = $("#cs-draft", sec), tune = $("#cs-tune", sec), d = null, cur = ses, wasBusy = false, busyOp = false, gone = false;
     if (!box || !tune) return null;
     var base = "/api/chat-sessions/" + enc(ses.id) + "/draft";
     var editable = function () { return (cur && cur.permission_mode) !== "read"; };
@@ -332,16 +346,17 @@
       // 改技能 stays while a skill of the session has no draft yet
       tune.hidden = !!(list.length && !csDraftFree(d).length);
       if (!list.length) { box.hidden = true; box.innerHTML = ""; box._h = ""; return; }
-      var off = running() || busyOp ? " disabled" : "", ed = editable();
+      // gone: deleted elsewhere — a late answer of ours must not turn the buttons back on
+      var off = running() || busyOp || gone ? " disabled" : "", ed = editable();
       var html = list.map(function (x, i) { return csDraftRowHtml(x, i === 0, ed, off); }).join("");
       if (box._h !== html) { box.innerHTML = html; box._h = html; }
       box.hidden = false;
     };
-    var load = function () { return api(base, { fresh: true }).then(function (x) { d = x; paint(); return x; }); };
+    var load = function () { return api(base, { fresh: true }).then(function (x) { if (!gone) { d = x; paint(); } return x; }); };
     var act = function (p) {
       busyOp = true; paint();
-      return p.then(function (x) { d = x; return x; }).catch(function (e) {
-        if (!e.auth) toast(csDraftErr(e), true);
+      return p.then(function (x) { if (!gone) d = x; return x; }).catch(function (e) {
+        if (!e.auth && !gone) toast(csDraftErr(e), true);
         // the skill changed since this page loaded: show the new current version, so
         // the next 采用 names what it replaces
         if (e && e.data && e.data.code === "draft_stale") load().catch(function () {});
@@ -349,6 +364,7 @@
       }).then(function (x) { busyOp = false; paint(); return x; });
     };
     tune.addEventListener("click", function () {
+      if (gone) return;
       if (running()) { toast(T("rc.err_busy"), true); return; }
       (d ? Promise.resolve(d) : load()).then(function (x) {
         if (!(x.skills || []).length) { toast(T("sd.no_skill"), true); return; }
@@ -362,7 +378,7 @@
     });
     box.addEventListener("click", function (e) {
       var b = e.target.closest("[data-dr]"), row = b && b.closest("[data-skill]");
-      if (!b || b.disabled || !d || !row) return;
+      if (!b || b.disabled || gone || !d || !row) return;
       var sid = row.getAttribute("data-skill"), x = csDraftList(d).filter(function (y) { return y.skill_id === sid; })[0];
       if (!x) return;
       var what = b.getAttribute("data-dr");
@@ -402,11 +418,18 @@
     return {
       // names of the skills whose draft has changes not saved as a version (fresh
       // read; the last known state when that fails)
+      // the session was deleted elsewhere: freeze the bar (buttons off, later answers
+      // ignored) and return the unsaved drafts that went with it
+      gone: function () {
+        gone = true; tune.disabled = true; paint();
+        return csDraftUnsaved(d);
+      },
       unsaved: function () {
         return load().catch(function () { return d; }).then(function (x) { return csDraftUnsaved(x); });
       },
       // the session repainted: a finished turn may have changed the drafts
       session: function (x) {
+        if (gone) return;
         var was = wasBusy, got = take(x); cur = x || cur; wasBusy = running();
         if (was && !wasBusy && !got && csDraftList(d).length) load().catch(function () {}); else paint();
       }
@@ -419,7 +442,7 @@
   // (versions already saved stay with the skill)
   function csDelBody(u) {
     u = u || [];
-    return T("cs.del_body") + (u.length ? "\n" + T("cs.del_drafts", { n: u.length, l: u.slice(0, 5).join(/^zh/.test(state.lang || "") ? "、" : ", ") + (u.length > 5 ? "…" : "") }) : "");
+    return T("cs.del_body") + (u.length ? "\n" + T("cs.del_drafts", { n: u.length, l: csNameList(u) }) : "");
   }
   // The skill's current version is neither the one the draft started from nor the
   // one saved from it (adopted in another session, edited or switched on the skill
