@@ -3990,6 +3990,10 @@ button.pill.pl-sb { cursor: pointer; border: 0; font: inherit; }
 .cs-draft-v { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface); color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cs-draft-st { flex: none; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .cs-draft-st.on { color: var(--warn); font-weight: 600; }
+/* the session was deleted elsewhere: the draft went with its folder */
+.cs-draft.gone { border-style: dashed; background: var(--surface-2); }
+.cs-draft.gone .cs-draft-lbl > .i, .cs-draft.gone .cs-draft-lbl strong, .cs-draft.gone .cs-draft-v { color: var(--text-3); }
+.cs-draft-st.lost { color: var(--danger); font-weight: 600; }
 .cs-draft-ro { display: inline-flex; color: var(--text-3); }
 .cs-draft-stale { display: inline-flex; flex: none; color: var(--warn); cursor: default; }
 .cs-draft .btn { flex: none; }

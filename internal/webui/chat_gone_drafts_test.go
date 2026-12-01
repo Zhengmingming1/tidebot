@@ -47,7 +47,7 @@ function csRowGone() {}
 function T(k, o) { return k + (o ? " " + JSON.stringify(o) : ""); }
 function esc(s) { return String(s).replace(/</g, "&lt;"); } function enc(s) { return s; } function ic() { return ""; }
 var toasts = 0; function toast() { toasts++; } function fail() {}
-function csDraftRowHtml(x, first, ed, off) { return x.skill_id + (off ? "[off]" : "[on]"); } function csDraftFree() { return []; }
+function csDraftRowHtml(x, first, ed, off, lost) { return x.skill_id + (off ? "[off]" : "[on]") + (lost ? "[gone]" : ""); } function csDraftFree() { return []; }
 var state = { lang: "zh-CN" }, reads = 0, reply = null, pend = null;
 function api(path, o) {
   reads++;
@@ -66,6 +66,7 @@ function ok(c, m) { if (!c) bad.push(m); }
   // 保存为版本 is out when the session is deleted elsewhere
   box.on.click({ target: { closest: function (s) { return s === "[data-dr]" ? { disabled: false, getAttribute: function () { return "save"; }, closest: function () { return { getAttribute: function () { return "a"; } }; } } : null; } } });
   ok(box.innerHTML === "a[off]b[off]", "busy " + box.innerHTML);
+  ok(box.innerHTML.indexOf("[gone]") < 0, "gone before the session went " + box.innerHTML);
   var u = bar.gone(), n = reads;
   ok(JSON.stringify(u) === JSON.stringify(["<A>"]), "unsaved " + JSON.stringify(u));
   ok(n === 1, "asked the server " + n + " times");
@@ -73,11 +74,11 @@ function ok(c, m) { if (!c) bad.push(m); }
   // the late answer (the folder is gone: 404) must not turn the buttons back on or toast
   pend.rej({ status: 404, data: { code: "not_found" } });
   await new Promise(function (r) { setTimeout(r, 0); });
-  ok(box.innerHTML === "a[off]b[off]", "buttons back on " + box.innerHTML);
+  ok(box.innerHTML === "a[off][gone]b[off][gone]", "buttons back on " + box.innerHTML);
   ok(toasts === 0, "toasted " + toasts);
   // repaints and clicks after that do nothing
   bar.session({ id: "chat_1", status: "idle", draft: { drafts: [] } });
-  ok(box.innerHTML === "a[off]b[off]", "repaint " + box.innerHTML);
+  ok(box.innerHTML === "a[off][gone]b[off][gone]", "repaint " + box.innerHTML);
   tune.on.click();
   ok(reads === n, "改技能 asked " + (reads - n));
   // the gone bar: the main line, then the drafts line (names escaped)

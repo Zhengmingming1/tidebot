@@ -8569,13 +8569,13 @@ var have={};
 csDraftList(d).forEach(function(x){have[x.skill_id]=true;});
 return((d&&d.skills)||[]).filter(function(k){return!have[k.id];});
 }
-function csDraftRowHtml(x,first,editable,off){
-var state=x.unsaved?T("sd.st_changed"):x.saved&&x.saved.status==="pending"?T("sd.st_saved",{v:x.saved.no}):x.changed?T("sd.st_saved_old"):T("sd.st_same");
-var tip=T("sd.tip",{s:x.skill_name,v:x.base_no,cur:x.current_no,n:x.files})+(editable?"":" "+T("sd.read_tip"));
-var pend=x.saved&&x.saved.status==="pending",stale=draftStale(x);
-return '<div class="cs-draft'+(first?" has-try":"")+'" data-skill="'+esc(x.skill_id)+'"><span class="cs-draft-main"><span class="cs-draft-lbl" tabindex="0" data-tip="'+esc(tip)+'">'+ic("skills","sm")+'<strong class="ell">'+esc(T("sd.title",{s:x.skill_name}))+"</strong>"+
-'<span class="cs-draft-v">v'+esc(String(x.base_no||"?"))+"</span>"+'<span class="cs-draft-st'+(x.unsaved?" on":"")+'">'+esc(state)+"</span>"+
-(editable?"":'<span class="cs-draft-ro" aria-hidden="true">'+ic("eye","sm")+"</span>")+"</span>"+
+function csDraftRowHtml(x,first,editable,off,lost){
+var state=lost?T(x.unsaved?"sd.st_gone":"sd.st_gone_kept"):x.unsaved?T("sd.st_changed"):x.saved&&x.saved.status==="pending"?T("sd.st_saved",{v:x.saved.no}):x.changed?T("sd.st_saved_old"):T("sd.st_same");
+var tip=lost?T(x.unsaved?"sd.gone_tip":"sd.gone_kept_tip",{s:x.skill_name}):T("sd.tip",{s:x.skill_name,v:x.base_no,cur:x.current_no,n:x.files})+(editable?"":" "+T("sd.read_tip"));
+var pend=x.saved&&x.saved.status==="pending",stale=!lost&&draftStale(x);
+return '<div class="cs-draft'+(first?" has-try":"")+(lost?" gone":"")+'" data-skill="'+esc(x.skill_id)+'"><span class="cs-draft-main"><span class="cs-draft-lbl" tabindex="0" data-tip="'+esc(tip)+'">'+ic("skills","sm")+'<strong class="ell">'+esc(T("sd.title",{s:x.skill_name}))+"</strong>"+
+'<span class="cs-draft-v">v'+esc(String(x.base_no||"?"))+"</span>"+'<span class="cs-draft-st'+(lost?" lost":x.unsaved?" on":"")+'">'+esc(state)+"</span>"+
+(editable||lost?"":'<span class="cs-draft-ro" aria-hidden="true">'+ic("eye","sm")+"</span>")+"</span>"+
 (stale?'<span class="cs-draft-stale" tabindex="0" role="img" aria-label="'+esc(T("sd.stale_tip",{cur:x.current_no,v:x.base_no}))+'" data-tip="'+esc(T("sd.stale_tip",{cur:x.current_no,v:x.base_no}))+'">'+ic("info","sm")+"</span>":"")+"</span>"+
 (first?'<button type="button" class="btn sm" data-dr="try"'+off+' data-tip="'+esc(T("sd.try_tip"))+'">'+ic("play","sm")+esc(T("sd.try"))+"</button>":"")+
 '<button type="button" class="btn sm" data-dr="save"'+(x.unsaved&&!off?"":" disabled")+' data-tip="'+esc(T("sd.save_tip"))+'">'+ic("check","sm")+esc(T("sd.save"))+"</button>"+
@@ -8593,7 +8593,7 @@ var list=csDraftList(d);
 tune.hidden=!!(list.length&&!csDraftFree(d).length);
 if(!list.length){box.hidden=true;box.innerHTML="";box._h="";return;}
 var off=running()||busyOp||gone?" disabled":"",ed=editable();
-var html=list.map(function(x,i){return csDraftRowHtml(x,i===0,ed,off);}).join("");
+var html=list.map(function(x,i){return csDraftRowHtml(x,i===0,ed,off,gone);}).join("");
 if(box._h!==html){box.innerHTML=html;box._h=html;}
 box.hidden=false;
 };
