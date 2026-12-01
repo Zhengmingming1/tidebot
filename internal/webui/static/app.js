@@ -8290,12 +8290,34 @@ $$('[data-source-delete]',list).forEach(function(b){b.addEventListener('click',f
 $('#cap-add-source',box).addEventListener('submit',function(e){e.preventDefault();var form=e.currentTarget,b=$('button',form);b.disabled=true;err.textContent='';var data={name:form.elements.name.value,source_kind:form.elements.source_kind.value,source:form.elements.source.value};api('/api/capabilities/sources',{method:'POST',body:data}).then(function(r){form.reset();return refresh();}).catch(function(e){err.textContent=e.message;}).finally(function(){b.disabled=false;});});
 return refresh();
 }
+function capPreferenceRows(list){
+if(!list.length)return '<p class="muted sm cap-pref-empty">'+esc(T('cap.preferences_empty'))+'</p>';
+return list.map(function(p){var meta=(p.path?p.path+' · ':'')+(p.prefer_managed?T('cap.prefer_managed'):T('cap.system_first'));
+return '<div class="cap-pref-row"><b class="cap-pref-name">'+esc(p.name)+'</b><span class="muted sm cap-pref-meta" data-tip="'+esc(meta)+'">'+esc(meta)+'</span><button type="button" class="btn sm ghost" data-preference-remove="'+esc(p.name)+'">'+esc(T('cap.reset_preference'))+'</button></div>';}).join('');
+}
 function capDependencyPreferences(){
 return api('/api/capabilities/dependency-preferences',{fresh:true}).then(function(r){
-modal('<h2>'+esc(T('cap.dependency_preferences'))+'</h2><p class="muted sm">'+esc(T('cap.preferences_note'))+'</p><form id="cap-preference-form"><label class="field"><span>'+esc(T('cap.tool_name'))+'</span><input name="name" required maxlength="128"></label><label class="field"><span>'+esc(T('cap.executable_path'))+'</span><input name="path" maxlength="4096"></label><label class="cap-check"><input type="checkbox" name="prefer_managed"> '+esc(T('cap.prefer_managed'))+'</label><button type="submit" class="btn">'+esc(T('cap.save_preference'))+'</button></form><div data-preferences>'+(r.preferences||[]).map(function(p){return '<p>'+esc(p.name+' · '+(p.path||'')+' · '+(p.prefer_managed?T('cap.prefer_managed'):T('cap.system_first')))+'</p><button type="button" class="btn sm ghost" data-preference-remove="'+esc(p.name)+'">'+esc(T('cap.reset_preference'))+'</button>';}).join('')+'</div><p data-preference-error class="field-err" role="alert"></p><div class="actions"><button class="btn ghost" data-close>'+esc(T('btn.close'))+'</button></div>',function(root,close){
-var err=$('[data-preference-error]',root);
-$('#cap-preference-form',root).addEventListener('submit',function(e){e.preventDefault();var f=e.currentTarget,b=$('button',f);b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'PUT',body:{name:f.elements.name.value,path:f.elements.path.value,prefer_managed:f.elements.prefer_managed.checked}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});
-$$('[data-preference-remove]',root).forEach(function(b){b.addEventListener('click',function(){b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'DELETE',body:{name:b.getAttribute('data-preference-remove')}}).then(function(){close();return capDependencyPreferences();}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});});
+modal('<h2>'+esc(T('cap.dependency_preferences'))+'</h2><p class="muted sm">'+esc(T('cap.preferences_note'))+'</p><form id="cap-preference-form"><label class="field"><span>'+esc(T('cap.tool_name'))+'</span><input name="name" required maxlength="128"></label><label class="field"><span>'+esc(T('cap.executable_path'))+'</span><input name="path" maxlength="4096"></label><label class="cap-check"><input type="checkbox" name="prefer_managed"> '+esc(T('cap.prefer_managed'))+'</label><button type="submit" class="btn">'+esc(T('cap.save_preference'))+'</button></form><div data-preferences class="cap-pref-list">'+capPreferenceRows(r.preferences||[])+'</div><p data-preference-error class="field-err" role="alert"></p><div class="actions"><button class="btn ghost" data-close>'+esc(T('btn.close'))+'</button></div>',function(root){
+var err=$('[data-preference-error]',root),form=$('#cap-preference-form',root),list=$('[data-preferences]',root),seq=0,drawn=0;
+var draw=function(n,res){
+if(n<drawn||!root.contains(form))return false;
+drawn=n;
+var a=document.activeElement,lost=!a||a===document.body||list.contains(a);
+list.innerHTML=capPreferenceRows(res&&res.preferences||[]);
+$$('[data-preference-remove]',list).forEach(bindRemove);
+err.textContent='';
+if(lost)form.elements.name.focus();
+return true;
+};
+var bindRemove=function(b){b.addEventListener('click',function(){var n=++seq;b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'DELETE',body:{name:b.getAttribute('data-preference-remove')}}).then(function(res){draw(n,res);}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});};
+form.addEventListener('submit',function(e){e.preventDefault();var f=e.currentTarget,b=$('button',f),n=++seq;b.disabled=true;api('/api/capabilities/dependency-preferences',{method:'PUT',body:{name:f.elements.name.value,path:f.elements.path.value,prefer_managed:f.elements.prefer_managed.checked}}).then(function(res){
+b.disabled=false;
+if(!root.contains(f))return;
+f.reset();['name','path','prefer_managed'].forEach(function(k){f.elements[k]._tbTouched=false;});
+if(!draw(n,res))err.textContent='';
+f.elements.name.focus();
+}).catch(function(e){err.textContent=capErrText(e);b.disabled=false;});});
+$$('[data-preference-remove]',list).forEach(bindRemove);
 });
 });
 }

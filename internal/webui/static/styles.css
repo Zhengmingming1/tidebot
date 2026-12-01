@@ -2853,6 +2853,13 @@ button.rc-tag:hover{color:var(--text);}
 .cap-session-proposals{padding:0 8px;}
 }
 .cap-bound-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:12px;}
+.cap-pref-list{margin-top:16px;}
+.cap-pref-row{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 0 0 8px;border-top:1px solid var(--border);font-size:12px;}
+.cap-pref-row:last-child{border-bottom:1px solid var(--border);}
+.cap-pref-name{flex:none;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cap-pref-meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cap-pref-row .btn{flex:none;}
+.cap-pref-empty{margin:0;}
 .search-in:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent);}
 .search-in input:focus,.search-in input:focus-visible{outline:none;border:0!important;box-shadow:none;}
 .select-popup{width:max-content;position:fixed;z-index:10000;overflow-y:auto;overscroll-behavior:contain;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);box-shadow:0 12px 36px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.06);font:13px/1.4 var(--font);}

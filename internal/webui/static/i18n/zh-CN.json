@@ -3117,6 +3117,7 @@
   "cap.save_preference": "保存偏好",
   "cap.system_first": "优先使用兼容的系统版本",
   "cap.reset_preference": "重置偏好",
+  "cap.preferences_empty": "还没有偏好：每个工具都先找兼容的系统版本。",
   "cap.official_instructions": "官方说明",
   "cap.manual_instructions": "手动安装说明（不会执行）",
   "cap.choose_skill": "选择技能",

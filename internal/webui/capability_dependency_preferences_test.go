@@ -147,3 +147,45 @@ func TestCapabilityBindingPreferenceErrorTexts(t *testing.T) {
 		t.Fatalf("capability errors: %v\n%s", err, out)
 	}
 }
+
+// Saving or resetting a preference redraws the list in place from the answer
+// (before: the dialog closed, reopened and fetched the list again, so it flashed).
+func TestCapabilityPreferencesRedrawInPlace(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("src", "capabilities.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if strings.Contains(src, "close();return capDependencyPreferences();") {
+		t.Fatal("preference dialog still closes and reopens after a change")
+	}
+	for _, lang := range []string{"zh-CN", "en"} {
+		raw, err := os.ReadFile(filepath.Join("static", "i18n", lang+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d map[string]string
+		if err = json.Unmarshal(raw, &d); err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(d["cap.preferences_empty"]) == "" {
+			t.Fatalf("%s: cap.preferences_empty missing", lang)
+		}
+	}
+	css, err := os.ReadFile(filepath.Join("src", "styles.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sel := range []string{".cap-pref-row {", ".cap-pref-meta {"} {
+		if !strings.Contains(string(css), sel) {
+			t.Fatalf("styles: %s missing", sel)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	if out, err := exec.Command(node, "testdata/capability-preferences.cjs").CombinedOutput(); err != nil {
+		t.Fatalf("capability preferences: %v\n%s", err, out)
+	}
+}

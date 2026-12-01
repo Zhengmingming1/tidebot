@@ -3117,6 +3117,7 @@
   "cap.save_preference": "Save preference",
   "cap.system_first": "Prefer compatible system version",
   "cap.reset_preference": "Reset preference",
+  "cap.preferences_empty": "No preferences yet: each tool uses a compatible system version first.",
   "cap.official_instructions": "Official instructions",
   "cap.manual_instructions": "Manual install instructions (not executed)",
   "cap.choose_skill": "Choose a skill",
