@@ -109,6 +109,18 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 			return fail(err)
 		}
 	}
+	capFiles, err := capabilitySnapshotFiles(ctx, snap, a.Cfg.DataDir)
+	if err != nil {
+		return fail(err)
+	}
+	for _, cf := range capFiles {
+		if err := addFile(cf[0], cf[1]); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue // removed by extension GC after the database snapshot
+			}
+			return fail(err)
+		}
+	}
 	if o.IncludeArtifacts {
 		for _, sub := range []string{"runs", "artifacts"} {
 			root := filepath.Join(a.Cfg.DataDir, sub)
@@ -273,7 +285,7 @@ func readJSON(f *zip.File, v any) error {
 	return json.NewDecoder(io.LimitReader(rc, 1<<20)).Decode(v)
 }
 
-func extract(f *zip.File, dst string) error {
+func extract(f *zip.File, dst string, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
@@ -282,7 +294,7 @@ func extract(f *zip.File, dst string) error {
 		return err
 	}
 	defer rc.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}

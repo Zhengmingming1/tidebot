@@ -247,7 +247,7 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 		if err != nil {
 			return nil, err
 		}
-		if err := extract(f, e.staged); err != nil {
+		if err := extract(f, e.staged, restoredFileMode(n)); err != nil {
 			return nil, err
 		}
 	}

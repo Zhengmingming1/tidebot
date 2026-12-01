@@ -351,7 +351,7 @@ Works today:
 - Plugins: separate processes speaking JSON-RPC over stdio, versioned installs, permissions approved item by item, a breaker after 3 crashes; they can add MCP tools and triggers
 - Triggers: webhook (token or HMAC), file changes, email and IM (via plugins); workflow pack import/export
 - Notifications: email, webhook, Feishu, DingTalk, WeCom, Telegram, added and tested from Settings; answer excerpts, optional "only when the answer changed"; per-channel delivery status and alerts on repeated failures; quiet hours and a daily digest
-- Backups (`.agentbak`, secrets only with a passphrase) and restore (`agentd restore`), log cleanup, a health summary and Prometheus `/metrics`
+- Backups (`.agentbak`, including the files of every installed extension version; secrets only with a passphrase) and restore (`agentd restore`), log cleanup, a health summary and Prometheus `/metrics`
 - Sandbox dry-runs: runs against a copy of the workspace, billed to the dry_run bucket, and tells you which files changed
 - WebUI in English and Chinese, with a CI check that both dictionaries have the same keys; Graphite / Tide / Midnight themes, each light and dark or following the system; command palette and shortcuts; notifications grouped into failed / needs me / other
 - Optional two-factor sign-in (TOTP) with one-time recovery codes; after too many failed logins it tells you how long to wait; change your password, see and sign out other devices
