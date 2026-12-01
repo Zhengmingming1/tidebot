@@ -19,6 +19,23 @@ type capabilitySnapshotGit interface {
 }
 
 func (a *App) readCapabilitySnapshot(ctx context.Context, source capability.Source) (map[string][]byte, error) {
+	files, err := a.readCapabilitySnapshotOnce(ctx, source)
+	// The cached repository may have been pruned (or cleared after outgrowing
+	// its limit) while a proposal waited. Fetch the pinned commit again; the
+	// caller still compares the files hash with the reviewed one.
+	if skillrepoCode(err) != "snapshot_missing" || source.Kind != "git" || source.Commit == "" {
+		return files, err
+	}
+	snap, e := a.scanCapabilityGit(ctx, source.URL, source.Commit, sourceRoot(source))
+	if e != nil {
+		return nil, err
+	}
+	if snap.Commit != source.Commit {
+		return nil, capError(409, "source_changed", "pinned source commit changed")
+	}
+	return a.readCapabilitySnapshotOnce(ctx, source)
+}
+func (a *App) readCapabilitySnapshotOnce(ctx context.Context, source capability.Source) (map[string][]byte, error) {
 	if source.Kind == "curated-binary" {
 		return a.readCuratedBinaryCapabilitySnapshot(ctx, source)
 	}

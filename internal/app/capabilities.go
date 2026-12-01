@@ -140,7 +140,7 @@ func (a *App) inspectCapabilityAtSource(ctx context.Context, src capability.Sour
 	if src.Commit != "" {
 		scanRef = src.Commit
 	}
-	snap, err := a.capGit().Scan(ctx, capKey(src.URL), src.URL, scanRef, sourceRoot(src))
+	snap, err := a.scanCapabilityGit(ctx, src.URL, scanRef, sourceRoot(src))
 	if err != nil {
 		return capability.Lock{}, err
 	}
@@ -419,6 +419,9 @@ func (a *App) CapabilityRequest(ctx context.Context, action string, r webui.Capa
 		}
 		if p.Lock.Source.Kind == "bundle" {
 			defer a.pruneImportedSnapshotsLogged(context.WithoutCancel(ctx))
+		}
+		if p.Lock.Source.Kind == "git" {
+			defer a.pruneCapabilityGitCacheLogged(context.WithoutCancel(ctx), p.Lock.Source.URL)
 		}
 		if action == "dismiss" {
 			e = a.caps().FinishProposal(ctx, p.ID, "ui", "dismissed")
@@ -771,6 +774,7 @@ func (a *App) recoverCapabilityProposals(ctx context.Context) {
 		a.Log.Warn("recover capability proposals", "error", err)
 	}
 	a.pruneImportedSnapshotsLogged(ctx)
+	a.pruneCapabilityGitCacheLogged(ctx)
 }
 
 func (a *App) cacheCapabilityInspection(lock capability.Lock) {

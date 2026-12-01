@@ -148,7 +148,7 @@ func (a *App) DiscoverCapabilityMarketplace(ctx context.Context, raw string) (ca
 	if !ok {
 		return out, errors.New("marketplace snapshot reader unavailable")
 	}
-	snap, err := a.capGit().Scan(ctx, capKey(clone), clone, ref, root)
+	snap, err := a.scanCapabilityGit(ctx, clone, ref, root)
 	if err != nil {
 		return out, err
 	}

@@ -268,7 +268,7 @@ func (a *App) resolveCapabilityDiscoveredSkill(ctx context.Context, raw string) 
 	if err != nil {
 		return invalid()
 	}
-	snap, err := a.capGit().Scan(ctx, capKey(src.URL), src.URL, "", ".")
+	snap, err := a.scanCapabilityGit(ctx, src.URL, "", ".")
 	if err != nil {
 		return src, requires, err
 	}
@@ -401,7 +401,7 @@ func (a *App) discoverCapabilitySourceSkills(ctx context.Context, raw string) (a
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	snap, err := a.capGit().Scan(ctx, capKey(src.URL), src.URL, src.Ref, sourceRoot(src))
+	snap, err := a.scanCapabilityGit(ctx, src.URL, src.Ref, sourceRoot(src))
 	if err != nil {
 		return nil, err
 	}

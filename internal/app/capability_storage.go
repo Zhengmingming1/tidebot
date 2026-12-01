@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/capability"
 	"github.com/Zhengmingming1/tidebot/internal/capability/managed"
@@ -87,6 +88,13 @@ func (a *App) capabilityStorageRequest(ctx context.Context, action string, r web
 		}
 		// GC committed tx in AfterPrepare, so the pool's connection is free.
 		removed, freed, perr := a.pruneImportedSnapshots(ctx)
+		report.CacheFiles = append(report.CacheFiles, removed...)
+		report.FreedBytes += freed
+		if perr != nil {
+			return map[string]any{"report": report}, perr
+		}
+		// Clicked cleanup still keeps repositories a scan is using right now.
+		removed, freed, perr = a.pruneCapabilityGitCache(ctx, time.Now(), capabilityGitGrace)
 		report.CacheFiles = append(report.CacheFiles, removed...)
 		report.FreedBytes += freed
 		if perr != nil {
