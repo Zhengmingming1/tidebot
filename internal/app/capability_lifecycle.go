@@ -121,16 +121,31 @@ func (a *App) capabilityLifecycleRequest(ctx context.Context, action string, r w
 		if e = capability.ValidatePermissions(lock); e != nil {
 			return nil, e
 		}
-		if e = a.cacheImportedSnapshot(lock.FilesSHA256, files); e != nil {
-			return nil, e
-		}
 		if e = a.resolveCapabilityDependencies(ctx, &lock, true); e != nil {
 			return nil, e
 		}
-		p, e := a.caps().CreateProposal(ctx, capability.Proposal{SessionID: r.SessionID, Kind: "install", Lock: lock})
-		return proposalView(p), e
+		p, e := a.importBundleProposal(ctx, r.SessionID, lock, files)
+		if e != nil {
+			return nil, e
+		}
+		// Expired or abandoned imports go on the next import, not only at startup.
+		a.pruneImportedSnapshotsLogged(context.WithoutCancel(ctx))
+		return proposalView(p), nil
 	}
 	return nil, capError(400, "unsupported", "unsupported lifecycle action")
+}
+
+// importBundleProposal writes the review copy and its proposal row under
+// importMu, so a concurrent prune never sees the copy without its proposal.
+func (a *App) importBundleProposal(ctx context.Context, sessionID string, lock capability.Lock, files map[string][]byte) (capability.Proposal, error) {
+	a.capState.importMu.Lock()
+	defer a.capState.importMu.Unlock()
+	if e := a.cacheImportedSnapshot(lock.FilesSHA256, files); e != nil {
+		return capability.Proposal{}, e
+	}
+	// A failed insert leaves the copy for the next prune: another pending
+	// proposal may share the same snapshot hash.
+	return a.caps().CreateProposal(ctx, capability.Proposal{SessionID: sessionID, Kind: "install", Lock: lock})
 }
 func (a *App) cacheImportedSnapshot(hash string, files map[string][]byte) error {
 	if !capabilitySHA256.MatchString(hash) {

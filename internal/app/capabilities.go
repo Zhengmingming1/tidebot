@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -39,6 +40,7 @@ type capabilityState struct {
 	dependencyDetector capability.Detector
 	deviceLogins       map[string]*capabilityDeviceLogin
 	sessionCreateMu    sync.Mutex
+	importMu           sync.Mutex // import snapshot write + proposal insert vs. prune
 	releaseClient      *http.Client
 	registryClient     *http.Client
 	pythonTargetProbe  func(context.Context) (*capability.RecipePythonTarget, error)
@@ -216,6 +218,9 @@ func (a *App) proposalFiles(ctx context.Context, p capability.Proposal) (map[str
 	var err error
 	if p.Lock.Source.Kind == "bundle" {
 		files, err = a.readImportedSnapshot(p.Lock.FilesSHA256)
+		if errors.Is(err, os.ErrNotExist) {
+			files, err = a.installedBundleFiles(ctx, p)
+		}
 	} else {
 		files, err = a.readCapabilitySnapshot(ctx, p.Lock.Source)
 	}
@@ -411,6 +416,9 @@ func (a *App) CapabilityRequest(ctx context.Context, action string, r webui.Capa
 		p, e = a.caps().ClaimProposal(ctx, p.ID, r.SessionID, "ui")
 		if e != nil {
 			return nil, capError(409, "proposal_unavailable", e.Error())
+		}
+		if p.Lock.Source.Kind == "bundle" {
+			defer a.pruneImportedSnapshotsLogged(context.WithoutCancel(ctx))
 		}
 		if action == "dismiss" {
 			e = a.caps().FinishProposal(ctx, p.ID, "ui", "dismissed")
@@ -762,6 +770,7 @@ func (a *App) recoverCapabilityProposals(ctx context.Context) {
 	if err != nil {
 		a.Log.Warn("recover capability proposals", "error", err)
 	}
+	a.pruneImportedSnapshotsLogged(ctx)
 }
 
 func (a *App) cacheCapabilityInspection(lock capability.Lock) {

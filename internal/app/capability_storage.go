@@ -85,6 +85,13 @@ func (a *App) capabilityStorageRequest(ctx context.Context, action string, r web
 		if err != nil {
 			return map[string]any{"report": report}, err
 		}
+		// GC committed tx in AfterPrepare, so the pool's connection is free.
+		removed, freed, perr := a.pruneImportedSnapshots(ctx)
+		report.CacheFiles = append(report.CacheFiles, removed...)
+		report.FreedBytes += freed
+		if perr != nil {
+			return map[string]any{"report": report}, perr
+		}
 		return report, nil
 	}
 	// The view only reads. Release the pool's single connection before walking
