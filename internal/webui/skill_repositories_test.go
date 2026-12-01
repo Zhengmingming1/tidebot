@@ -16,10 +16,27 @@ type repositoryGitFixture struct {
 	files    map[string]map[string][]byte
 	err      error
 	reads    []string
+	prunes   [][]string
+	scans    int
+	// scanErrs is consumed one per Scan before err applies.
+	scanErrs []error
+	removed  int
 }
 
 func (f *repositoryGitFixture) Scan(context.Context, string, string, string, string) (skillrepo.Snapshot, error) {
+	f.scans++
+	if len(f.scanErrs) > 0 {
+		err := f.scanErrs[0]
+		f.scanErrs = f.scanErrs[1:]
+		if err != nil {
+			return skillrepo.Snapshot{}, err
+		}
+	}
 	return f.snapshot, f.err
+}
+func (f *repositoryGitFixture) PruneSnapshots(_ context.Context, _ string, keep []string) (int64, error) {
+	f.prunes = append(f.prunes, append([]string{}, keep...))
+	return 0, nil
 }
 func (f *repositoryGitFixture) ReadSkill(_ context.Context, _ string, commit, path string) (map[string][]byte, error) {
 	f.reads = append(f.reads, commit)
@@ -29,7 +46,7 @@ func (f *repositoryGitFixture) ReadSkill(_ context.Context, _ string, commit, pa
 	}
 	return files, nil
 }
-func (f *repositoryGitFixture) RemoveCache(context.Context, string) error { return nil }
+func (f *repositoryGitFixture) RemoveCache(context.Context, string) error { f.removed++; return nil }
 func repositoryWebFixture(t *testing.T) (*client, *repositoryGitFixture, string) {
 	t.Helper()
 	c := login(t)

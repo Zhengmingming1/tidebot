@@ -24,6 +24,7 @@ type repositoryGit interface {
 	Scan(context.Context, string, string, string, string) (skillrepo.Snapshot, error)
 	ReadSkill(context.Context, string, string, string) (map[string][]byte, error)
 	RemoveCache(context.Context, string) error
+	PruneSnapshots(context.Context, string, []string) (int64, error)
 }
 type repositoryStage struct {
 	RepositoryID string
@@ -215,7 +216,7 @@ func (s *Server) handleSkillRepositorySub(w http.ResponseWriter, r *http.Request
 	}
 	switch parts[1] {
 	case "refresh":
-		snap, e := s.repositoryClient().Scan(r.Context(), repo.ID, repo.URL, repo.Ref, repo.Root)
+		snap, e := s.scanRepository(r.Context(), repo)
 		if e != nil {
 			// Cancellation must not erase the last successful directory or its time.
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -232,6 +233,7 @@ func (s *Server) handleSkillRepositorySub(w http.ResponseWriter, r *http.Request
 			s.repositoryError(w, e)
 			return
 		}
+		s.pruneRepositorySnapshots(r.Context(), repo.ID, snap.Commit)
 		repo, e = s.deps.Skills.GetRepository(r.Context(), repo.ID)
 		if e != nil {
 			s.repositoryError(w, e)
@@ -263,6 +265,63 @@ func (s *Server) handleSkillRepositorySub(w http.ResponseWriter, r *http.Request
 		s.repositories.mu.Unlock()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
+}
+
+// stageCommits lists the commits open previews of a repository still read on
+// install, dropping expired previews on the way.
+func (s *Server) stageCommits(repoID string) []string {
+	s.repositories.mu.Lock()
+	defer s.repositories.mu.Unlock()
+	var out []string
+	for key, p := range s.repositories.stages {
+		if time.Now().After(p.Expires) {
+			delete(s.repositories.stages, key)
+		} else if p.RepositoryID == repoID {
+			out = append(out, p.Commit)
+		}
+	}
+	return out
+}
+
+// pruneRepositorySnapshots keeps the commit just scanned and those of open
+// previews; every older snapshot is deleted. Before, each refresh of a
+// changed repository pinned one more tree until the 256 MiB cache limit made
+// every later refresh fail. Pruning is housekeeping: a failure is logged and
+// the refresh still succeeds.
+func (s *Server) pruneRepositorySnapshots(ctx context.Context, repoID, commit string) {
+	keep := append(s.stageCommits(repoID), commit)
+	if _, err := s.repositoryClient().PruneSnapshots(ctx, repoID, keep); err != nil {
+		s.deps.Log.Warn("prune skill repository snapshots", "repository", repoID, "error", err)
+	}
+}
+
+// scanRepository refreshes a repository. A cache that already outgrew
+// skillrepo.MaxCacheBytes (left by versions that never pruned) is first
+// pruned to the open previews' commits, then cleared, and scanned again each
+// time instead of failing on every later refresh.
+func (s *Server) scanRepository(ctx context.Context, repo skillstore.Repository) (skillrepo.Snapshot, error) {
+	git := s.repositoryClient()
+	snap, err := git.Scan(ctx, repo.ID, repo.URL, repo.Ref, repo.Root)
+	if repositoryScanErrorCode(err) != "repo_cache_limit" {
+		return snap, err
+	}
+	if _, e := git.PruneSnapshots(ctx, repo.ID, s.stageCommits(repo.ID)); e == nil {
+		if snap, err = git.Scan(ctx, repo.ID, repo.URL, repo.Ref, repo.Root); repositoryScanErrorCode(err) != "repo_cache_limit" {
+			return snap, err
+		}
+	}
+	if e := git.RemoveCache(ctx, repo.ID); e != nil {
+		return snap, err
+	}
+	s.repositories.mu.Lock()
+	for key, p := range s.repositories.stages {
+		if p.RepositoryID == repo.ID {
+			delete(s.repositories.stages, key)
+		}
+	}
+	s.repositories.mu.Unlock()
+	s.deps.Log.Info("cleared oversized skill repository cache", "repository", repo.ID)
+	return git.Scan(ctx, repo.ID, repo.URL, repo.Ref, repo.Root)
 }
 
 type repositoryCandidate struct {
