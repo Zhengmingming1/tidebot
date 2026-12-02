@@ -151,13 +151,22 @@ func TestRunUsageSavedMidRun(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	mu.Lock()
-	n := len(seen)
-	last := pricing.Cost{}
-	if n > 0 {
-		last = seen[n-1]
+	// The row is written before OnUsage is called, so the callback may lag the
+	// row by a moment (seen under -race on CI); wait for it instead of reading once.
+	var n int
+	var last pricing.Cost
+	for end := time.Now().Add(5 * time.Second); ; {
+		mu.Lock()
+		n = len(seen)
+		if n > 0 {
+			last = seen[n-1]
+		}
+		mu.Unlock()
+		if (n > 0 && last.Totals.Requests == 2) || time.Now().After(end) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	mu.Unlock()
 	if n == 0 || last.Totals.Requests != 2 || last.Currency != pricing.CNY {
 		t.Fatalf("OnUsage saw %d saves, last %+v", n, last.Totals)
 	}
