@@ -2992,6 +2992,10 @@
   "cap.export": "Export",
   "cap.import": "Import capability",
   "cap.import_size": "Choose a capability JSON file no larger than 90 MB.",
+  "cap.import_err_same_version": "This version is already installed; nothing to import.",
+  "cap.import_err_already_installed": "This extension is installed from its source. Check for updates under Versions & management instead.",
+  "cap.reimport_tip": "Choose this extension's bundle; review the changes in a new session, then confirm",
+  "cap.reimport": "Re-import",
   "cap.update": "Check for updates",
   "cap.uninstall": "Uninstall",
   "cap.uninstall_note": "Unbind this capability first. Exclusive unchanged skill registrations are removed; shared, edited or referenced skills are kept. Immutable snapshots, historical versions, tools and credentials are retained for reviewed cleanup.",
@@ -3468,13 +3472,13 @@
   "mw.got_it": "Got it",
   "cap.files_missing": "Files missing",
   "cap.files_missing_tip": "This computer doesn't have the files for this extension's current version (an older backup without extension files was restored), so every use fails. Click Reinstall to fetch it from its source again; it works once you confirm.",
-  "cap.files_missing_import_tip": "This computer doesn't have the files for this extension's current version (an older backup without extension files was restored), so every use fails. It came from a bundle or local folder: uninstall it and import it again.",
+  "cap.files_missing_import_tip": "This computer doesn't have the files for this extension's current version (an older backup without extension files was restored), so every use fails. It came from a bundle: click Re-import and choose the same bundle; it is restored after you confirm in a new session, and bindings stay.",
   "cap.reinstall": "Reinstall",
   "mw.title_caps": "Some extensions' files aren't on this computer",
   "mw.title_all": "A few things need attention after restoring",
-  "mw.caps_body": "The restored backup doesn't include these extensions' files, so every use fails. Reinstall them from their source (takes effect after you confirm in a new session); ones from a bundle need to be uninstalled and imported again.",
+  "mw.caps_body": "The restored backup doesn't include these extensions' files, so every use fails. Reinstall them from their source, or re-import the same bundle for ones that came from a bundle. Each takes effect after you confirm in a new session; bindings stay.",
   "mw.n_cap": "{n} extensions",
   "mw.n_cap_one": "{n} extension",
   "mw.cap_refetch": "Can be reinstalled from its source",
-  "mw.cap_import": "From a bundle or local folder: uninstall and import again"
+  "mw.cap_import": "From a bundle: re-import the same bundle under Installed"
 }

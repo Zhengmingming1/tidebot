@@ -312,7 +312,8 @@ func (s *Store) List(ctx context.Context) ([]Info, error) {
 		ids = append(ids, x)
 	}
 	rows.Close()
-	var out []Info
+	// Empty is [] on the wire, not null: the Extensions page reads .length.
+	out := []Info{}
 	for _, x := range ids {
 		if in, err := s.Get(ctx, x); err == nil {
 			out = append(out, *in)

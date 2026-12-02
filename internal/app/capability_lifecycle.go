@@ -138,8 +138,12 @@ func (a *App) capabilityLifecycleRequest(ctx context.Context, action string, r w
 		if e != nil {
 			return nil, capError(400, "invalid_bundle", e.Error())
 		}
-		if _, e = a.caps().Get(ctx, lock.ID); e == nil {
-			return nil, capError(409, "already_installed", "capability already installed")
+		current, getErr := a.caps().Get(ctx, lock.ID)
+		installed := getErr == nil
+		if installed {
+			if e = importAsUpdateAllowed(current, lock, a.caps().SnapshotMissing(current.ID, current.VersionID)); e != nil {
+				return nil, e
+			}
 		}
 		lock.Source.Kind = "bundle"
 		lock.Scan, e = scanCapabilitySource(lock.Source, files)
@@ -151,6 +155,17 @@ func (a *App) capabilityLifecycleRequest(ctx context.Context, action string, r w
 		}
 		if e = a.resolveCapabilityDependencies(ctx, &lock, true); e != nil {
 			return nil, e
+		}
+		if installed {
+			p, diff, e := a.importBundleUpdateProposal(ctx, r.SessionID, lock, files)
+			if e != nil {
+				return nil, e
+			}
+			a.pruneImportedSnapshotsLogged(context.WithoutCancel(ctx))
+			return struct {
+				capabilityProposalView
+				Diff capability.Diff `json:"diff"`
+			}{proposalView(p), diff}, nil
 		}
 		p, e := a.importBundleProposal(ctx, r.SessionID, lock, files)
 		if e != nil {
@@ -174,6 +189,44 @@ func (a *App) importBundleProposal(ctx context.Context, sessionID string, lock c
 	// A failed insert leaves the copy for the next prune: another pending
 	// proposal may share the same snapshot hash.
 	return a.caps().CreateProposal(ctx, capability.Proposal{SessionID: sessionID, Kind: "install", Lock: lock})
+}
+
+// importAsUpdateAllowed: importing a bundle whose ID is already installed is
+// the update path for extensions that came from a bundle (no source to fetch
+// again) and the repair path for any extension whose current files are gone.
+// Before, both answered 409 and the only way out was uninstalling, which first
+// needs every binding removed. A source-installed extension with its files in
+// place keeps updating from that source; re-importing an identical snapshot
+// that is still on disk changes nothing.
+func importAsUpdateAllowed(current capability.Record, next capability.Lock, filesMissing bool) error {
+	if filesMissing {
+		return nil
+	}
+	if current.Lock.Source.Kind != "bundle" {
+		return capError(409, "already_installed", "capability already installed from its source; check for updates instead")
+	}
+	if current.Lock.FilesSHA256 == next.FilesSHA256 && sameJSON(current.Lock.Permissions, next.Permissions) && sameJSON(current.Lock.Requires, next.Requires) {
+		return capError(409, "same_version", "this bundle is the version already installed")
+	}
+	return nil
+}
+
+func sameJSON(a, b any) bool {
+	x, e1 := json.Marshal(a)
+	y, e2 := json.Marshal(b)
+	return e1 == nil && e2 == nil && string(x) == string(y)
+}
+
+// importBundleUpdateProposal is importBundleProposal for an installed
+// extension: the review copy plus an update proposal frozen on the current
+// version, so confirming goes through the same diff review as other updates.
+func (a *App) importBundleUpdateProposal(ctx context.Context, sessionID string, lock capability.Lock, files map[string][]byte) (capability.Proposal, capability.Diff, error) {
+	a.capState.importMu.Lock()
+	defer a.capState.importMu.Unlock()
+	if e := a.cacheImportedSnapshot(lock.FilesSHA256, files); e != nil {
+		return capability.Proposal{}, capability.Diff{}, e
+	}
+	return a.caps().CreateUpdateProposal(ctx, sessionID, "", lock, files)
 }
 func (a *App) cacheImportedSnapshot(hash string, files map[string][]byte) error {
 	if !capabilitySHA256.MatchString(hash) {

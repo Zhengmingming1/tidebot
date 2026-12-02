@@ -7974,20 +7974,21 @@ if(tab==="tools"){
 var rs=l.resolved||{};
 return '<section class="card cap-result"><h2>'+esc(l.title||l.id)+'</h2>'+(Object.keys(rs).length?Object.keys(rs).map(function(n){var d=rs[n];return '<p><strong>'+esc(n)+'</strong> · '+esc(capText(d.status)+' · '+(d.version||'')+' · '+(d.source||''))+'<br><span class="muted sm">'+esc(d.path||d.note||'')+'</span></p>';}).join(''):'<p class="muted">'+esc(T("cap.none"))+'</p>')+'</section>';
 }
-return '<section class="card cap-result"><div class="card-head"><h2>'+esc(l.title||l.id)+'</h2></div>'+(c.locally_modified?'<span class="pill warn">'+esc(T('cap.locally_modified'))+'</span>':'')+(c.files_missing?'<span class="pill warn" data-tip="'+esc(T(capRefetchable(l)?"cap.files_missing_tip":"cap.files_missing_import_tip"))+'">'+esc(T("cap.files_missing"))+'</span>':'')+capSummary(l)+'<div class="actions">'+(c.files_missing&&capRefetchable(l)?'<button type="button" class="btn sm primary" data-cap-reinstall="'+esc(c.id)+'">'+esc(T("cap.reinstall"))+'</button>':'')+(((l.requires||{}).secrets||[]).length?'<button class="btn sm" data-cap-secrets="'+esc(c.id)+'">'+esc(T("cap.credentials"))+'</button>':'')+((l.source||{}).publisher==='DingTalk-Real-AI'?'<button class="btn sm" data-cap-login="'+esc(c.id)+'">'+esc(T("cap.cli_login"))+'</button>':'')+(l.components||[]).filter(capCanConnect).map(function(component){return '<button type="button" class="btn sm" data-cap-oauth="'+esc(c.id)+'" data-cap-component="'+esc(component.name)+'">'+esc(T("cap.connect"))+' '+esc(component.name)+'</button>';}).join('')+'<button type="button" class="btn sm ghost" data-cap-test="'+esc(c.id)+'">'+esc(T("cap.test"))+'</button><button type="button" class="btn sm" data-cap-bind="'+esc(c.id)+'">'+esc(T("cap.bindings"))+'</button><button type="button" class="btn sm ghost" data-cap-manage="'+esc(c.id)+'">'+esc(T("cap.manage"))+'</button></div></section>';
+return '<section class="card cap-result"><div class="card-head"><h2>'+esc(l.title||l.id)+'</h2></div>'+(c.locally_modified?'<span class="pill warn">'+esc(T('cap.locally_modified'))+'</span>':'')+(c.files_missing?'<span class="pill warn" data-tip="'+esc(T(capRefetchable(l)?"cap.files_missing_tip":"cap.files_missing_import_tip"))+'">'+esc(T("cap.files_missing"))+'</span>':'')+capSummary(l)+'<div class="actions">'+(c.files_missing?(capRefetchable(l)?'<button type="button" class="btn sm primary" data-cap-reinstall="'+esc(c.id)+'">'+esc(T("cap.reinstall"))+'</button>':'<button type="button" class="btn sm primary" data-cap-reimport data-tip="'+esc(T("cap.reimport_tip"))+'">'+esc(T("cap.reimport"))+'</button>'):'')+(((l.requires||{}).secrets||[]).length?'<button class="btn sm" data-cap-secrets="'+esc(c.id)+'">'+esc(T("cap.credentials"))+'</button>':'')+((l.source||{}).publisher==='DingTalk-Real-AI'?'<button class="btn sm" data-cap-login="'+esc(c.id)+'">'+esc(T("cap.cli_login"))+'</button>':'')+(l.components||[]).filter(capCanConnect).map(function(component){return '<button type="button" class="btn sm" data-cap-oauth="'+esc(c.id)+'" data-cap-component="'+esc(component.name)+'">'+esc(T("cap.connect"))+' '+esc(component.name)+'</button>';}).join('')+'<button type="button" class="btn sm ghost" data-cap-test="'+esc(c.id)+'">'+esc(T("cap.test"))+'</button><button type="button" class="btn sm" data-cap-bind="'+esc(c.id)+'">'+esc(T("cap.bindings"))+'</button><button type="button" class="btn sm ghost" data-cap-manage="'+esc(c.id)+'">'+esc(T("cap.manage"))+'</button></div></section>';
 }).join(""):'<p class="muted cap-empty">'+esc(T(tab==="discover"?"cap.no_results":"cap.no_installed"))+'</p>';
 $$("[data-cap-secrets]",results).forEach(function(b){b.addEventListener("click",function(){capSecretsDialog(b.getAttribute("data-cap-secrets")).catch(fail);});});
 $$("[data-cap-login]",results).forEach(function(b){b.addEventListener("click",function(){capDeviceLoginDialog(b.getAttribute("data-cap-login"));});});
 $$("[data-cap-test]",results).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;api("/api/capabilities/test",{method:"POST",body:{source:b.getAttribute("data-cap-test")}}).then(function(v){modal('<div class="card-head"><h2>'+esc(T("cap.test"))+'</h2></div><pre class="cap-file">'+esc(JSON.stringify(v,null,2))+'</pre><div class="actions"><button class="btn" data-close>'+esc(T("btn.close"))+'</button></div>',function(){});}).catch(fail).finally(function(){b.disabled=false;});});});
 $$("[data-cap-oauth]",results).forEach(function(b){b.addEventListener("click",function(){capOAuthDialog(b.getAttribute("data-cap-oauth"),b.getAttribute("data-cap-component")).catch(fail);});});
 $$("[data-cap-reinstall]",results).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;capReinstall(b.getAttribute("data-cap-reinstall")).catch(function(e){b.disabled=false;fail(e);});});});
+$$("[data-cap-reimport]",results).forEach(function(b){b.addEventListener("click",function(){var input=$("#cap-import");if(input)input.click();});});
 $$("[data-cap-manage]",results).forEach(function(b){b.addEventListener("click",function(){capManageDialog(b.getAttribute("data-cap-manage")).catch(fail);});});
 $$("[data-cap-bind]",results).forEach(function(b){b.addEventListener("click",function(){capBindingsDialog(b.getAttribute("data-cap-bind")).catch(fail);});});
 $$("[data-cap-repository]",results).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;capChooseSourceSkills(b.getAttribute("data-cap-repository")).catch(fail).finally(function(){b.disabled=false;});});});
 $$("[data-cap-propose]",results).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;capPropose(b.getAttribute("data-cap-propose")).catch(function(e){b.disabled=false;fail(e);});});});
 };
 paint(rows);if(tab==="installed")capLoadLegacyInventory(results);
-if(tab==="installed")$("#cap-import").addEventListener("change",function(e){capImportFile(e.target.files[0]).catch(fail);});
+if(tab==="installed")$("#cap-import").addEventListener("change",function(e){var file=e.target.files[0];e.target.value="";capImportFile(file).catch(capImportFail);});
 if(tab==="discover")$("#cap-source-preview").addEventListener("click",function(e){var b=e.currentTarget,source=$("#cap-query").value.trim();if(!source)return;b.disabled=true;capPropose(source).catch(fail).finally(function(){b.disabled=false;});});
 if(tab==="discover")$("#cap-marketplace").addEventListener("click",function(e){var b=e.currentTarget,n=++searchSeq,source=$("#cap-query").value.trim();if(!source)return;b.disabled=true;api("/api/capabilities/marketplace",{method:"POST",body:{source:source}}).then(function(r){if(n===searchSeq)paint((r.entries||[]).map(function(entry){return{id:entry.source,title:entry.name,description:[entry.trust,entry.commit||entry.ref,entry.path].filter(Boolean).join(' · '),url:entry.repository};}));}).catch(fail).finally(function(){b.disabled=false;});});
 if(tab==="discover")$("#cap-registry-search").addEventListener("click",function(e){var b=e.currentTarget,n=++searchSeq;b.disabled=true;api("/api/capabilities/registry/search?q="+enc($("#cap-query").value),{fresh:true}).then(function(r){if(n===searchSeq)paint(r.results||[]);}).catch(fail).finally(function(){b.disabled=false;});});
@@ -8069,6 +8070,11 @@ if(!file||file.size>90*1024*1024)return Promise.reject(new Error(T("cap.import_s
 return file.text().then(function(text){var bundle=JSON.parse(text);return capInNewSession(function(s){
 return api("/api/capabilities/import",{method:"POST",body:{session_id:s.id,bundle:bundle}}).then(function(){location.hash="#/chat/"+enc(s.id);});
 });});
+}
+function capImportFail(e){
+var code=e&&e.data&&e.data.code;
+if(code&&state.dict["cap.import_err_"+code]){toast(T("cap.import_err_"+code),true);return;}
+fail(e);
 }
 function capOAuthDialog(capID,component){
 var base="/api/capabilities/"+enc(capID)+"/oauth/";
@@ -8300,6 +8306,7 @@ modal('<div class="card-head"><h2>'+esc(T("cap.uninstall"))+'</h2></div><p>'+esc
 }
 function capLoadLegacyInventory(root){
 rpc("plugins.list").then(function(rows){
+rows=rows||[];
 if(!document.contains(root)||!rows.length)return;
 root.insertAdjacentHTML("beforeend",'<section class="card cap-result"><h2>'+esc(T('cap.legacy_plugins'))+'</h2><p class="muted sm">'+esc(T('cap.legacy_note'))+'</p>'+(rows||[]).map(function(p){return '<p><strong>'+esc(p.name||p.id)+'</strong> · '+esc((p.current||{}).version||'')+' · '+esc(T(p.enabled?'pl.enabled':'cap.disabled'))+'</p>';}).join('')+'<a class="btn sm" href="#/plugins/plugins">'+esc(T('cap.manage'))+'</a></section>');
 }).catch(function(e){if(document.contains(root)){var p=document.createElement('p');p.className='field-err';p.textContent=e.message;root.appendChild(p);}});

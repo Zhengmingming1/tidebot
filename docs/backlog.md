@@ -8891,3 +8891,36 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 扩展包来源的扩展缺文件时，目前只能卸载再导入；可让「导入扩展包」在同 ID、当前版本缺文件时直接走更新审阅。
 - 扩展存储页单独列出各类缓存占用，仍待做。
 - 卸载后的扩展仍保留当前版本快照（GC 规则保留 current）；可考虑卸载满一定条件后让「清理」能回收，需先确认审计 / 回滚的需求。
+
+### 2026-12-02：已安装扩展的扩展包可重新导入，走更新审阅（BUG / 自相矛盾）；「已安装」页没有旧插件时不再报 TypeError
+
+这是 2026-12-02 03:54 America/Los_Angeles 的优化，接上一轮后续想法的第一条。
+
+- **问题**：
+  - 来自扩展包的扩展没有任何更新途径：「更新」回 `manual_update`（代码注释写「需要由用户重新导入」），而重新导入同一 ID 的扩展包回 `409 already_installed`。唯一办法是先解除所有绑定、卸载、再导入，绑定和旧版本都丢了。旧备份恢复后缺文件的扩展包扩展同样只能「卸载后重新导入」。
+  - 顺手发现：没有安装旧版 tidebot 插件时 `plugins.list` 返回 `null`，「扩展 → 已安装」底部每次都显示红字 `Cannot read properties of null (reading 'length')`（之前几轮截图里也有，没人注意）。
+- **改法**（不加任何限制）：
+  - `import`：ID 已安装时，若当前来源是扩展包、或当前版本文件缺失（任何来源），生成**更新提议**（`CreateUpdateProposal`，冻结当前版本为基线，带文件差异），审阅副本照旧放在 `cache/capability-imports/` 并按已有规则回收；确认后新版本生效、绑定不变、旧版本可回滚。仍然拒绝的两种：从 git / 注册表等来源安装且文件都在（`409 already_installed`，请用「检查更新」，不让扩展包悄悄换掉来源）；文件、权限、依赖都与已安装版本相同（`409 same_version`）。
+  - 界面：「已安装」卡片上缺文件的扩展包扩展给「重新导入」按钮（打开同一个文件选择框，tooltip 说明在新会话中审阅后生效），文件选择后清空，同一个文件可以再选；上述两种拒绝显示中英文案而不是英文原文。恢复提示和「文件缺失」tooltip 的文案从「卸载后重新导入」改为「重新导入同一个扩展包，绑定不变」。
+  - `plugin.Store.List` 空时返回 `[]`；前端 `capLoadLegacyInventory` 也把 `null` 当空列表。
+- **前后对比**（`capability_import_update_test.go`）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 导入已安装扩展包扩展的新版本 | 409，只能解绑 + 卸载 + 导入 | 更新提议（diff：`SKILL.md` 改动），确认后生效，绑定 1 → 1，旧版本可回滚 |
+| 旧备份恢复后缺文件的扩展包扩展 | 卸载后重新导入 | 点「重新导入」选同一个包，确认后 `Verify` 通过、不再列为缺文件 |
+| 导入完全相同的扩展包 | 409（英文） | 409 `same_version`（中英文案） |
+| git 来源且文件都在 | 409 | 409（不变），文案指向「检查更新」 |
+| 无旧插件时「已安装」页红字报错 | 每次都有 | 无 |
+
+- **测试**：`internal/app/capability_import_update_test.go`（扩展包更新：相同包拒绝、改动包生成更新提议、确认前不变、审阅文件为新内容、确认后新版本通过校验、审阅副本回收、绑定保留、可回滚；缺文件修复；git 来源拒绝且不留审阅副本、缺文件时接受）；`internal/plugin/list_empty_test.go`；`internal/webui/capability_reimport_ui_test.go`（按钮与文件框、错误码文案在 node 里跑、`null` 列表不报错、中英文案、tooltip 不再写「卸载」）。改前三个 app 测试都失败于 `capability already installed`，`null` 测试失败于该 TypeError。`go test ./...`、`go test -race`（相关包）、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。截图：`/workspace/tidebot-shots/extension-reimport-{zh-CN,en}-1024x655.png`、`extension-reimport-review-{zh-CN,en}-1024x655.png`（不入库）。
+
+**心得**：「请重新导入」这类提示要回头确认那条路真的通；这里注释和提示都指向一个被 409 堵死的入口。更新已有的「冻结基线 + diff 审阅」流程就能覆盖，不必新增接口。截图时也要看完整页面，页面底部的小红字就是一个一直存在的 bug。
+
+**参考**：仓库内 `proposeCapabilityRescan` / `proposeMarketplaceUpdate` 的更新提议做法；无外部借鉴。
+
+**后续想法**：
+- 扩展包更新的审阅卡片目前和安装卡片外观相近，可在卡片头部标出「更新：基于当前版本」并默认展开改动文件列表。
+- 扩展存储页单独列出各类缓存占用，仍待做。
+- 卸载后的扩展仍保留当前版本快照（GC 规则保留 current）；可考虑卸载满一定条件后让「清理」能回收，需先确认审计 / 回滚的需求。
+- 其他 RPC 列表（`triggers.list`、`backup.list` 等）也可能在空时返回 `null`，可统一检查一遍。
