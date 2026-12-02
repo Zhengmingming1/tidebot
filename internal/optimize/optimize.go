@@ -44,6 +44,9 @@ type Proposal struct {
 	Checks        []Check `json:"checks"`
 	Status        string  `json:"status"`
 	CreatedAt     string  `json:"created_at"`
+	// CanaryStartedAt is when the proposal last started running as canary
+	// (empty if it never did); the canary comparison counts runs from here.
+	CanaryStartedAt string `json:"canary_started_at,omitempty"`
 }
 
 // Service ties skills, versions and run outcomes together.
@@ -168,8 +171,8 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, p.ID, skillID, ver.ID, p.BaseVersionID, source, 
 func (s *Service) proposal(ctx context.Context, pid string) (*Proposal, error) {
 	var p Proposal
 	var cj string
-	err := s.DB.QueryRowContext(ctx, `SELECT id, skill_id, version_id, COALESCE(base_version_id,''), source, category, rationale, risk, checks_json, status, created_at FROM skill_proposals WHERE id=?`, pid).
-		Scan(&p.ID, &p.SkillID, &p.VersionID, &p.BaseVersionID, &p.Source, &p.Category, &p.Rationale, &p.Risk, &cj, &p.Status, &p.CreatedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT id, skill_id, version_id, COALESCE(base_version_id,''), source, category, rationale, risk, checks_json, status, created_at, canary_started_at FROM skill_proposals WHERE id=?`, pid).
+		Scan(&p.ID, &p.SkillID, &p.VersionID, &p.BaseVersionID, &p.Source, &p.Category, &p.Rationale, &p.Risk, &cj, &p.Status, &p.CreatedAt, &p.CanaryStartedAt)
 	if err != nil {
 		return nil, errors.New("proposal not found")
 	}
@@ -192,10 +195,17 @@ func (s *Service) Proposals(ctx context.Context, skillID string) ([]Proposal, er
 	var ids []string
 	for rows.Next() {
 		var x string
-		_ = rows.Scan(&x)
+		if err := rows.Scan(&x); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		ids = append(ids, x)
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 	var out []Proposal
 	for _, x := range ids {
 		if p, err := s.proposal(ctx, x); err == nil {
@@ -261,7 +271,8 @@ func (s *Service) StartCanary(ctx context.Context, pid string) error {
 			return statusIn(ctx, tx, pid, "pending", "canary")
 		},
 		func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE skill_proposals SET status='canary' WHERE id=?`, pid)
+			// Starting again while already canary keeps the original start.
+			_, err := tx.ExecContext(ctx, `UPDATE skill_proposals SET canary_started_at = CASE WHEN status='canary' AND canary_started_at<>'' THEN canary_started_at ELSE ? END, status='canary' WHERE id=?`, nowUTC(), pid)
 			return err
 		})
 }
@@ -453,7 +464,9 @@ func (s *Service) shouldWithdraw(ctx context.Context, p *Proposal, o Outcome) st
 		n := 0
 		for rows.Next() {
 			var ok int
-			_ = rows.Scan(&ok)
+			if rows.Scan(&ok) != nil {
+				continue
+			}
 			n++
 			if ok == 0 {
 				fails++
@@ -492,17 +505,23 @@ type Comparison struct {
 	Note       string `json:"note,omitempty"`
 }
 
-// Compare returns current vs candidate since the canary started.
+// Compare returns current vs candidate since the canary started: each side
+// counts only runs of its own version (the candidate, and the version that is
+// current now), so another proposal's earlier canary or a previous current
+// version can't skew the numbers.
 func (s *Service) Compare(ctx context.Context, skillID string) (*Comparison, error) {
 	p, err := s.activeCanaryProposal(ctx, skillID)
 	if err != nil {
 		return nil, err
 	}
-	since := p.CreatedAt
+	since := p.CanaryStartedAt
+	if since == "" {
+		since = p.CreatedAt
+	}
 	cur, _ := s.Ver.CurrentVersion(ctx, version.EntitySkill, skillID)
 	side := func(vid string, cand int) Stats {
 		st := Stats{VersionID: vid}
-		rows, err := s.DB.QueryContext(ctx, `SELECT ok, blocked, cost_usd, duration_ms FROM canary_runs WHERE skill_id=? AND is_candidate=? AND created_at >= ?`, skillID, cand, since)
+		rows, err := s.DB.QueryContext(ctx, `SELECT ok, blocked, cost_usd, duration_ms FROM canary_runs WHERE skill_id=? AND version_id=? AND is_candidate=? AND created_at >= ?`, skillID, vid, cand, since)
 		if err != nil {
 			return st
 		}
@@ -514,7 +533,9 @@ func (s *Service) Compare(ctx context.Context, skillID string) (*Comparison, err
 			var ok, bl int
 			var c float64
 			var d int64
-			_ = rows.Scan(&ok, &bl, &c, &d)
+			if rows.Scan(&ok, &bl, &c, &d) != nil {
+				continue
+			}
 			st.Runs++
 			okN += ok
 			st.Blocked += bl

@@ -8948,3 +8948,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 嵌套字段仍可能是 `null`（如 `plugins.catalog[].triggers`、`/api/providers` 预设的 `extra_env`、`update.status.attempts`），前端都有防御；若以后对外承诺 JSON 形状，可考虑 `encoding/json/v2`（nil 切片默认编码为 `[]`）整体切换。
 - `optimize.Proposals` 扫描时忽略了 `rows.Scan` 错误也没查 `rows.Err()`，可顺手补上。
 - WebUI 的 REST `writeJSON` 目前没有顶层 `null` 列表（本轮扫描了 38 个 GET 路由），暂不加同样处理。
+
+### 2026-12-02（续二）：技能金丝雀对比只算本次金丝雀自己的运行（BUG：误撤回好提议）
+
+这是 2026-12-02 11:55 America/Los_Angeles 的优化。CI（main）为绿；沿上一轮后续想法查 `optimize` 里忽略 `rows.Scan` 错误的地方时发现更严重的问题。
+
+- **问题**：`optimize.Compare` 两边都按「提议创建以来」`created_at >= proposal.created_at` 统计，候选一侧也不按版本过滤。于是：
+  - 两个提议 A、B 同时待采用，先灰度 B、B 连败两次被自动撤回，再灰度 A：A 一次都没跑，对比面板已经是候选 2 次、成功率 0%（全是 B 的失败）；A 第一次**成功**运行后，`shouldWithdraw` 看到「失败率比当前高 20 个点以上」，把 A 自动撤回。撤回的内容之后再被提出会因 `not_previously_rejected` 直接拒绝——好提议被永久误杀。
+  - 提议等了一段时间才开始灰度时，灰度开始之前的生产运行也算进「当前版本」一侧；「金丝雀完成」事件也可能在候选只跑了 1 次时就发出（把别的版本的次数算进 `Runs`）。
+- **改法**：
+  - 迁移 `053`：`skill_proposals.canary_started_at`。`StartCanary` 在同一事务里写入（已在灰度中再次开始保留原值）；迁移时正在灰度的提议取 `canary` 指针的时间（整秒补成 9 位定宽，和 `canary_runs` 可按文本比较），指针缺失或早于提议则取 `created_at`。
+  - `Compare` 从 `canary_started_at` 起算（空则退回 `created_at`），候选一侧只算候选版本、当前一侧只算现在的当前版本。`Proposal` JSON 多一个 `canary_started_at`（omitempty）。
+  - 顺手：`Proposals` 不再吞 `rows.Scan` 错误并检查 `rows.Err()`；`shouldWithdraw` / `Compare` 扫描失败的行跳过而不是当成一次失败（之前 `ok` 留 0 会被算作失败，可能凑成「连续两次失败」）。
+- **前后对比**（`canary_window_test.go`，上述 A/B 场景）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| A 刚开始灰度时对比面板 | 候选 2 次（B 的）、当前 2 次（灰度前的） | 0 / 0 |
+| A 第一次成功运行后 | 被自动撤回（`canary_withdrawn`），内容以后被拒 | 继续灰度，候选 1 次 100% |
+| 「金丝雀完成」 | 可能在 A 跑 1 次时发出 | A 自己跑满设定的 3 次才发出 |
+
+- **测试**：`internal/optimize/canary_window_test.go`（A/B 场景；再次 `StartCanary` 不改起点）；`internal/db/skill_proposal_canary_start_test.go`（迁移回填：指针时间补位、无指针 / 指针早于提议取 `created_at`、待定提议留空）。改前 A/B 测试失败于「候选 2、当前 2」，放过该断言后失败于 A 被撤回。`go test ./...`、`go test -race -count=3 ./internal/optimize/`、`go vet ./...`（含 GOOS=windows/darwin 对改动包）、`gofmt -l` 通过。无界面改动。
+
+**心得**：按时间窗口统计的指标，窗口起点要用「这件事真正开始的时间」并按主体过滤；用一个相邻但不同的时间（提议创建）当起点，在单一提议的测试里永远是对的，多个提议交替时才出错。指标还驱动自动动作（撤回 + 以后拒绝同内容）时，这种偏差就成了不可逆的误判。
+
+**参考**：仓库内 `shouldWithdraw` 的「连续两次失败」查询本来就按 `version_id` 过滤，`Compare` 照着补齐；无外部借鉴。
+
+**后续想法**：
+- 金丝雀对比面板可在 tooltip 里显示「自 <开始时间> 起」，让用户知道统计窗口。
+- `version` 包的时间仍是整秒 RFC3339，和 optimize 的 9 位定宽混用；以后若要按指针时间比较，最好统一成定宽。
+- 自动撤回目前只看最近两次 / 失败率差，样本很少（3 次）时波动大，可考虑在 tooltip 中提示「样本少」或让撤回门槛随样本量变化（opt-in）。
