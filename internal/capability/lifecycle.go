@@ -852,6 +852,7 @@ func (s *Store) RecoverStorage(ctx context.Context) (int, error) {
 		if e != nil {
 			return count, e
 		}
+		left := len(entries)
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
@@ -896,8 +897,41 @@ func (s *Store) RecoverStorage(ctx context.Context) (int, error) {
 					continue
 				}
 				count++
+				left--
 			}
+		}
+		if left > 0 {
+			continue
+		}
+		removed, e := s.removeEmptyCapabilityDir(ctx, capDir.Name(), base)
+		if e != nil {
+			return count, e
+		}
+		if removed {
+			count++
 		}
 	}
 	return count, errors.Join(failed...)
+}
+
+// removeEmptyCapabilityDir deletes <capabilities>/<id>/ when nothing is left in
+// it and the database has no version of that extension: what a restore leaves
+// for an extension the backup did not have, or a first install that failed
+// before publishing. Only called from startup recovery, when no install can be
+// creating the directory concurrently. os.Remove never deletes a non-empty
+// directory, so anything unexpected inside is kept.
+func (s *Store) removeEmptyCapabilityDir(ctx context.Context, capID, base string) (bool, error) {
+	if entries, err := os.ReadDir(base); err != nil || len(entries) > 0 {
+		return false, nil
+	}
+	var versions int
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM capability_versions WHERE capability_id=?`, capID).Scan(&versions); err != nil {
+		return false, err
+	}
+	if versions > 0 {
+		return false, nil
+	}
+	// A failure (held open on Windows, already gone) is harmless: the empty
+	// directory is retried on the next start.
+	return os.Remove(base) == nil, nil
 }
