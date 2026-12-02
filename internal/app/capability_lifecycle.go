@@ -12,6 +12,34 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
 
+// capabilitySourceRefetchable: "update" can fetch this source again. Bundles
+// and local folders have to be imported again by the owner.
+func capabilitySourceRefetchable(kind string) bool {
+	return kind == "git" || kind == "registry" || kind == "curated-remote" || kind == "curated-binary"
+}
+
+// missingCapabilitySnapshots lists installed extensions whose current version
+// has no files on this computer (restored from a backup made before snapshots
+// were included). Each one fails Verify on every use until reinstalled.
+func (a *App) missingCapabilitySnapshots(ctx context.Context) ([]webui.MissingCapability, error) {
+	list, err := a.caps().List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []webui.MissingCapability{}
+	for _, r := range list {
+		if !r.FilesMissing {
+			continue
+		}
+		title := r.Title
+		if title == "" {
+			title = r.ID
+		}
+		out = append(out, webui.MissingCapability{ID: r.ID, Title: title, SourceKind: r.Lock.Source.Kind, Refetchable: capabilitySourceRefetchable(r.Lock.Source.Kind)})
+	}
+	return out, nil
+}
+
 func (a *App) capabilityLifecycleRequest(ctx context.Context, action string, r webui.CapabilityRequest) (any, error) {
 	switch action {
 	case "gc":
@@ -50,7 +78,7 @@ func (a *App) capabilityLifecycleRequest(ctx context.Context, action string, r w
 		if e != nil {
 			return nil, e
 		}
-		if old.Lock.Source.Kind != "git" && old.Lock.Source.Kind != "registry" && old.Lock.Source.Kind != "curated-remote" && old.Lock.Source.Kind != "curated-binary" {
+		if !capabilitySourceRefetchable(old.Lock.Source.Kind) {
 			return nil, capError(400, "manual_update", "this source must be imported again")
 		}
 		// Re-fetch the registered source's current ref, never the inspection cache.

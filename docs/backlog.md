@@ -8833,3 +8833,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 恢复到已有安装时，本机有、备份里没有的扩展目录会留成孤儿，可由启动时的 `RecoverStorage` 顺手清掉。
 - 扩展存储页单独列出各类缓存占用，仍待做。
 - 本轮推送后 CI 的 race 一格偶发失败在 `TestRunUsageSavedMidRun`（与本改动无关）：运行器先写数据库再调 `OnUsage`，测试看到行里 `requests=2` 就立刻读回调记录，`-race` 下回调还没执行完。已改为等回调追上（最多 5 s），`-race -count=5` 本地通过。另：上一轮（5da25b6）两格 macOS 被取消是 15 分钟内没分到 runner（0 个步骤），不是代码问题。
+
+### 2026-12-01（续）：恢复不含扩展文件的旧备份后，点名哪些扩展缺文件，并给「重新安装」入口（BUG，不可用 / 无提示）
+
+这是 2026-12-01 20:05 America/Los_Angeles 的优化，接上一轮后续想法的第一条。
+
+- **问题**：上一轮（69e7d0a）起备份才带扩展的版本文件。之前做的备份（包括每天的自动备份）恢复后，扩展行都在、`data/capabilities/<扩展>/<版本>/` 全没有，每次使用前的 `Verify` 都失败。界面上一切正常：「已安装」卡片看不出区别，换机恢复后的一次性提示只看工作目录（目录都在时直接自动取消）。用户只能在用的时候碰到 `lstat … no such file or directory`，而且不知道「版本与管理 → 检查更新」其实就能从来源重新装回来。
+- **改法**（不加任何限制，没有新接口、没有迁移）：
+  - `capability.Store.List` 给每行加 `files_missing`：只 `Lstat` 当前版本的 `capability.lock.json`，不做哈希（用前的 `Verify` 照旧逐个比对）。
+  - 恢复后的一次性提示（`GET /api/tasks/missing-workspaces`，`restore.missing_workspaces=pending` 时才查）多返回 `capabilities`：缺文件的已安装扩展，带 `refetchable`（来源是 git / registry / curated-remote / curated-binary，与「检查更新」的判断共用 `capabilitySourceRefetchable`）。只有扩展缺文件、目录都在时也会提示；全部装回后自动取消。走应用内对话框：只有扩展时标题改为「有些扩展的文件不在这台电脑上」，两类都有时为「恢复后有几处需要处理」，工作目录部分在前。
+  - 「重新安装」= 已有的更新流程（新会话里出审阅卡片，用户确认后才装，旧版本行不动）；对话框行内和「已安装」卡片上各一个按钮，点了不会把提示记为「知道了」。扩展包 / 本地文件夹来源不给按钮，说明「请卸载后重新导入」。卡片上的「文件缺失」标签，说明放 tooltip。
+- **前后对比**（`capability_missing_files_test.go`：装 1 个 git 来源、1 个本地扩展，做备份后去掉 `data/capabilities/` 模拟旧备份，恢复到新目录）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 「已安装」里标出缺文件的扩展 | 0 / 2 | 2 / 2（`files_missing`） |
+| 目录都在时恢复后的提示 | 不出现（自动取消） | 出现，列出 2 个扩展 |
+| 装回 git 来源扩展 | 打开「版本与管理」→「检查更新」，无任何指引 | 卡片 / 提示里点一次「重新安装」，确认后 `Verify` 通过、技能可用 |
+| `List`（50 个扩展，200 次平均） | 0.26 ms | 0.38 ms（每个扩展多一次 `Lstat`） |
+
+- **测试**：`internal/app/capability_missing_files_test.go`（真实备份→去掉扩展文件→恢复→列表标记、`missing_files` 区分可重新获取、确认前不装、确认后新版本通过校验且技能可用、本地来源仍拒绝 update）；`internal/webui/missing_workspaces_caps_test.go`（未待提示时不查扩展、有缺文件扩展时 pending、装回后自动取消）；`missing_workspaces_ui_test.go` 在 node 里跑对话框：只有扩展 / 混合两种标题、名称转义、只给可重新获取的一行按钮、点「重新安装」关闭对话框但不发「知道了」，中英文案齐全。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。截图：`/workspace/tidebot-shots/restore-missing-extensions-dialog-{zh-CN,en}-1024x655.png`、`extensions-files-missing-zh-CN-1024x655.png`（不入库）。
+
+**心得**：修了「新备份带文件」之后，旧备份这条路仍然是坏的，而且用户手里的大多是旧备份。修数据格式时要顺带想「已经存在的旧数据怎么办」：这里不需要新能力，已有的更新流程就能装回，缺的只是在对的地方告诉用户、把入口放到眼前。存在性检查只用一次 `Lstat`，足够区分「整个没了」，不必在列表里逐个哈希。
+
+**参考**：仓库内 2026-11-22「换机恢复后的工作目录提示」的做法；无外部借鉴。
+
+**后续想法**：
+- 恢复到已有安装时，本机有、备份里没有的扩展目录会留成孤儿：`RecoverStorage` 已删掉库里没有的 `capver_*`，但空的 `<扩展>/` 目录仍留着，可顺手清掉。
+- 扩展包来源的扩展缺文件时，目前只能卸载再导入；可让「导入扩展包」在同 ID、当前版本缺文件时直接走更新审阅。
+- 扩展存储页单独列出各类缓存占用，仍待做。

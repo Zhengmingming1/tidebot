@@ -331,18 +331,31 @@
     if (missingWsAsked) return;
     missingWsAsked = true;
     api("/api/tasks/missing-workspaces").then(function (d) {
-      var tasks = (d && d.tasks) || [], flows = (d && d.workflows) || [];
-      if (!d || !d.pending || !(tasks.length + flows.length)) return;
+      var tasks = (d && d.tasks) || [], flows = (d && d.workflows) || [], caps = (d && d.capabilities) || [];
+      if (!d || !d.pending || !(tasks.length + flows.length + caps.length)) return;
+      var folders = tasks.length + flows.length;
       function list(items, base, n) {
         if (!items.length) return "";
         return '<p class="muted mw-n">' + esc(n) + "</p>" + '<ul class="mw-list">' + items.map(function (t) {
           return '<li><a href="' + base + enc(t.id) + '"><strong>' + esc(t.name) + '</strong></a><div class="mw-path">' + esc(t.workspace_dir) + "</div></li>";
         }).join("") + "</ul>";
       }
-      modal('<div class="card-head"><span class="ico warn">' + ic("folder") + "</span><h2>" + esc(T("mw.title")) + "</h2></div>" +
-        '<p class="confirm-body">' + esc(T("mw.body")) + "</p>" +
+      // Extensions restored without their files (backups made before snapshots
+      // were included): reinstall from the source, or import the bundle again.
+      function capList() {
+        if (!caps.length) return "";
+        return '<p class="muted mw-n">' + esc(plural(caps.length, "mw.n_cap_one", "mw.n_cap")) + "</p>" + '<ul class="mw-list mw-caps">' + caps.map(function (c) {
+          return '<li><div class="mw-cap"><a href="#/plugins/installed"><strong>' + esc(c.title) + "</strong></a>" +
+            (c.refetchable ? '<button type="button" class="btn sm" data-mw-reinstall="' + esc(c.id) + '">' + esc(T("cap.reinstall")) + "</button>" : "") +
+            '</div><div class="mw-path">' + esc(T(c.refetchable ? "mw.cap_refetch" : "mw.cap_import")) + "</div></li>";
+        }).join("") + "</ul>";
+      }
+      modal('<div class="card-head"><span class="ico warn">' + ic(folders ? "folder" : "plugins") + "</span><h2>" + esc(T(folders ? (caps.length ? "mw.title_all" : "mw.title") : "mw.title_caps")) + "</h2></div>" +
+        (folders ? '<p class="confirm-body">' + esc(T("mw.body")) + "</p>" : "") +
         list(tasks, "#/tasks/", plural(tasks.length, "mw.n_one", "mw.n")) +
         list(flows, "#/workflows/", plural(flows.length, "mw.n_wf_one", "mw.n_wf")) +
+        (caps.length ? '<p class="confirm-body' + (folders ? " mw-cap-body" : "") + '">' + esc(T("mw.caps_body")) + "</p>" : "") +
+        capList() +
         '<div class="actions"><button type="button" class="btn primary" id="mw-ok" autofocus>' + esc(T("mw.got_it")) + "</button></div>", function (root, close) {
         $("#mw-ok", root).addEventListener("click", function () {
           var b = $("#mw-ok", root); b.disabled = true;
@@ -350,6 +363,14 @@
         });
         $$(".mw-list a", root).forEach(function (a) {
           a.addEventListener("click", function () { close(); });
+        });
+        // Reinstalling opens a new session with the reviewed card; the notice
+        // stays pending until "Got it", so other rows are not lost.
+        $$("[data-mw-reinstall]", root).forEach(function (b) {
+          b.addEventListener("click", function () {
+            b.disabled = true;
+            capReinstall(b.getAttribute("data-mw-reinstall")).then(close).catch(function (e) { b.disabled = false; fail(e); });
+          });
         });
       });
     }).catch(function () {});

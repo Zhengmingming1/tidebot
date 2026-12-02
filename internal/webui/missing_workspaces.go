@@ -39,6 +39,17 @@ type MissingWorkspaceWorkflow struct {
 	WorkspaceDir string `json:"workspace_dir"`
 }
 
+// MissingCapability is one installed extension whose current version has no
+// files on this computer (a backup made before snapshots were included).
+// Refetchable sources can be reinstalled with the update flow; bundles and
+// local folders have to be imported again.
+type MissingCapability struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	SourceKind  string `json:"source_kind"`
+	Refetchable bool   `json:"refetchable"`
+}
+
 type missingWorkspaceNoticeState struct {
 	State string `json:"state"`
 }
@@ -85,7 +96,7 @@ func missingWorkspaceNoticePending(ctx context.Context, db *sql.DB) (bool, error
 	return v.State == "pending", nil
 }
 
-// handleMissingWorkspaces: GET /api/tasks/missing-workspaces → {pending, tasks, workflows};
+// handleMissingWorkspaces: GET /api/tasks/missing-workspaces → {pending, tasks, workflows, capabilities};
 // POST dismisses the notice. When a restore is pending but every current folder
 // exists (or is the per-task default under the tidebot home), GET clears the
 // flag and returns pending=false so the dialog is not shown.
@@ -129,7 +140,12 @@ func (s *Server) getMissingWorkspaces(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if len(tasks) == 0 && len(flows) == 0 {
+	caps, err := s.listMissingCapabilities(ctx)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if len(tasks) == 0 && len(flows) == 0 && len(caps) == 0 {
 		if err := DismissMissingWorkspaceNotice(ctx, s.deps.DB); err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -137,10 +153,30 @@ func (s *Server) getMissingWorkspaces(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, noMissingWorkspaces)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"pending": true, "tasks": tasks, "workflows": flows})
+	writeJSON(w, 200, map[string]any{"pending": true, "tasks": tasks, "workflows": flows, "capabilities": caps})
 }
 
-var noMissingWorkspaces = map[string]any{"pending": false, "tasks": []MissingWorkspaceTask{}, "workflows": []MissingWorkspaceWorkflow{}}
+var noMissingWorkspaces = map[string]any{"pending": false, "tasks": []MissingWorkspaceTask{}, "workflows": []MissingWorkspaceWorkflow{}, "capabilities": []MissingCapability{}}
+
+// listMissingCapabilities asks the app for installed extensions whose current
+// files are not on this computer. Only checked while a restore notice is pending.
+func (s *Server) listMissingCapabilities(ctx context.Context) ([]MissingCapability, error) {
+	out := []MissingCapability{}
+	if s.deps.Capabilities == nil {
+		return out, nil
+	}
+	v, err := s.deps.Capabilities.CapabilityRequest(ctx, "missing_files", CapabilityRequest{})
+	if err != nil {
+		return nil, err
+	}
+	if list, ok := v.([]MissingCapability); ok {
+		out = list
+	}
+	if len(out) > maxMissingWorkspaceTasks {
+		out = out[:maxMissingWorkspaceTasks]
+	}
+	return out, nil
+}
 
 // folderMissing reports whether a saved working folder is absent on this
 // computer, expanding "~" the same way a run does.

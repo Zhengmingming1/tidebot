@@ -39,14 +39,17 @@ var snapshotUsage = func(s *Store, ctx context.Context) (int64, error) { return 
 func NewStore(db *sql.DB, dataDir string) *Store { return &Store{DB: db, DataDir: dataDir} }
 
 type Record struct {
-	LocallyModified bool                  `json:"locally_modified"`
-	LocalSkills     []SkillReconciliation `json:"local_skills,omitempty"`
-	ID              string                `json:"id"`
-	Title           string                `json:"title"`
-	VersionID       string                `json:"version_id"`
-	CreatedAt       string                `json:"created_at"`
-	UpdatedAt       string                `json:"updated_at"`
-	Lock            Lock                  `json:"lock"`
+	LocallyModified bool `json:"locally_modified"`
+	// FilesMissing: the current version's snapshot is not on disk (for example
+	// after restoring a backup made before snapshots were included). Set by List.
+	FilesMissing bool                  `json:"files_missing,omitempty"`
+	LocalSkills  []SkillReconciliation `json:"local_skills,omitempty"`
+	ID           string                `json:"id"`
+	Title        string                `json:"title"`
+	VersionID    string                `json:"version_id"`
+	CreatedAt    string                `json:"created_at"`
+	UpdatedAt    string                `json:"updated_at"`
+	Lock         Lock                  `json:"lock"`
 }
 type Event struct {
 	ID           string `json:"id"`
@@ -414,8 +417,20 @@ func (s *Store) List(ctx context.Context) ([]Record, error) {
 		if err = s.populateLocalSkills(ctx, &out[i]); err != nil {
 			return nil, err
 		}
+		out[i].FilesMissing = s.SnapshotMissing(out[i].ID, out[i].VersionID)
 	}
 	return out, nil
+}
+
+// SnapshotMissing reports whether a published version's files are absent from
+// disk. It only checks presence (one Lstat), so listing stays cheap; Verify
+// still hashes every file before each use.
+func (s *Store) SnapshotMissing(capID, versionID string) bool {
+	if !safeID.MatchString(capID) || !safeID.MatchString(versionID) {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(s.DataDir, "capabilities", capID, versionID, "capability.lock.json"))
+	return errors.Is(err, os.ErrNotExist)
 }
 func (s *Store) Verify(ctx context.Context, capID, versionID string) error {
 	if !safeID.MatchString(capID) || !safeID.MatchString(versionID) {

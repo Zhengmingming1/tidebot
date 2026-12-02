@@ -291,6 +291,8 @@ func (a *App) CapabilityRequest(ctx context.Context, action string, r webui.Capa
 		return a.proposeSessionOptimization(ctx, r)
 	case "gc", "versions", "events", "rollback", "uninstall", "export", "update", "import":
 		return a.capabilityLifecycleRequest(ctx, action, r)
+	case "missing_files":
+		return a.missingCapabilitySnapshots(ctx)
 	case "list":
 		v, e := a.caps().List(ctx)
 		return map[string]any{"capabilities": v}, e

@@ -3465,5 +3465,16 @@
   "mw.n_wf": "{n} workflows",
   "mw.n_one": "{n} task",
   "mw.n_wf_one": "{n} workflow",
-  "mw.got_it": "Got it"
+  "mw.got_it": "Got it",
+  "cap.files_missing": "Files missing",
+  "cap.files_missing_tip": "This computer doesn't have the files for this extension's current version (an older backup without extension files was restored), so every use fails. Click Reinstall to fetch it from its source again; it works once you confirm.",
+  "cap.files_missing_import_tip": "This computer doesn't have the files for this extension's current version (an older backup without extension files was restored), so every use fails. It came from a bundle or local folder: uninstall it and import it again.",
+  "cap.reinstall": "Reinstall",
+  "mw.title_caps": "Some extensions' files aren't on this computer",
+  "mw.title_all": "A few things need attention after restoring",
+  "mw.caps_body": "The restored backup doesn't include these extensions' files, so every use fails. Reinstall them from their source (takes effect after you confirm in a new session); ones from a bundle need to be uninstalled and imported again.",
+  "mw.n_cap": "{n} extensions",
+  "mw.n_cap_one": "{n} extension",
+  "mw.cap_refetch": "Can be reinstalled from its source",
+  "mw.cap_import": "From a bundle or local folder: uninstall and import again"
 }

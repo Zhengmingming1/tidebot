@@ -253,6 +253,9 @@ code{font-family:var(--mono);font-size:12px;background:var(--bg-sunk);padding:2p
 .mw-list strong{font-weight:600;}
 .mw-list .mw-path{color:var(--text-3);font-size:12px;word-break:break-all;}
 .mw-list+.mw-n{margin-top:16px;}
+.mw-list .mw-cap{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;}
+.mw-list .mw-cap a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mw-list+.mw-cap-body{margin-top:16px;}
 .td-wf-runs{margin-bottom:8px;}
 .td-wf-runs h3,.td-node-runs h3{margin:0 0 8px;font-size:13px;font-weight:600;}
 .td-node-runs{margin-top:16px;}
