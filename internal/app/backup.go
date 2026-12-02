@@ -209,7 +209,9 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 }
 
 func (a *App) pruneAutoBackups(ctx context.Context) {
-	rows, err := a.DB.QueryContext(ctx, `SELECT id, path FROM backups WHERE kind='auto' ORDER BY created_at DESC`)
+	// id breaks ties: backups made within the same second keep the newest
+	// (ids start with the creation time in milliseconds).
+	rows, err := a.DB.QueryContext(ctx, `SELECT id, path FROM backups WHERE kind='auto' ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return
 	}
@@ -217,21 +219,34 @@ func (a *App) pruneAutoBackups(ctx context.Context) {
 	var all []row
 	for rows.Next() {
 		var r row
-		_ = rows.Scan(&r.id, &r.path)
+		if rows.Scan(&r.id, &r.path) != nil {
+			continue
+		}
 		all = append(all, r)
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return
+	}
 	for i, r := range all {
-		if i >= AutoBackupKeep {
-			_ = os.Remove(r.path)
-			_, _ = a.DB.ExecContext(ctx, `DELETE FROM backups WHERE id=?`, r.id)
+		if i < AutoBackupKeep {
+			continue
 		}
+		// Keep the row if the file could not be removed (e.g. open on Windows),
+		// so the next prune tries again instead of leaving an untracked archive.
+		if err := os.Remove(r.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			a.Log.Warn("remove old auto backup", "error", err)
+			continue
+		}
+		_, _ = a.DB.ExecContext(ctx, `DELETE FROM backups WHERE id=?`, r.id)
 	}
 }
 
-// ListBackups returns known backups, newest first.
+// ListBackups returns known backups, newest first. missing marks a backup whose
+// file is not there (e.g. saved to a drive that is not plugged in).
 func (a *App) ListBackups(ctx context.Context) ([]map[string]any, error) {
-	rows, err := a.DB.QueryContext(ctx, `SELECT id, path, size_bytes, kind, created_at FROM backups ORDER BY created_at DESC`)
+	rows, err := a.DB.QueryContext(ctx, `SELECT id, path, size_bytes, kind, created_at FROM backups ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -240,10 +255,16 @@ func (a *App) ListBackups(ctx context.Context) ([]map[string]any, error) {
 	for rows.Next() {
 		var i, p, k, c string
 		var s int64
-		_ = rows.Scan(&i, &p, &s, &k, &c)
-		out = append(out, map[string]any{"id": i, "path": p, "size_bytes": s, "kind": k, "created_at": c})
+		if err := rows.Scan(&i, &p, &s, &k, &c); err != nil {
+			return nil, err
+		}
+		x := map[string]any{"id": i, "path": p, "size_bytes": s, "kind": k, "created_at": c}
+		if backupMissing(p) {
+			x["missing"] = true
+		}
+		out = append(out, x)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // runAutoBackup makes one automatic backup per day (secrets excluded).

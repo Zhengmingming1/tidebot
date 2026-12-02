@@ -409,7 +409,7 @@
           var load = function () {
             return rpc("backups.list", {}).then(function (l) {
               $("#bk-list").innerHTML = l && l.length ? '<table class="tbl"><thead><tr><th>' + esc(T("set.bk_when")) + "</th><th>" + esc(T("set.bk_kind")) + '</th><th class="right">' + esc(T("set.bk_size")) + "</th></tr></thead><tbody>" + l.slice(0, 10).map(function (x) {
-                return "<tr><td>" + esc(when(x.created_at)) + "</td><td>" + esc(T("set.bk_" + (x.kind === "auto" ? "auto" : "manual"))) + '</td><td class="right">' + esc(fmtBytes(x.size_bytes)) + "</td></tr>";
+                return "<tr><td>" + esc(when(x.created_at)) + "</td><td>" + esc(T("set.bk_" + (x.kind === "auto" ? "auto" : "manual"))) + (x.missing ? ' <span class="pill sm warn" data-tip="' + esc(T("set.bk_missing_tip")) + '">' + esc(T("set.bk_missing")) + "</span>" : "") + '</td><td class="right">' + esc(fmtBytes(x.size_bytes)) + "</td></tr>";
               }).join("") + "</tbody></table>" : '<p class="muted">' + esc(T("set.bk_none")) + "</p>";
             });
           };

@@ -742,6 +742,8 @@
   "set.bk_done": "Backup done",
   "set.bk_kind": "Kind",
   "set.bk_manual": "Manual",
+  "set.bk_missing": "File missing",
+  "set.bk_missing_tip": "This backup file isn't on this computer. It may have been deleted, or it's on a drive that isn't connected.",
   "set.bk_none": "No backups yet.",
   "set.bk_size": "Size",
   "set.bk_when": "When",

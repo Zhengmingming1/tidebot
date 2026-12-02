@@ -742,6 +742,8 @@
   "set.bk_done": "备份完成",
   "set.bk_kind": "类型",
   "set.bk_manual": "手动",
+  "set.bk_missing": "文件不在",
+  "set.bk_missing_tip": "这台电脑上找不到这个备份文件，可能已被删除，或存在未连接的移动硬盘上。",
   "set.bk_none": "还没有备份。",
   "set.bk_size": "大小",
   "set.bk_when": "时间",

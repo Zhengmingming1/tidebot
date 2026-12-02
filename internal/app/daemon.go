@@ -54,6 +54,7 @@ func (a *App) StartDaemon(ctx context.Context) (*Daemon, error) {
 	a.purgeRunSandbox()
 	a.recoverChatSessions(ctx)
 	a.recoverCapabilityProposals(ctx)
+	a.recoverBackups(ctx)
 	a.purgeRunSnaps()
 	a.cleanLegacySkillCopies(ctx)
 	srv := ipc.NewServer(a.Log)
