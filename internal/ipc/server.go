@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sort"
 	"sync"
 )
 
@@ -34,6 +35,18 @@ func (s *Server) Register(method string, h HandlerFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handlers[method] = h
+}
+
+// Methods lists the registered method names, sorted.
+func (s *Server) Methods() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.handlers))
+	for m := range s.handlers {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Serve starts accepting connections until ctx cancelled or listener closed.
@@ -106,7 +119,7 @@ func (s *Server) dispatch(ctx context.Context, req Request) (resp Response) {
 		resp.Error = &ErrorObj{Code: ErrApp, Message: err.Error()}
 		return resp
 	}
-	b, err := json.Marshal(result)
+	b, err := json.Marshal(EmptyList(result))
 	if err != nil {
 		resp.Error = &ErrorObj{Code: ErrInternal, Message: err.Error()}
 		return resp

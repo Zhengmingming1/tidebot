@@ -333,5 +333,9 @@ func (a *App) CallExt(ctx context.Context, method string, raw json.RawMessage) (
 	if !ok {
 		return nil, errors.New("unknown method")
 	}
-	return f(ctx, raw)
+	out, err := f(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	return ipc.EmptyList(out), nil
 }

@@ -8924,3 +8924,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 扩展存储页单独列出各类缓存占用，仍待做。
 - 卸载后的扩展仍保留当前版本快照（GC 规则保留 current）；可考虑卸载满一定条件后让「清理」能回收，需先确认审计 / 回滚的需求。
 - 其他 RPC 列表（`triggers.list`、`backup.list` 等）也可能在空时返回 `null`，可统一检查一遍。
+
+### 2026-12-02（续）：RPC 列表方法在空时回 `[]`，不再回 `null`（BUG / 接口一致性）
+
+这是 2026-12-02 07:59 America/Los_Angeles 的优化，接上一轮后续想法的最后一条「其他 RPC 列表也可能在空时返回 `null`，统一检查一遍」。
+
+- **问题**：上一轮只修了 `plugins.list`。这轮在空库上把所有已注册的 RPC 读方法用 `{}` 调一遍（先空库、再建一个任务和技能），顶层回 `null` 的还有 5 个：`tasks.list`、`skills.list`、`runs.list`、`skills.proposals`、`amendments.list`（任务没有补充时）。Go 的 nil 切片编码成 `null`，各处 `var out []T` 没有 `append` 就直接返回。WebUI 都写了 `|| []` 所以没出错，但命令行 `agentctl tasks ls` / `skills ls` / `amend list` 在新装机上打印 `null`，脚本里 `jq '.[]'`、`map(.ID)` 直接报 `Cannot iterate over null`，第一个任务建好后才变成数组。
+- **改法**：不逐个改返回值（以后新加的方法还会再犯），而是在出口统一处理：新增 `ipc.EmptyList`，nil 切片换成同类型的空切片，IPC `dispatch` 和 WebUI 的 `/api/rpc/<method>`（`App.CallExt`）在编码前都过一遍。只管顶层；`[]byte` / `json.RawMessage`（nil 会从 `null` 变成 `""`）、nil map、无类型 `nil`（`skills.rollback` 等写操作）保持原样。另给 `ipc.Server` 加 `Methods()`，让测试能列出所有已注册方法。
+- **前后对比**：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 空库上顶层回 `null` 的 RPC 列表方法 | 5 个 | 0 个 |
+| 新装机 `agentctl tasks ls` | `null`，`jq 'map(.ID)'` 报错 | `[]`，`jq` 得 `[]` |
+| 新装机 `agentctl skills ls` | `null`，同上报错 | `[]` |
+| WebUI | 无变化（前端都有 `\|\| []`） | 无变化 |
+
+- **测试**：`internal/ipc/emptylist_test.go`（nil 切片 / 结构体切片 → `[]`；无类型 nil、nil `[]byte`、nil `RawMessage`、nil map 不变；只管顶层；`dispatch` 端到端；`Methods()` 排序）；`internal/app/rpc_empty_lists_test.go`（真 unix socket：空库上 `tasks.list`、`skills.list`、`runs.list`、`skills.proposals`，建任务后 `amendments.list`、`runs.list(task_id)` 都是 `[]`；再扫一遍所有已注册的 `*.list` / `*.proposals` 方法和 `extRPC` 里的同类方法都不回 `null`，以后新加的也覆盖）。去掉两处 `EmptyList` 调用后两个测试都失败。另用临时 agentd + agentctl 实跑新旧两版对照（结果见上表）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+
+**心得**：「空列表」这种问题逐个修只会一直漏，在序列化出口统一处理加一个扫描所有已注册方法的测试，比逐个补 `make([]T, 0)` 可靠。用户界面防御得好（`|| []`）反而把接口问题藏起来了，只有命令行和脚本用户会碰到。
+
+**后续想法**：
+- 嵌套字段仍可能是 `null`（如 `plugins.catalog[].triggers`、`/api/providers` 预设的 `extra_env`、`update.status.attempts`），前端都有防御；若以后对外承诺 JSON 形状，可考虑 `encoding/json/v2`（nil 切片默认编码为 `[]`）整体切换。
+- `optimize.Proposals` 扫描时忽略了 `rows.Scan` 错误也没查 `rows.Err()`，可顺手补上。
+- WebUI 的 REST `writeJSON` 目前没有顶层 `null` 列表（本轮扫描了 38 个 GET 路由），暂不加同样处理。
