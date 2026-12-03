@@ -308,6 +308,11 @@ agentctl skills pin --task <task_id> --skill <skill_id> --version <version_id>
 agentctl spend summary
 agentctl spend set-budget --scope global --max-usd 5
 
+# backups: list / create (--out saves elsewhere; --with-secrets reads the passphrase from TIDEBOT_BACKUP_PASSPHRASE) / delete
+agentctl backup ls
+agentctl backup create --out /mnt/usb/tidebot.agentbak
+agentctl backup delete <backup_id>   # in the backups folder the file goes too; one saved elsewhere only leaves the list
+
 # run once now; stop it (or drop it from the queue)
 agentctl tasks run --id <task_id>
 agentctl runs stop --id <run_id>

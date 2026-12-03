@@ -9048,3 +9048,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 存储条的「备份」仍把文件夹里所有普通文件算上（包括不认识的文件），可只算列出的备份。
 - `agentctl backup` 可加 `delete <id>`，复用 `backup.delete` 同一个实现。
 - 其它走 `/api/rpc/` 的扩展方法现在能拿到 4xx 码，前端可逐步按 `code` 显示中英文案。
+
+### 2026-12-02（续四）：`agentctl backup ls|create|delete`（命令行补上备份管理）
+
+这是 2026-12-02 22:00 Pacific/Honolulu 的优化。CI（main）为绿；沿上一轮后续想法「`agentctl backup` 可加 `delete <id>`」核对时发现 agentctl 根本没有 `backup` 子命令——代码注释和备份说明里写的 `agentctl backup create --out` 并不存在，服务器 / Docker 用户只能 `agentctl call backup.create '{…}'` 手写 JSON。
+
+- **问题**：
+  1. 命令行没法列出、新建或删除备份；用 `call` 时口令只能写在 argv 的 JSON 里（进 shell 历史 / `ps`）。
+  2. `backup.create` 的 `out` 是相对路径时按 **agentd 的工作目录**解析，并把相对路径原样记进 `backups` 表：文件写到了用户没想到的地方，之后「文件不在」判断和删除都对不上。
+  3. 用法文本里 `agentctl update check|apply` 被拼在 IPC 路径 / 语言说明之后。
+- **改法**：
+  - 新增 `cmd/agentctl/backup.go`：`agentctl backup [ls [--json]]`（表格：ID / 类型 / 时间 / 大小 / 路径 / 位置——备份文件夹、别处、文件不在；`--json` 空时为 `[]`）、`create [--out 文件] [--include-artifacts] [--with-secrets [--passphrase-env 变量]]`（`--out` 在命令行这边转成绝对路径；只有显式 `--with-secrets` 才带密钥，口令只从环境变量读，默认 `TIDEBOT_BACKUP_PASSPHRASE`，与 `agentd restore` 一致，为空则不发请求直接报错）、`delete <id>` / `--id`（复用 `backups.delete`，按应答说明「连文件删除 / 只从列表移除、文件留在原处 / 文件本来就不在」）。全部走已有 RPC，规则与「设置 › 数据与备份」完全相同；不加任何限制。
+  - `CreateBackup` 拒绝相对 `out`（400 `invalid_out`），不写文件、不记行。
+  - 中英用法文本加上 `backup` 一行，`update` 挪回命令列表；README 中英命令行示例补备份三条。
+  - 位置列放在最后：`tabwriter` 按 rune 计宽，中文单元格放中间会把后面各列挤歪（实跑 zh-CN 时发现）。
+- **前后对比**（临时 agentd + agentctl 实跑，中英文各一遍）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| `agentctl backup ls` | `unknown command`（打印用法，退出 2） | 表格，标出备份文件夹 / 别处 / 文件不在 |
+| 删除备份 | 只能在 WebUI | `agentctl backup delete <id>`，文件夹内连文件删，别处只删记录 |
+| 带密钥备份 | `call backup.create '{"passphrase":"…"}'`（口令在 argv） | `--with-secrets`，口令只从环境变量读 |
+| `out` 为相对路径 | 写到 agentd 工作目录，库里记相对路径 | CLI 转绝对路径；直接 RPC 传相对路径回 400，不写文件 |
+
+- **测试**：`cmd/agentctl/backup_test.go`（假 IPC：裸 `backup` 即列表、大小格式、三种位置且位于最后一列、空列表提示、`--json` 遇 `null` 输出 `[]`；`create` 不带参数不传 out / 口令、`--out` 转绝对路径、`--include-artifacts`、`--with-secrets` 无口令不发请求且点名变量、`--passphrase-env`、只有环境变量不加 `--with-secrets` 不带密钥；`delete` 三种应答文案、`rm --id`、缺 id 不发请求、守护进程错误透出、未知子命令；中英用法都有 backup 且 update 在说明之前）。`internal/app/backup_cli_rpc_test.go`（真 unix socket：三个方法已注册，create（别处 / 文件夹）→ list 字段 → delete 别处保留文件、文件夹内删除文件、未知 id 报错；相对 `out` 回 400 `invalid_out` 且工作目录无文件、无行——去掉修复后失败）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+- **截图**：纯命令行改动，无 UI 截图。
+
+**心得**：文档 / 注释里引用的命令要能跑；这次是在写上一轮注释时顺手编了一个不存在的 `agentctl backup create --out`。CLI 传路径给常驻进程时，一律在 CLI 这边 `filepath.Abs`，服务端再拒绝相对路径兜底，两端都不信任对方的工作目录。
+
+**参考**：仓库内 `agentd restore` 的「口令只从环境变量读」做法；子命令形状参考 restic 的 `snapshots` / `backup` / `forget`（restic/restic `cmd/restic/cmd_snapshots.go`、`cmd_forget.go`：列表默认表格、`--json` 给脚本、口令走 `RESTIC_PASSWORD` 环境变量而非参数；只借思路，不抄代码）。
+
+**后续想法**：
+- 同一个 `--out` 路径做两次备份会覆盖文件并留下两行指向同一文件，可在 `CreateBackup` 里对已存在的 `out` 拒绝（或加 `--force`），或覆盖时删掉旧行。
+- `backup ls` 的时间是 UTC（RFC3339），可加本地时间显示；中文列名仍是英文表头，与 `tasks ls` / `runs` 一致，暂不改。
+- `agentctl backup restore` 可以作为 `agentd restore` 的别名提示（恢复必须在 agentd 停止时进行，不能走 IPC）。

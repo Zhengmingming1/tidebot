@@ -57,6 +57,11 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 	if o.Kind == "" {
 		o.Kind = "manual"
 	}
+	if o.Out != "" && !filepath.IsAbs(o.Out) {
+		// Relative to the daemon's working directory is never what the caller
+		// meant, and a relative row could not be checked or deleted later.
+		return "", capError(400, "invalid_out", "backup out path must be absolute")
+	}
 	if o.Out == "" {
 		if err := os.MkdirAll(a.backupDir(), 0o700); err != nil {
 			return "", err

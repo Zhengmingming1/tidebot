@@ -308,6 +308,11 @@ agentctl skills pin --task <task_id> --skill <skill_id> --version <version_id>
 agentctl spend summary
 agentctl spend set-budget --scope global --max-usd 5
 
+# 备份：列出 / 新建（--out 存到别处，--with-secrets 从环境变量 TIDEBOT_BACKUP_PASSPHRASE 读口令）/ 删除
+agentctl backup ls
+agentctl backup create --out /mnt/usb/tidebot.agentbak
+agentctl backup delete <backup_id>   # 备份文件夹里的连文件一起删；存到别处的只从列表移除
+
 # 手动跑一次；跑着的或排队的可以停掉
 agentctl tasks run --id <task_id>
 agentctl runs stop --id <run_id>

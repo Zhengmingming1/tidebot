@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -395,6 +396,9 @@ func main() {
 			fatal(fmt.Errorf("%s", i18n.T("cli.unknown_sub", "auth", args[0])))
 		}
 
+	case "backup", "backups":
+		must(backupCmd(cli, args, os.Stdout, os.Getenv))
+
 	case "run":
 		// Ad-hoc run still goes through daemon via a one-shot task create+run is heavy;
 		// expose as tasks.create then tasks.run, or keep a thin status-only CLI.
@@ -421,8 +425,10 @@ func must(err error) {
 	}
 }
 
-func printJSON(v any) {
-	enc := json.NewEncoder(os.Stdout)
+func printJSON(v any) { printJSONTo(os.Stdout, v) }
+
+func printJSONTo(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
 }
