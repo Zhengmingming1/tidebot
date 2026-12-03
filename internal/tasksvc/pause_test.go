@@ -2,6 +2,7 @@ package tasksvc
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,14 +103,14 @@ func TestPauseReason(t *testing.T) {
 		t.Fatalf("detail %d bytes valid=%v", len(tk.PauseDetail), utf8.ValidString(tk.PauseDetail))
 	}
 
-	// Archiving clears it; unknown ids and statuses behave as before.
+	// Archiving clears it; unknown ids and statuses are refused.
 	if err := svc.SetStatus(ctx, id, "archived", "x"); err != nil {
 		t.Fatal(err)
 	}
 	if tk = get(); tk.PauseKind != "" || tk.PausedAt.Valid {
 		t.Fatalf("archived keeps reason %+v", tk)
 	}
-	if err := svc.SetStatus(ctx, "task_nope", "paused", "user"); err != nil {
+	if err := svc.SetStatus(ctx, "task_nope", "paused", "user"); !errors.Is(err, ErrTaskNotFound) {
 		t.Fatalf("unknown id: %v", err)
 	}
 	if err := svc.SetStatus(ctx, id, "deleted", "user"); err == nil {

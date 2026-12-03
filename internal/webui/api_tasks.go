@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/auth"
 
 	"github.com/Zhengmingming1/tidebot/internal/cost"
+	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
 
 	"github.com/Zhengmingming1/tidebot/internal/version"
 	"github.com/Zhengmingming1/tidebot/internal/workflow"
@@ -242,6 +244,10 @@ func (s *Server) handleTaskSub(w http.ResponseWriter, r *http.Request) {
 				st = "active"
 			}
 			if err := s.deps.Tasks.SetStatus(r.Context(), id, st, "webui"); err != nil {
+				if errors.Is(err, tasksvc.ErrTaskNotFound) || errors.Is(err, tasksvc.ErrTaskArchived) {
+					writeErr(w, 404, "task not found")
+					return
+				}
 				writeErr(w, 500, err.Error())
 				return
 			}

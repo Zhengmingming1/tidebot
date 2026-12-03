@@ -921,7 +921,7 @@ func launch(wait time.Duration, fn func(onStart func(string)) error, onErr func(
 // new run's id once it exists ("" if it is still queued).
 func (a *App) startTaskAsync(taskID, bucket string) (string, error) {
 	task, err := a.Store.GetTask(context.Background(), taskID)
-	if err != nil {
+	if err != nil || task.Status == "archived" { // a deleted task is not run by hand either
 		return "", fmt.Errorf("task not found")
 	}
 	return launch(startWait, func(onStart func(string)) error {

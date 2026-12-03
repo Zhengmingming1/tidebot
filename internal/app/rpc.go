@@ -243,14 +243,14 @@ func (a *App) rpcTasksPause(ctx context.Context, params json.RawMessage) (any, e
 		return nil, fmt.Errorf("id required")
 	}
 	if p.For == "" {
-		return nil, a.Tasks.SetStatus(ctx, p.ID, "paused", "user")
+		return nil, taskErr(a.Tasks.SetStatus(ctx, p.ID, "paused", "user"))
 	}
 	until, err := schedPauseEnd(p.For, time.Now(), a.Loc())
 	if err != nil {
 		return nil, err
 	}
 	if err := a.Tasks.PauseFor(ctx, p.ID, until); err != nil {
-		return nil, err
+		return nil, taskErr(err)
 	}
 	out := map[string]any{"ok": true, "status": "paused"}
 	if !until.IsZero() {
@@ -266,7 +266,19 @@ func (a *App) rpcTasksResume(ctx context.Context, params json.RawMessage) (any, 
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" {
 		return nil, fmt.Errorf("id required")
 	}
-	return nil, a.Tasks.SetStatus(ctx, p.ID, "active", "user")
+	return nil, taskErr(a.Tasks.SetStatus(ctx, p.ID, "active", "user"))
+}
+
+// errTaskNotFound is how tasks.* answers an unknown or deleted task id: 404 not_found,
+// so agentctl says so instead of printing "done".
+var errTaskNotFound = capError(404, "not_found", "task not found (unknown id, or the task was deleted)")
+
+// taskErr maps tasksvc's not-found / deleted errors to errTaskNotFound.
+func taskErr(err error) error {
+	if errors.Is(err, tasksvc.ErrTaskNotFound) || errors.Is(err, tasksvc.ErrTaskArchived) {
+		return errTaskNotFound
+	}
+	return err
 }
 
 func (a *App) rpcTasksRun(ctx context.Context, params json.RawMessage) (any, error) {
@@ -277,6 +289,9 @@ func (a *App) rpcTasksRun(ctx context.Context, params json.RawMessage) (any, err
 		return nil, fmt.Errorf("id required")
 	}
 	task, err := a.Store.GetTask(ctx, p.ID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && task.Status == "archived") {
+		return nil, errTaskNotFound
+	}
 	if err != nil {
 		return nil, err
 	}

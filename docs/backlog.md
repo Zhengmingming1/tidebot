@@ -9203,3 +9203,40 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `auth totp-setup --secret` 同样把密钥放进 argv，可改为由 agentd 生成后只打印一次、`--code` 确认。
 - `call` 的 JSON 参数可以支持 `@文件` / `-`（标准输入），避免在命令行里写含密钥的 JSON。
 - 参数表可以顺便生成 `--help` 子命令帮助和 shell 补全。
+
+## 2026-12-03（续）：已删除的任务不再被暂停 / 恢复 / 运行「复活」；不存在的任务 id 不再回成功
+
+- **问题**（业务逻辑自相矛盾 / 静默做错事）：WebUI 删除任务是软删除（`status='archived'`），但 `SetStatusWhy` 只认「找不到行」一种情况，而且找不到也回 `nil`：
+  - `agentctl tasks resume <已删除 id>`、`POST /api/tasks/<id>/resume` 把已删除的任务改回 `active`，重新出现在任务列表；`pause` 改成 `paused`。
+  - 删除时还在跑的运行失败触发熔断（`policy.go` 的 `Tasks.Pause(..., PauseBreaker)`）、卸载插件时暂停绑定它触发器的任务（`pauseDependents`）——两者都会把已删除的任务改成「已暂停」，用户删掉的任务自己回来了。
+  - `tasks run <已删除 id>`、`POST /api/tasks/<id>/run`、运行详情里的「重跑」照常启动已删除任务的运行。
+  - `PUT /api/tasks/<已删除 id>`（旧标签页保存）带 `enabled: true` 会把它重新启用。
+  - 不存在的 id：`tasks pause / resume` 回成功，CLI 打印「完成」；`POST /api/tasks/task_nope/pause` 回 `200 {"ok":true,"status":"paused"}`。（批量操作和删除接口本来就先检查存在性 / 已删除，没有问题。）
+- **改法**：
+  - `tasksvc`：新增 `ErrTaskNotFound` / `ErrTaskArchived`。`SetStatusWhy` 找不到行回 `ErrTaskNotFound`；已删除的任务只接受再次 `archived`（无操作，删除保持幂等），其它状态一律 `ErrTaskArchived`，库里状态不变。`PauseFor` 同样返回这两个错误（原来是不带类型的 "task not found"）。`WakeSnoozed` 遇到查询后被删掉的任务跳过，不中断其余任务的唤醒。
+  - RPC：`tasks.pause`（含 `for`，即 WebUI 的 `task.pause_for`）/ `tasks.resume` / `tasks.run` 对不存在或已删除的 id 回 `404 not_found`；`tasks.run` 只把 `sql.ErrNoRows` 映射为 404，其它数据库错误照常返回。
+  - `startTaskAsync`（WebUI「立即运行」/「重跑」/ 桌面入口共用）拒绝已删除任务。
+  - WebUI：单个任务的 `pause` / `resume` 对这两种错误回 404（原来不可能出错）；`PUT /api/tasks/<id>` 对已删除任务回 404，不再先改 spec 再启用。
+  - 内部调用方（熔断、插件卸载、导入失败归档、扩展包回滚）原本就忽略或只在成功时记日志，行为自然变为「已删除的保持已删除」。
+- **前后对比**（临时 App + 已删除任务，同一调用）：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| `tasks.pause` / `tasks.resume` 不存在的 id | 成功（CLI「完成」） | 404 not_found |
+| `tasks.resume` 已删除任务 | 成功，状态 → `active` | 404，仍 `archived` |
+| `tasks.pause` 已删除任务 | 成功，状态 → `paused` | 404，仍 `archived` |
+| 熔断 `Pause(breaker)` 已删除任务 | 状态 → `paused` | `ErrTaskArchived`，仍 `archived` |
+| `tasks.run` / `startTaskAsync` 已删除任务 | 启动了一次运行 | 404 / 「task not found」，0 次运行 |
+| `POST /api/tasks/task_nope/pause` | `200 {"ok":true}` | 404 |
+| `PUT` 已删除任务 `enabled:true` | 重新启用 | 404，仍 `archived` |
+
+- **测试**：`internal/tasksvc/deleted_status_test.go`（不存在 id 的暂停 / 恢复回 `ErrTaskNotFound`；已删除任务的恢复 / 暂停 / 熔断暂停 / 插件暂停都回 `ErrTaskArchived` 且状态、暂停原因不变；再次删除仍成功），`internal/app/task_deleted_test.go`（不存在 / 已删除 id 的 `tasks.pause`、`tasks.pause for=1h`、`tasks.resume`、`tasks.run` 都是 404 not_found，`startTaskAsync` 报错，0 条运行，仍 `archived`），`internal/webui/task_deleted_test.go`（单个 pause / resume 对两种 id 回 404，保存已删除任务回 404，任务仍已删除）；`pause_test.go` 里「不存在的 id 回 nil」的旧断言改为 `ErrTaskNotFound`。新测试在改前代码上全部失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+
+**心得**：软删除只是一个状态值时，每个「按 id 改状态」的入口都等于一条复活路径；把「已删除不可逆」放在唯一的状态机函数里，比在每个 handler 前面补检查更可靠（批量接口当初补了，单个接口和内部调用就漏了）。「找不到就当成功」对幂等的删除合理，对暂停 / 恢复只会让脚本和用户误以为操作生效。
+
+**参考**：GitHub CLI `cli/cli` 对不存在资源一律报 404 而非静默成功的做法；Kubernetes `apiserver` 对带 `deletionTimestamp` 的对象拒绝除收尾外的状态变更（只借思路，不抄代码）。
+
+**后续想法**：
+- 运行详情里已删除任务的运行仍显示「重跑」，现在会得到 400「task not found」；可以直接隐藏按钮或在 tooltip 里说明任务已删除。
+- `tasks.rollback` / `tasks.tag` / `tasks.versions` 对已删除任务仍可操作，可统一走同样的 404。
+- `auth totp-setup --secret` 进 argv、`call` 支持 `@文件` / 标准输入，仍待做。

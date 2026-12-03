@@ -448,7 +448,7 @@ func (s *Server) updateTaskLocked(w http.ResponseWriter, r *http.Request, id str
 	}
 	ctx := r.Context()
 	cur, err := s.deps.Tasks.Get(ctx, id)
-	if err != nil || cur.Spec == nil {
+	if err != nil || cur.Spec == nil || cur.Task.Status == "archived" { // deleted: not edited back to life
 		writeErr(w, 404, "task not found")
 		return
 	}

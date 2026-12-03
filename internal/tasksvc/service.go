@@ -358,10 +358,20 @@ func (s *Service) Pause(ctx context.Context, taskID, kind, detail string) error 
 	return s.SetStatusWhy(ctx, taskID, "paused", kind, detail)
 }
 
+// ErrTaskNotFound: no task has this id.
+var ErrTaskNotFound = errors.New("task not found")
+
+// ErrTaskArchived: the task was deleted (archived). Deleting is final from every
+// entry point, so pausing or resuming it by id is refused instead of bringing it back.
+var ErrTaskArchived = errors.New("task was deleted")
+
 // SetStatusWhy changes the status. Going to paused records kind / detail / time unless
 // the task was paused already; leaving paused clears them. Resuming a paused task also
 // clears its consecutive-failure count, so a task the breaker stopped gets the full
-// number of tries again instead of being paused by its very next failure.
+// number of tries again instead of being paused by its very next failure. An unknown id
+// is ErrTaskNotFound; a deleted task only accepts "archived" again (a no-op), anything
+// else is ErrTaskArchived — a breaker trip from a run that outlived the delete, a removed
+// plugin or a stale tab must not undelete it.
 func (s *Service) SetStatusWhy(ctx context.Context, taskID, status, kind, detail string) error {
 	switch status {
 	case "active", "paused", "archived":
@@ -381,9 +391,15 @@ func (s *Service) SetStatusWhy(ctx context.Context, taskID, status, kind, detail
 	var next sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT status, pause_kind, cron_expr, next_run_at FROM tasks WHERE id=?`, taskID).Scan(&old, &oldKind, &cronExpr, &next); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil // nothing to change (same as the plain UPDATE before)
+			return ErrTaskNotFound
 		}
 		return err
+	}
+	if old == "archived" {
+		if status == "archived" {
+			return nil
+		}
+		return ErrTaskArchived
 	}
 	now := nowUTC()
 	switch {
@@ -456,7 +472,7 @@ func (s *Service) PauseFor(ctx context.Context, taskID string, until time.Time) 
 	var st, oldKind string
 	if err := tx.QueryRowContext(ctx, `SELECT status, pause_kind FROM tasks WHERE id=?`, taskID).Scan(&st, &oldKind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("task not found")
+			return ErrTaskNotFound
 		}
 		return err
 	}
@@ -469,7 +485,7 @@ func (s *Service) PauseFor(ctx context.Context, taskID string, until time.Time) 
 	case st == "paused":
 		return ErrPausedOther
 	default:
-		return fmt.Errorf("task not found")
+		return ErrTaskArchived
 	}
 	if err != nil {
 		return err
@@ -502,6 +518,9 @@ func (s *Service) WakeSnoozed(ctx context.Context, now time.Time) ([]string, err
 	var woke []string
 	for _, id := range ids {
 		if err := s.SetStatusWhy(ctx, id, "active", "", ""); err != nil {
+			if errors.Is(err, ErrTaskNotFound) || errors.Is(err, ErrTaskArchived) {
+				continue // deleted since the query
+			}
 			return woke, err
 		}
 		woke = append(woke, id)
