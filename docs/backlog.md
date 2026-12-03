@@ -9159,3 +9159,47 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 其它接受 `out` 的接口（运行补丁下载、任务导出）可以统一用 `publishNoReplace` / `writeReplace`。
 - agentctl 其它子命令同样静默忽略未知参数，可抽出一个小的参数白名单检查逐个接上。
 - 设置页的环境变量名可以单独渲染成 `<code>`，并按平台给出 `export` / `$env:` 写法（放进 tooltip）。
+
+## 2026-12-03（续）：`agentctl` 各子命令拒绝不认识的参数；`auth set-password` 不再要求把密码写进命令行
+
+- **问题**（安全 / 静默做错事 / 自相矛盾）：
+  - 登录页和设置页都提示「运行 `agentctl auth set-password`」，但照做只会得到「缺少 --password」；唯一的方式是 `--password 明文`，README 也这样教。密码因此进 shell 历史，执行期间本机其他用户用 `ps` 能看到。
+  - 除上一轮修好的 `backup create` 外，所有子命令都静默忽略不认识的参数：`runs --taks X` 列出全部运行、退出 0；`tasks create --max-usd 1` 建出没有上限的任务、退出 0；`spend set-budget --max-usd 5usd` 被 `Sscanf` 读成 5，`abc` 读成 0。
+  - `agentctl spend --day D`、`agentctl backup --json` 把参数当成子命令名，直接报用法错误；`--help` 要先连上 agentd 才打印用法（agentd 没开时只看到连接失败）。
+  - `tasks` 的 switch 里残留一份 `spend` / `webui` / `auth` 的重复分支（`tasks auth set-password` 之类，永远走不到正确的参数），属于死代码。
+  - `agentctl runs` 的 PROVIDER 列打印 `map[String:kimi-coding Valid:true]`（sql.NullString 原样输出）。
+- **改法**：
+  - `cmd/agentctl/flags.go`：每个子命令一张参数表（取值参数 / 开关 / 数字 / 整数 / 允许的位置参数个数），在连接 agentd **之前**检查；不认识的参数、多余的位置参数、缺值、非法数字（负数、NaN、Inf、`5usd`、`1.5` 作整数）都报中英文错误、退出 1、不发请求。未知子命令仍走原来的用法提示。`backup create` 继续用上一轮的专用检查（带 `--passphrase` 提示）。
+  - `spend` / `backup` 第一个参数是 `-` 开头时按默认子命令（summary / ls）处理；`help` / `-h` / `--help` 和未知命令不再需要连接 agentd。
+  - `tasks pause|resume|run|versions <id>`、`runs stop <id>` 接受位置参数（旧文档里就是这么写的），`providers list` 照常可用。
+  - `cmd/agentctl/auth.go`：`auth set-password` 依次取 `--password-env 变量名`；`--password`（老脚本照常可用，但在 stderr 提示会进历史 / 进程列表）；终端里不回显提示两次（`golang.org/x/term`，第一次不足 8 位立即报错不再问第二次，两次不一致不修改）；否则从标准输入读一行（兼容 `\r\n`）。本地先检查至少 8 位（与 `auth.HashPassword` 一致）。
+  - README（中英）、`scripts/demo-webui.sh` 改为不在命令行写密码；用法文本补上 set-password 的新写法，「Unix socket」改为「本地 IPC（Unix socket / Windows 命名管道）」。
+  - 删除 `tasks` 里的重复分支；`runs` 表格展开可空字段，空值显示 `-`。
+  - 依赖：新增 `golang.org/x/term v0.47.0`（BSD-3-Clause，与已有的 x/sys 同源，未升级 x/sys），已写入 `THIRD_PARTY_NOTICES.md`。
+- **前后对比**（临时 agentd + 演示数据，同一命令，改前 / 改后二进制）：
+
+| 命令 | 改前 | 改后 |
+|---|---|---|
+| `runs --taks X` | 列出全部运行，退出 0 | 「--taks 不是 runs 的参数」，退出 1 |
+| `tasks create … --max-usd 1` | 建出无上限任务，退出 0 | 报错，不建任务 |
+| `spend set-budget --max-usd 5usd` | 设为 $5，「完成」 | 报错，不改预算 |
+| `spend --day 2026-12-01` | 用法错误 | 当天汇总 |
+| `backup --json` | 用法错误 | JSON 列表 |
+| `tasks pause <id>` | 「缺少 --id」 | 按 id 执行 |
+| `auth set-password`（终端） | 「缺少 --password」 | 不回显提示两次，pty 实测设置成功、登录 200、错误密码 401 |
+| `echo pw \| auth set-password` | 「缺少 --password」 | 设置成功 |
+| `auth set-password --password short` | RPC 英文错误 | 历史提示 + 「密码至少要 8 位」 |
+| `runs` 的 PROVIDER 列 | `map[String:kimi-coding Valid:true]` | `kimi-coding` |
+| `--help`（agentd 未运行） | 连接失败 | 打印用法 |
+
+- **测试**：`cmd/agentctl/flags_test.go`（用法文本 / 演示脚本里的全部写法都通过；18 种错误写法各自报对应错误；`splitSub` 默认子命令；`backup --json`；`cell` 展开可空字段），`cmd/agentctl/auth_test.go`（环境变量 / 空环境变量 / argv 带提示 / 管道带 `\r\n` / 无换行 EOF / 空输入 / 过短；终端两次一致、不一致、过短只问一次、提示里不含密码）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过；`scripts/demo-webui.sh` 用新写法跑通。
+
+**心得**：CLI 的「忽略不认识的参数」等于把拼写错误变成静默的默认行为，对预算、过滤条件这类参数尤其危险；在连接服务之前做一次参数表检查成本很低。界面里提示用户去跑的命令，必须原样跑得通——登录页这句提示自上线起就是错的。密码类输入的标准做法是终端不回显 + 管道 / 环境变量给脚本用，argv 只作兼容。
+
+**参考**：GitHub CLI `cli/cli` 的 `pkg/cmd/auth/login/login.go`（`--with-token` 从标准输入读凭据，而不是命令行参数）、Docker CLI `cli/command/registry/login.go`（`--password-stdin`，并对 `--password` 打印「不安全」警告）的思路（只借思路，不抄代码）。
+
+**后续想法**：
+- `tasks.pause` / `tasks.resume` 对不存在的 id 回成功（`SetStatusWhy` 对 `ErrNoRows` 返回 nil），CLI 打印「完成」；RPC 层可先查存在性回 404，内部调用方保持不变。
+- `auth totp-setup --secret` 同样把密钥放进 argv，可改为由 agentd 生成后只打印一次、`--code` 确认。
+- `call` 的 JSON 参数可以支持 `@文件` / `-`（标准输入），避免在命令行里写含密钥的 JSON。
+- 参数表可以顺便生成 `--help` 子命令帮助和 shell 补全。

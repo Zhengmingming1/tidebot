@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -26,6 +27,20 @@ func main() {
 	if cmd == "version" {
 		fmt.Println("tidebot agentctl", buildinfo.Version)
 		return
+	}
+
+	switch cmd {
+	case "help", "-h", "--help":
+		usage()
+		return
+	}
+	if !knownCommands[cmd] {
+		fmt.Fprintln(os.Stderr, i18n.T("cli.unknown_cmd", cmd))
+		usage()
+		os.Exit(2)
+	}
+	if err := validateArgs(cmd, args); err != nil {
+		fatal(err)
 	}
 
 	cfg, err := config.Load(os.Getenv("TIDEBOT_CONFIG"))
@@ -139,90 +154,17 @@ func main() {
 			}
 			printJSON(out)
 		case "pause":
-			must(cli.Call("tasks.pause", map[string]string{"id": needFlag(rest, "--id")}, nil))
+			must(cli.Call("tasks.pause", map[string]string{"id": flagVal(rest, "--id", 0)}, nil))
 			fmt.Println(i18n.T("cli.ok"))
 		case "resume":
-			must(cli.Call("tasks.resume", map[string]string{"id": needFlag(rest, "--id")}, nil))
+			must(cli.Call("tasks.resume", map[string]string{"id": flagVal(rest, "--id", 0)}, nil))
 			fmt.Println(i18n.T("cli.ok"))
-		case "spend":
-			sub := "summary"
-			if len(args) > 0 {
-				sub = args[0]
-			}
-			switch sub {
-			case "summary", "ls", "list":
-				var out any
-				must(cli.Call("spend.summary", map[string]string{"day": flagOpt(args, "--day", "")}, &out))
-				printJSON(out)
-			case "set-budget":
-				p := map[string]any{
-					"scope":      flagOpt(args, "--scope", "global"),
-					"scope_id":   flagOpt(args, "--scope-id", ""),
-					"period":     flagOpt(args, "--period", "day"),
-					"bucket":     flagOpt(args, "--bucket", ""),
-					"max_usd":    atof(flagOpt(args, "--max-usd", "0")),
-					"max_tokens": atoi(flagOpt(args, "--max-tokens", "0")),
-				}
-				must(cli.Call("spend.set_budget", p, nil))
-				fmt.Println(i18n.T("cli.ok"))
-			default:
-				fatal(fmt.Errorf("%s", i18n.T("cli.usage_line", "agentctl spend summary|set-budget")))
-			}
-
-		case "webui":
-			if len(args) == 0 {
-				var out any
-				must(cli.Call("webui.status", nil, &out))
-				printJSON(out)
-				break
-			}
-			switch args[0] {
-			case "on", "enable":
-				var out any
-				must(cli.Call("webui.set", map[string]any{"enabled": true}, &out))
-				printJSON(out)
-			case "off", "disable":
-				var out any
-				must(cli.Call("webui.set", map[string]any{"enabled": false}, &out))
-				printJSON(out)
-			case "status":
-				var out any
-				must(cli.Call("webui.status", nil, &out))
-				printJSON(out)
-			default:
-				fatal(fmt.Errorf("%s", i18n.T("cli.usage_line", "agentctl webui [on|off|status]")))
-			}
-
-		case "auth":
-			if len(args) == 0 {
-				fatal(fmt.Errorf("%s", i18n.T("cli.usage_line", "agentctl auth set-password|totp-setup|totp-disable")))
-			}
-			switch args[0] {
-			case "set-password":
-				pw := flagOpt(args[1:], "--password", "")
-				if pw == "" {
-					fatal(fmt.Errorf("%s", i18n.T("cli.required", "--password")))
-				}
-				must(cli.Call("auth.set_password", map[string]string{"password": pw}, nil))
-				fmt.Println(i18n.T("cli.ok"))
-			case "totp-setup":
-				p := map[string]string{"secret": flagOpt(args[1:], "--secret", ""), "code": flagOpt(args[1:], "--code", "")}
-				var out any
-				must(cli.Call("auth.totp_setup", p, &out))
-				printJSON(out)
-			case "totp-disable":
-				must(cli.Call("auth.totp_disable", nil, nil))
-				fmt.Println(i18n.T("cli.ok"))
-			default:
-				fatal(fmt.Errorf("%s", i18n.T("cli.unknown_sub", "auth", args[0])))
-			}
-
 		case "run":
-			must(cli.Call("tasks.run", map[string]string{"id": needFlag(rest, "--id")}, nil))
+			must(cli.Call("tasks.run", map[string]string{"id": flagVal(rest, "--id", 0)}, nil))
 			fmt.Println(i18n.T("cli.ok"))
 		case "versions":
 			var out any
-			must(cli.Call("tasks.versions", map[string]string{"id": needFlag(rest, "--id")}, &out))
+			must(cli.Call("tasks.versions", map[string]string{"id": flagVal(rest, "--id", 0)}, &out))
 			printJSON(out)
 		case "rollback":
 			must(cli.Call("tasks.rollback", map[string]string{
@@ -241,7 +183,7 @@ func main() {
 	case "runs":
 		if len(args) > 0 && args[0] == "stop" { // agentctl runs stop --id <run>
 			var out map[string]string
-			must(cli.Call("runs.stop", map[string]string{"id": needFlag(args[1:], "--id")}, &out))
+			must(cli.Call("runs.stop", map[string]string{"id": flagVal(args[1:], "--id", 0)}, &out))
 			fmt.Println(i18n.T("cli.ok"))
 			return
 		}
@@ -251,7 +193,7 @@ func main() {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "ID\tSTATUS\tPROVIDER\tCREATED")
 		for _, r := range out {
-			fmt.Fprintf(tw, "%v\t%v\t%v\t%v\n", r["ID"], r["Status"], r["ProviderName"], r["CreatedAt"])
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", cell(r["ID"]), cell(r["Status"]), cell(r["ProviderName"]), cell(r["CreatedAt"]))
 		}
 		_ = tw.Flush()
 
@@ -324,10 +266,8 @@ func main() {
 		}
 
 	case "spend":
-		sub := "summary"
-		if len(args) > 0 {
-			sub = args[0]
-		}
+		sub, rest := splitSub("spend", args)
+		args = rest
 		switch sub {
 		case "summary", "ls", "list":
 			var out any
@@ -378,10 +318,8 @@ func main() {
 		}
 		switch args[0] {
 		case "set-password":
-			pw := flagOpt(args[1:], "--password", "")
-			if pw == "" {
-				fatal(fmt.Errorf("%s", i18n.T("cli.required", "--password")))
-			}
+			pw, err := newPassword(args[1:], stdPwInput())
+			must(err)
 			must(cli.Call("auth.set_password", map[string]string{"password": pw}, nil))
 			fmt.Println(i18n.T("cli.ok"))
 		case "totp-setup":
@@ -476,17 +414,20 @@ func flagVal(args []string, name string, pos int) string {
 	return ""
 }
 
+// atof / atoi parse values validateArgs already checked.
 func atof(s string) float64 {
-	var f float64
-	fmt.Sscanf(s, "%f", &f)
+	f, _ := strconv.ParseFloat(s, 64)
 	return f
 }
 
 func atoi(s string) int64 {
-	var n int64
-	fmt.Sscanf(s, "%d", &n)
+	n, _ := strconv.ParseInt(s, 10, 64)
 	return n
 }
+
+var knownCommands = map[string]bool{"call": true, "status": true, "update": true, "providers": true,
+	"tasks": true, "runs": true, "amend": true, "skills": true, "spend": true, "webui": true,
+	"auth": true, "backup": true, "backups": true, "run": true}
 
 // confirmRiskFlag is "1" when --confirm-risk is given (import high-risk skill content anyway).
 func confirmRiskFlag(args []string) string {
@@ -496,4 +437,24 @@ func confirmRiskFlag(args []string) string {
 		}
 	}
 	return ""
+}
+
+// cell renders one runs-table value. ProviderName is a sql.NullString on the
+// wire ({"String":"kimi","Valid":true}); before, the table printed
+// "map[String:kimi Valid:true]".
+func cell(v any) string {
+	if m, ok := v.(map[string]any); ok {
+		if m["Valid"] != true {
+			return "-"
+		}
+		for _, k := range []string{"String", "Time", "Int64", "Float64"} {
+			if x, ok := m[k]; ok {
+				return fmt.Sprint(x)
+			}
+		}
+	}
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprint(v)
 }

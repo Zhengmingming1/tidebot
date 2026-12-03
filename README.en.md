@@ -239,7 +239,7 @@ scripts/demo-webui.sh          # open http://127.0.0.1:17421, password demo-pass
 To turn on the WebUI for your own instance:
 
 ```bash
-./bin/agentctl auth set-password --password 'pick-your-own'
+./bin/agentctl auth set-password   # type it twice at the prompt (not echoed); in scripts use --password-env VAR or pipe one line
 ./bin/agentctl webui on        # listens on 127.0.0.1:7420 only, by default
 ```
 

@@ -25,10 +25,7 @@ const backupUsage = "agentctl backup ls|create|delete"
 // rules (which files get deleted, what a backup holds) match Settings › Data & backup.
 // The passphrase is read from an env var, never argv (same as agentd restore).
 func backupCmd(cli caller, args []string, w io.Writer, getenv func(string) string) error {
-	sub := "ls"
-	if len(args) > 0 {
-		sub, args = args[0], args[1:]
-	}
+	sub, args := splitSub("backup", args)
 	switch sub {
 	case "ls", "list":
 		var out []map[string]any

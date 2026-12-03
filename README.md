@@ -239,7 +239,7 @@ scripts/demo-webui.sh          # 打开 http://127.0.0.1:17421，密码 demo-pas
 自己的实例要开 WebUI 的话：
 
 ```bash
-./bin/agentctl auth set-password --password '换成你自己的密码'
+./bin/agentctl auth set-password   # 按提示输入两次（不回显）；脚本里用 --password-env 变量名，或从标准输入传一行
 ./bin/agentctl webui on        # 默认只监听 127.0.0.1:7420
 ```
 

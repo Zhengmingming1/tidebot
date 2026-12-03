@@ -24,6 +24,7 @@ desktop module (`-tags gtk3`), then checked by hand.
 | `golang.org/x/exp` | BSD-3-Clause |
 | `golang.org/x/net` | BSD-3-Clause |
 | `golang.org/x/sys` | BSD-3-Clause |
+| `golang.org/x/term` | BSD-3-Clause |
 | `golang.org/x/text` | BSD-3-Clause |
 | `gopkg.in/yaml.v3` | MIT |
 | `modernc.org/libc` | BSD-3-Clause |
