@@ -9779,17 +9779,42 @@ row("backup",T("set.backup"),T("set.backup_sub"),'<button class="btn sm" id="bk-
 row("restore",T("set.restore"),T("set.restore_sub"),"","agentctl backup restore <file>")+"</section>";
 after=function(){
 storageWire();
+var bkRows=[];
 var load=function(){
 return rpc("backups.list",{}).then(function(l){
-$("#bk-list").innerHTML=l&&l.length?'<table class="tbl"><thead><tr><th>'+esc(T("set.bk_when"))+"</th><th>"+esc(T("set.bk_kind"))+'</th><th class="right">'+esc(T("set.bk_size"))+"</th></tr></thead><tbody>"+l.slice(0,10).map(function(x){
-return "<tr><td>"+esc(when(x.created_at))+"</td><td>"+esc(T("set.bk_"+(x.kind==="auto"?"auto":"manual")))+(x.missing?' <span class="pill sm warn" data-tip="'+esc(T("set.bk_missing_tip"))+'">'+esc(T("set.bk_missing"))+"</span>":"")+'</td><td class="right">'+esc(fmtBytes(x.size_bytes))+"</td></tr>";
+bkRows=(l||[]).slice(0,10);
+$("#bk-list").innerHTML=bkRows.length?'<table class="table compact"><thead><tr><th>'+esc(T("set.bk_when"))+"</th><th>"+esc(T("set.bk_kind"))+'</th><th class="right">'+esc(T("set.bk_size"))+'</th><th class="c-act"></th></tr></thead><tbody>'+bkRows.map(function(x,i){
+var del=T(x.in_folder&&!x.missing?"set.bk_del":"set.bk_forget");
+return "<tr><td>"+esc(when(x.created_at))+"</td><td>"+esc(T("set.bk_"+(x.kind==="auto"?"auto":"manual")))+(x.missing?' <span class="pill sm warn" data-tip="'+esc(T("set.bk_missing_tip"))+'">'+esc(T("set.bk_missing"))+"</span>":"")+'</td><td class="right">'+esc(fmtBytes(x.size_bytes))+"</td>"+
+'<td class="c-act right"><button type="button" class="icon-btn sm row-act'+(x.in_folder&&!x.missing?" danger-text":"")+'" data-bk-del="'+i+'" data-tip="'+esc(del)+'" aria-label="'+esc(del+" · "+when(x.created_at))+'">'+ic(x.in_folder&&!x.missing?"trash":"x","sm")+"</button></td></tr>";
 }).join("")+"</tbody></table>":'<p class="muted">'+esc(T("set.bk_none"))+"</p>";
 });
 };
+var bkReload=function(){rpc("storage.get",{}).then(storagePaint).catch(function(){});return load();};
+$("#bk-list").addEventListener("click",function(e){
+var b=e.target.closest("[data-bk-del]"),x=b&&bkRows[Number(b.getAttribute("data-bk-del"))];
+if(!x||b.disabled)return;
+var file=x.in_folder&&!x.missing,usable=bkRows.filter(function(y){return!y.missing;}).length;
+var body=file?T("set.bk_del_body",{w:when(x.created_at),s:fmtBytes(x.size_bytes)}):T(x.missing?"set.bk_forget_body_missing":"set.bk_forget_body_away",{w:when(x.created_at)});
+if(!x.missing&&usable===1)body+="\n"+T("set.bk_del_last");
+confirmDialog({title:T(file?"set.bk_del_title":"set.bk_forget_title"),body:body,ok:T(file?"set.bk_del":"set.bk_forget"),danger:file,icon:file?"trash":"x"}).then(function(y){
+if(!y)return;
+b.disabled=true;
+rpc("backups.delete",{id:x.id}).then(function(r){
+toast(T(r&&r.file_removed?"set.bk_deleted":"set.bk_forgotten"));
+return bkReload();
+}).catch(function(err){
+var code=err&&err.data&&err.data.code;
+if(code==="not_found"){toast(T("set.bk_gone"));swrClear();bkReload().catch(fail);return;}
+b.disabled=false;
+if(code==="remove_failed")toast(T("set.bk_del_failed"),true);else fail(err);
+});
+});
+});
 load().catch(fail);
 $("#bk-now").addEventListener("click",function(e){
 e.target.disabled=true;
-rpc("backups.create",{}).then(function(){toast(T("set.bk_done"));return load();}).catch(fail).then(function(){e.target.disabled=false;});
+rpc("backups.create",{}).then(function(){toast(T("set.bk_done"));return bkReload();}).catch(fail).then(function(){e.target.disabled=false;});
 });
 };
 }else if(section==="pricing"){

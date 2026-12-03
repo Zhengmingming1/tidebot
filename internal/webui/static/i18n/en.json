@@ -3482,5 +3482,17 @@
   "mw.n_cap": "{n} extensions",
   "mw.n_cap_one": "{n} extension",
   "mw.cap_refetch": "Can be reinstalled from its source",
-  "mw.cap_import": "From a bundle: re-import the same bundle under Installed"
+  "mw.cap_import": "From a bundle: re-import the same bundle under Installed",
+  "set.bk_del": "Delete backup",
+  "set.bk_del_title": "Delete this backup?",
+  "set.bk_del_body": "The backup from {w} ({s}) will be deleted from the backups folder. This can't be undone.",
+  "set.bk_del_last": "It's the last backup in the list whose file is still here.",
+  "set.bk_forget": "Remove from list",
+  "set.bk_forget_title": "Remove this backup from the list?",
+  "set.bk_forget_body_away": "The backup from {w} is saved outside the backups folder. Only the list entry goes; the file stays.",
+  "set.bk_forget_body_missing": "The backup file from {w} isn't on this computer any more. Only the list entry goes.",
+  "set.bk_deleted": "Backup deleted",
+  "set.bk_forgotten": "Removed from the list",
+  "set.bk_gone": "This backup is no longer in the list. It may have been deleted elsewhere.",
+  "set.bk_del_failed": "The backup file couldn't be deleted (another program may have it open). The entry stays; try again later."
 }

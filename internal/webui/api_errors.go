@@ -81,6 +81,13 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "proposal_stale"})
 			return
 		}
+		// A coded client error keeps its status and code, so the page can say what
+		// happened (401 stays the sign-in answer; 5xx would read as a server fault).
+		var ce *CapabilityError
+		if errors.As(err, &ce) && ce.Status >= 400 && ce.Status < 500 && ce.Status != http.StatusUnauthorized {
+			writeJSON(w, ce.Status, map[string]string{"code": ce.Code, "error": ce.Message})
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -3482,5 +3482,17 @@
   "mw.n_cap": "{n} 个扩展",
   "mw.n_cap_one": "{n} 个扩展",
   "mw.cap_refetch": "可从来源重新安装",
-  "mw.cap_import": "来自扩展包：在「已安装」里重新导入同一个扩展包"
+  "mw.cap_import": "来自扩展包：在「已安装」里重新导入同一个扩展包",
+  "set.bk_del": "删除备份",
+  "set.bk_del_title": "删除这个备份？",
+  "set.bk_del_body": "{w} 的备份（{s}）会从备份文件夹里删除，无法撤销。",
+  "set.bk_del_last": "这是列表里最后一个还在的备份。",
+  "set.bk_forget": "从列表移除",
+  "set.bk_forget_title": "从列表移除这个备份？",
+  "set.bk_forget_body_away": "{w} 的备份存在备份文件夹以外，只从列表里移除，文件本身不动。",
+  "set.bk_forget_body_missing": "{w} 的备份文件已经不在这台电脑上，只从列表里移除这条记录。",
+  "set.bk_deleted": "备份已删除",
+  "set.bk_forgotten": "已从列表移除",
+  "set.bk_gone": "这个备份已经不在列表里了，可能在别处删除了。",
+  "set.bk_del_failed": "备份文件删不掉（可能正被别的程序打开），记录保留，稍后再试。"
 }

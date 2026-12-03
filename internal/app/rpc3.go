@@ -99,6 +99,13 @@ func (a *App) extRPC() map[string]rpcFunc {
 			}
 			return map[string]string{"path": p}, nil
 		},
+		// Deletes the file only for archives in the backups folder; see DeleteBackup.
+		"backups.delete": func(ctx context.Context, raw json.RawMessage) (any, error) {
+			p, _ := decode[struct {
+				ID string `json:"id"`
+			}](raw)
+			return a.DeleteBackup(ctx, p.ID)
+		},
 		"plugins.list": func(ctx context.Context, _ json.RawMessage) (any, error) { return a.Plugins.List(ctx) },
 		"plugins.get": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)

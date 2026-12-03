@@ -8,12 +8,14 @@ import (
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/buildinfo"
@@ -262,9 +264,67 @@ func (a *App) ListBackups(ctx context.Context) ([]map[string]any, error) {
 		if backupMissing(p) {
 			x["missing"] = true
 		}
+		if a.ownsBackupFile(p) {
+			x["in_folder"] = true // deleting it removes the file; otherwise only the row goes
+		}
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// ownsBackupFile reports whether p is an archive CreateBackup wrote into the
+// backups folder (by name). Only those files are ever deleted from the WebUI; a
+// backup saved elsewhere (agentctl backup create --out, e.g. a removable drive)
+// is the owner's file, so deleting it only drops it from the list.
+func (a *App) ownsBackupFile(p string) bool {
+	return filepath.Dir(filepath.Clean(p)) == filepath.Clean(a.backupDir()) && backupNameRe.MatchString(filepath.Base(p))
+}
+
+// BackupDeleted is what DeleteBackup did.
+type BackupDeleted struct {
+	FileRemoved bool `json:"file_removed"` // the archive in the backups folder was deleted
+	FileKept    bool `json:"file_kept"`    // saved elsewhere: only the list entry went
+}
+
+// DeleteBackup deletes one listed backup. An archive tidebot wrote into the
+// backups folder is removed first and the row only after (a file that can't be
+// removed, e.g. open on Windows, keeps its row; a row deleted without its file
+// would be adopted again at the next start). Anything else (a backup saved
+// elsewhere, a symlink or folder under a backup's name) only loses its row.
+func (a *App) DeleteBackup(ctx context.Context, backupID string) (BackupDeleted, error) {
+	var out BackupDeleted
+	if strings.TrimSpace(backupID) == "" {
+		return out, capError(400, "invalid_id", "backup id required")
+	}
+	var p string
+	err := a.DB.QueryRowContext(ctx, `SELECT path FROM backups WHERE id=?`, backupID).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, capError(404, "not_found", "backup not found")
+	} else if err != nil {
+		return out, err
+	}
+	if a.ownsBackupFile(p) {
+		fi, err := os.Lstat(p)
+		switch {
+		case err == nil && fi.Mode().IsRegular():
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				a.Log.Warn("delete backup", "id", backupID, "error", err)
+				return out, capError(409, "remove_failed", "the backup file could not be deleted")
+			}
+			out.FileRemoved = true
+		case err == nil:
+			out.FileKept = true // not a plain file: leave it alone
+		case !errors.Is(err, os.ErrNotExist):
+			return out, capError(409, "remove_failed", "the backup file could not be read")
+		}
+	} else if !backupMissing(p) {
+		out.FileKept = true
+	}
+	if _, err := a.DB.ExecContext(ctx, `DELETE FROM backups WHERE id=?`, backupID); err != nil {
+		return out, err
+	}
+	a.Log.Info("backup deleted", "id", backupID, "file_removed", out.FileRemoved, "file_kept", out.FileKept)
+	return out, nil
 }
 
 // runAutoBackup makes one automatic backup per day (secrets excluded).
