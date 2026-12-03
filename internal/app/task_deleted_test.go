@@ -49,3 +49,40 @@ func TestTaskRPCDeletedOrMissing(t *testing.T) {
 		t.Fatalf("deleted task ran %d times", n)
 	}
 }
+
+// agentctl tasks rollback / tag / versions: unknown or deleted task 404, a version of
+// another task 400 version_mismatch, an unknown version 404 (before: tagged anyway /
+// 500 foreign-key error / empty version list for a typo'd id).
+func TestTaskVersionRPCChecks(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	mk := func(name string) tasksvc.TaskView {
+		tv, err := a.Tasks.Create(ctx, tasksvc.CreateInput{Name: name, Prompt: "say hi", CronExpr: "0 9 * * *", Actor: "user"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tv
+	}
+	ta, tb := mk("a"), mk("b")
+	call := func(f func(context.Context, json.RawMessage) (any, error), m map[string]any) error {
+		raw, _ := json.Marshal(m)
+		_, err := f(ctx, raw)
+		return err
+	}
+	if err := call(a.rpcTasksTag, map[string]any{"id": ta.Task.ID, "tag": "prod", "version_id": ta.CurrentVersion.ID}); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, call(a.rpcTasksTag, map[string]any{"id": ta.Task.ID, "tag": "prod", "version_id": tb.CurrentVersion.ID}), 400, "version_mismatch")
+	wantCode(t, call(a.rpcTasksTag, map[string]any{"id": ta.Task.ID, "tag": "prod", "version_id": "ver_nope"}), 404, "version_not_found")
+	wantCode(t, call(a.rpcTasksRollback, map[string]any{"id": ta.Task.ID, "version_id": tb.CurrentVersion.ID}), 400, "version_mismatch")
+	wantCode(t, call(a.rpcTasksVersions, map[string]any{"id": "task_nope"}), 404, "not_found")
+	if err := a.Tasks.SetStatus(ctx, ta.Task.ID, "archived", "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, call(a.rpcTasksRollback, map[string]any{"id": ta.Task.ID, "version_id": ta.CurrentVersion.ID}), 404, "not_found")
+	wantCode(t, call(a.rpcTasksTag, map[string]any{"id": ta.Task.ID, "tag": "x", "version_id": ta.CurrentVersion.ID}), 404, "not_found")
+	// a deleted task's history stays readable, like tasks.get
+	if err := call(a.rpcTasksVersions, map[string]any{"id": ta.Task.ID}); err != nil {
+		t.Fatal(err)
+	}
+}

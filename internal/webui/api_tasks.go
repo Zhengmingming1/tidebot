@@ -265,7 +265,16 @@ func (s *Server) handleTaskSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := s.deps.Tasks.Rollback(r.Context(), id, body.VersionID, "user", "webui rollback"); err != nil {
-				writeErr(w, 500, err.Error())
+				switch {
+				case errors.Is(err, tasksvc.ErrTaskNotFound) || errors.Is(err, tasksvc.ErrTaskArchived):
+					writeErr(w, 404, "task not found")
+				case errors.Is(err, tasksvc.ErrVersionNotFound):
+					writeErr(w, 404, "version not found")
+				case errors.Is(err, tasksvc.ErrVersionNotOfTask):
+					writeErr(w, 400, err.Error())
+				default:
+					writeErr(w, 500, err.Error())
+				}
 				return
 			}
 			writeJSON(w, 200, map[string]any{"ok": true})

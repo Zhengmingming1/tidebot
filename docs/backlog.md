@@ -9240,3 +9240,18 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 运行详情里已删除任务的运行仍显示「重跑」，现在会得到 400「task not found」；可以直接隐藏按钮或在 tooltip 里说明任务已删除。
 - `tasks.rollback` / `tasks.tag` / `tasks.versions` 对已删除任务仍可操作，可统一走同样的 404。
 - `auth totp-setup --secret` 进 argv、`call` 支持 `@文件` / 标准输入，仍待做。
+
+## 2026-12-03（续）：任务回滚 / 打标签只认本任务自己的版本，已删除任务不再被回滚改写（BUG，数据不一致 / 错误映射）
+
+- **问题**：上一轮遗留。`tasks.rollback` / WebUI「回滚」对已删除任务照常执行：current 指针和 tasks 行的 prompt / 工作目录被改写，`updated_at` 变化；`tasks.tag` 不检查版本归属，`agentctl tasks tag --id A --version <B 的版本或技能版本>` 直接写入，A 的标签指向别人的版本（这类外部引用还会挡住对方版本的删除）；不存在的版本 id 以外键错误回 500。WebUI 回滚的所有错误都是 500。`tasks.versions` 对打错的 id 回空列表，像是「没有版本」。
+- **改法**：`tasksvc` 增加 `liveTaskStatus` / `taskVersion`，`Rollback` 和 `Tag` 先检查任务存在且未删除、版本存在且属于本任务；回滚在移动指针的事务里再查一次状态（检查与写入之间被删除时整体回滚）。标签去首尾空白，1–64 字符、不含控制字符。RPC：任务不存在 / 已删除 404 `not_found`，版本不存在 404 `version_not_found`，别人的版本 400 `version_mismatch`，坏标签 400 `bad_tag`；`tasks.versions` 不存在的 id 回 404，已删除任务的历史仍可读（与 `tasks.get` 一致）。WebUI `/api/tasks/<id>/rollback` 同样回 404 / 400。
+- **测试**：`internal/tasksvc/rollback_tag_test.go`、`internal/app/task_deleted_test.go`（`TestTaskVersionRPCChecks`）、`internal/webui/task_deleted_test.go`（`TestTaskRollbackAPIChecks`），在改前代码上均失败（标签未去空白、别人的版本回 nil、WebUI 回 500）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+
+**心得**：版本表是多实体共用的（任务、技能、扩展），任何接受 `version_id` 的入口都要校验 `entity_type + entity_id`，只靠外键只能挡住「不存在」，挡不住「串到别人身上」。回滚已有这一检查而标签没有，说明这种校验应放在共用的 helper 里而不是逐个入口手写。
+
+**参考**：Git 的 `git tag` 拒绝含控制字符等非法 refname（`refs.c` 的 `check_refname_format` 思路），只借规则思路，不抄代码。
+
+**后续想法**：
+- WebUI 回滚按钮传的 `reason: "undo"` 被服务端忽略，可记入版本操作日志区分「回滚」与「撤销回滚」。
+- 运行详情里已删除任务的运行仍显示「重跑」（上一轮遗留）。
+- `skills.rollback` 等其它实体的回滚 / 标签入口也可以对照检查一遍归属校验和错误码。

@@ -30,3 +30,34 @@ func TestTaskDeletedOrMissingAPI(t *testing.T) {
 		t.Fatalf("deleted task now %+v %v", tv, err)
 	}
 }
+
+// Rolling back from the task page: another task's version is 400, an unknown version
+// 404, a deleted task 404 (before: all 500, and the deleted task's prompt was rewritten).
+func TestTaskRollbackAPIChecks(t *testing.T) {
+	c := login(t)
+	ctx := context.Background()
+	_, a := c.json(http.MethodPost, "/api/tasks", map[string]any{"name": "A", "prompt": "a", "provider": "anthropic", "cron": "0 2 * * *", "enabled": true})
+	_, b := c.json(http.MethodPost, "/api/tasks", map[string]any{"name": "B", "prompt": "b", "provider": "anthropic", "cron": "0 2 * * *", "enabled": true})
+	aID, bID := a["id"].(string), b["id"].(string)
+	av, _ := c.s.deps.Tasks.Get(ctx, aID)
+	bv, _ := c.s.deps.Tasks.Get(ctx, bID)
+	rb := func(id, ver string) int {
+		code, _ := c.json(http.MethodPost, "/api/tasks/"+id+"/rollback", map[string]any{"version_id": ver})
+		return code
+	}
+	if code := rb(aID, av.CurrentVersion.ID); code != 200 {
+		t.Fatalf("own version %d", code)
+	}
+	if code := rb(aID, bv.CurrentVersion.ID); code != 400 {
+		t.Fatalf("foreign version %d", code)
+	}
+	if code := rb(aID, "ver_nope"); code != 404 {
+		t.Fatalf("unknown version %d", code)
+	}
+	if code, _ := c.json(http.MethodDelete, "/api/tasks/"+aID, nil); code != 200 {
+		t.Fatalf("delete %d", code)
+	}
+	if code := rb(aID, av.CurrentVersion.ID); code != 404 {
+		t.Fatalf("deleted task %d", code)
+	}
+}

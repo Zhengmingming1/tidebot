@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Zhengmingming1/tidebot/internal/db"
@@ -528,16 +529,58 @@ func (s *Service) WakeSnoozed(ctx context.Context, now time.Time) ([]string, err
 	return woke, nil
 }
 
-// Rollback moves current pointer to versionID (no new version).
+// ErrVersionNotFound: no version has this id.
+var ErrVersionNotFound = errors.New("version not found")
+
+// ErrVersionNotOfTask: the version exists but belongs to another task (or a skill).
+var ErrVersionNotOfTask = errors.New("version does not belong to task")
+
+// liveTaskStatus is the task's status, ErrTaskNotFound for an unknown id and
+// ErrTaskArchived for a deleted task: like pause / resume, rolling back or tagging a
+// deleted task by id is refused instead of quietly rewriting it.
+func liveTaskStatus(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, taskID string) error {
+	var st string
+	if err := q.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, taskID).Scan(&st); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTaskNotFound
+		}
+		return err
+	}
+	if st == "archived" {
+		return ErrTaskArchived
+	}
+	return nil
+}
+
+// taskVersion loads versionID and checks it is one of taskID's versions.
+func (s *Service) taskVersion(ctx context.Context, taskID, versionID string) (*version.Version, error) {
+	ver, err := s.Ver.GetVersion(ctx, versionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrVersionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ver.EntityType != version.EntityTask || ver.EntityID != taskID {
+		return nil, ErrVersionNotOfTask
+	}
+	return ver, nil
+}
+
+// Rollback moves current pointer to versionID (no new version). An unknown or deleted
+// task is ErrTaskNotFound / ErrTaskArchived, a version that is not this task's is
+// ErrVersionNotFound / ErrVersionNotOfTask.
 func (s *Service) Rollback(ctx context.Context, taskID, versionID, actor, reason string) error {
 	specWrites.Lock()
 	defer specWrites.Unlock()
-	ver, err := s.Ver.GetVersion(ctx, versionID)
-	if err != nil {
+	if err := liveTaskStatus(ctx, s.Store.DB, taskID); err != nil {
 		return err
 	}
-	if ver.EntityType != version.EntityTask || ver.EntityID != taskID {
-		return fmt.Errorf("version does not belong to task")
+	ver, err := s.taskVersion(ctx, taskID, versionID)
+	if err != nil {
+		return err
 	}
 	task, err := s.Store.GetTask(ctx, taskID)
 	if err != nil {
@@ -556,7 +599,13 @@ func (s *Service) Rollback(ctx context.Context, taskID, versionID, actor, reason
 		return fmt.Errorf("version content: %w", err)
 	}
 	return s.Ver.MovePointerThen(ctx, version.EntityTask, taskID, version.PointerCurrent, versionID, actor, reason, "",
-		func(ctx context.Context, tx *sql.Tx) error { return syncTaskRow(ctx, tx, taskID, spec, nowUTC()) })
+		func(ctx context.Context, tx *sql.Tx) error {
+			// deleted meanwhile: the whole move is rolled back
+			if err := liveTaskStatus(ctx, tx, taskID); err != nil {
+				return err
+			}
+			return syncTaskRow(ctx, tx, taskID, spec, nowUTC())
+		})
 }
 
 // syncTaskRow copies the fields the tasks row keeps from the current version.
@@ -571,8 +620,24 @@ UPDATE tasks SET prompt=?, workspace_dir=?, timeout_minutes=?, updated_at=? WHER
 	return err
 }
 
-// Tag sets a version tag.
+// ErrBadTag: a tag must be 1-64 characters without control characters.
+var ErrBadTag = errors.New("tag must be 1-64 characters, no control characters")
+
+// Tag sets a version tag. The version must be one of this task's (before, any version
+// id was accepted: a tag on a task could point at another task's or a skill's version,
+// and an unknown id failed as a foreign-key error); an unknown or deleted task is
+// refused like Rollback.
 func (s *Service) Tag(ctx context.Context, taskID, tag, versionID, actor string) error {
+	tag = strings.TrimSpace(tag)
+	if tag == "" || utf8.RuneCountInString(tag) > 64 || strings.IndexFunc(tag, unicode.IsControl) >= 0 {
+		return ErrBadTag
+	}
+	if err := liveTaskStatus(ctx, s.Store.DB, taskID); err != nil {
+		return err
+	}
+	if _, err := s.taskVersion(ctx, taskID, versionID); err != nil {
+		return err
+	}
 	return s.Ver.SetTag(ctx, version.EntityTask, taskID, tag, versionID, actor, "tag")
 }
 

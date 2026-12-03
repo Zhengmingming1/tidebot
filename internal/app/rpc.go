@@ -281,6 +281,21 @@ func taskErr(err error) error {
 	return err
 }
 
+// taskVerErr is taskErr plus the version / tag errors of tasks.rollback and tasks.tag:
+// 404 version_not_found, 400 version_mismatch / bad_tag (before, a foreign version
+// was tagged without complaint and an unknown one failed as a 500 foreign-key error).
+func taskVerErr(err error) error {
+	switch {
+	case errors.Is(err, tasksvc.ErrVersionNotFound):
+		return capError(404, "version_not_found", "version not found")
+	case errors.Is(err, tasksvc.ErrVersionNotOfTask):
+		return capError(400, "version_mismatch", "this version belongs to another task; list this task's versions with agentctl tasks versions --id <task>")
+	case errors.Is(err, tasksvc.ErrBadTag):
+		return capError(400, "bad_tag", tasksvc.ErrBadTag.Error())
+	}
+	return taskErr(err)
+}
+
 func (a *App) rpcTasksRun(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		ID string `json:"id"`
@@ -307,6 +322,13 @@ func (a *App) rpcTasksVersions(ctx context.Context, params json.RawMessage) (any
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" {
 		return nil, fmt.Errorf("id required")
 	}
+	// An unknown id is 404 (before: an empty list, as if the task had no versions). A
+	// deleted task's history stays readable, like tasks.get.
+	if _, err := a.Store.GetTask(ctx, p.ID); errors.Is(err, sql.ErrNoRows) {
+		return nil, errTaskNotFound
+	} else if err != nil {
+		return nil, err
+	}
 	vers, err := a.Ver.ListVersions(ctx, version.EntityTask, p.ID)
 	if err != nil {
 		return nil, err
@@ -324,7 +346,7 @@ func (a *App) rpcTasksRollback(ctx context.Context, params json.RawMessage) (any
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" || p.VersionID == "" {
 		return nil, fmt.Errorf("id and version_id required")
 	}
-	return nil, a.Tasks.Rollback(ctx, p.ID, p.VersionID, "user", p.Reason)
+	return nil, taskVerErr(a.Tasks.Rollback(ctx, p.ID, p.VersionID, "user", p.Reason))
 }
 
 func (a *App) rpcTasksTag(ctx context.Context, params json.RawMessage) (any, error) {
@@ -336,7 +358,7 @@ func (a *App) rpcTasksTag(ctx context.Context, params json.RawMessage) (any, err
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" || p.Tag == "" || p.VersionID == "" {
 		return nil, fmt.Errorf("id, tag, version_id required")
 	}
-	return nil, a.Tasks.Tag(ctx, p.ID, p.Tag, p.VersionID, "user")
+	return nil, taskVerErr(a.Tasks.Tag(ctx, p.ID, p.Tag, p.VersionID, "user"))
 }
 
 func (a *App) rpcRunsList(ctx context.Context, params json.RawMessage) (any, error) {
