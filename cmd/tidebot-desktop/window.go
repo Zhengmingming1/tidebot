@@ -6,12 +6,34 @@ type initialWindow interface {
 	GetScreen() (*application.Screen, error)
 	SetSize(int, int) application.Window
 	SetScreen(*application.Screen) application.Window
+	SetMinSize(int, int) application.Window
+	SetBounds(application.Rect)
 }
 
-// fitInitialWindow runs once, before the first show. It deliberately has no
-// resize/display-change listeners, so user resizing and tray reopening keep the
-// user's size and position. Use the window's actual display, not physical pixels
-// or a hard-coded primary monitor, in multi-monitor setups.
+// placeInitialWindow runs once, before the first show. A saved frame
+// (windowState) is restored when its display is still there and the window
+// would stay mostly visible; otherwise the window gets the default size centred
+// on its display. Either way the minimum size is 1024×655, relaxed to the work
+// area of smaller displays. Sizes are logical pixels (never multiplied by DPI)
+// and positions use the desktop coordinates of application.Screen, which may be
+// negative on multi-monitor setups. It reports whether the window should be
+// maximised once shown (maximising a hidden window would show it on Windows).
+func placeInitialWindow(win initialWindow, screens []*application.Screen, saved windowState, haveSaved bool) (maximise bool) {
+	if haveSaved {
+		if frame, screen, ok := restoreWindowFrame(saved, screens); ok {
+			win.SetMinSize(minWindowSize(screen.WorkArea))
+			win.SetBounds(frame)
+			return saved.Maximised
+		}
+	}
+	fitInitialWindow(win, screens)
+	return false
+}
+
+// fitInitialWindow is the first-start placement. It has no resize/display-change
+// listeners, so user resizing and tray reopening keep the user's size and
+// position. Use the window's actual display, not physical pixels or a
+// hard-coded primary monitor, in multi-monitor setups.
 func fitInitialWindow(win initialWindow, screens []*application.Screen) {
 	screen, err := win.GetScreen()
 	if err != nil {
@@ -19,8 +41,10 @@ func fitInitialWindow(win initialWindow, screens []*application.Screen) {
 	}
 	screen = initialWindowScreen(screen, screens)
 	if screen == nil {
+		win.SetMinSize(minWindowWidth, minWindowHeight)
 		return // Let the window manager place the default-sized window.
 	}
+	win.SetMinSize(minWindowSize(screen.WorkArea))
 	width, height := initialWindowSize(screen.WorkArea.Width, screen.WorkArea.Height)
 	win.SetSize(width, height)
 	win.SetScreen(screen) // Center within this display's work area, including its origin.

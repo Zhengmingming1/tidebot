@@ -107,6 +107,13 @@ func main() {
 		// there and code after it doesn't run. PostShutdown runs on every platform
 		// after the windows, tray and single-instance lock are gone.
 		PostShutdown: func() { sh.shutdownCore() },
+		// Runs before the windows close: record the window's last frame.
+		OnShutdown: func() {
+			if s := sh.winState.Load(); s != nil {
+				s.flush()
+				s.stop()
+			}
+		},
 		Assets: application.AssetOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if h := handler.Load(); h != nil {
 				(*h).ServeHTTP(w, r)
@@ -240,13 +247,24 @@ func main() {
 		if r, g, b := core.WebUI.WindowBackground(ctx, sh.app.Env.IsDarkMode()); r != bgR || g != bgG || b != bgB {
 			sh.win.SetBackgroundColour(application.NewRGB(r, g, b))
 		}
-		fitInitialWindow(sh.win, sh.app.Screen.GetAll())
+		statePath := filepath.Join(cfg.DataDir, windowStateFile)
+		saved, haveSaved := loadWindowState(statePath)
+		sh.maxOnShow.Store(placeInitialWindow(sh.win, sh.app.Screen.GetAll(), saved, haveSaved))
+		saver := newWindowStateSaver(statePath, sh.win, saved, haveSaved)
+		sh.winState.Store(saver)
+		for _, ev := range []events.WindowEventType{events.Common.WindowDidMove, events.Common.WindowDidResize,
+			events.Common.WindowMaximise, events.Common.WindowUnMaximise, events.Common.WindowRestore} {
+			sh.win.OnWindowEvent(ev, func(*application.WindowEvent) { saver.changed() })
+		}
 	}, sh.open)
 	sh.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		startWindow()
 	})
 	sh.win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel() // close = hide; scheduler keeps running
+		if s := sh.winState.Load(); s != nil {
+			s.flush() // the frame it reopens with, even if the app is later killed
+		}
 		sh.win.Hide()
 		sh.hintOnce.Do(func() { sh.notify("hint", i18n.T("desktop.n.still_running"), "") })
 	})
@@ -301,11 +319,14 @@ type shell struct {
 	ctx      context.Context
 	app      *application.App
 	win      *application.WebviewWindow
-	tray     *application.SystemTray
-	menu     *application.Menu
-	notifier *notifications.NotificationService
-	hintOnce sync.Once
-	mu       sync.Mutex
+	winState atomic.Pointer[windowStateSaver]
+	// maxOnShow: the restored window was maximised; maximise at its first show.
+	maxOnShow atomic.Bool
+	tray      *application.SystemTray
+	menu      *application.Menu
+	notifier  *notifications.NotificationService
+	hintOnce  sync.Once
+	mu        sync.Mutex
 
 	stopMu     sync.Mutex // own lock: Quit can fire while s.mu is held (menu rebuild)
 	stopCore   func()     // set once the core is up; run by shutdownCore
@@ -337,6 +358,9 @@ func (s *shell) shutdownCore() {
 
 func (s *shell) open() {
 	s.win.Show()
+	if s.maxOnShow.Swap(false) {
+		s.win.Maximise()
+	}
 	s.win.Focus()
 }
 

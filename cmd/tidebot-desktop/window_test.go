@@ -12,6 +12,8 @@ type initialWindowStub struct {
 	err                 error
 	width, height, sets int
 	centered            *application.Screen
+	minW, minH          int
+	bounds              *application.Rect
 }
 
 func (w *initialWindowStub) GetScreen() (*application.Screen, error) { return w.current, w.err }
@@ -24,6 +26,11 @@ func (w *initialWindowStub) SetScreen(screen *application.Screen) application.Wi
 	w.centered = screen
 	return nil
 }
+func (w *initialWindowStub) SetMinSize(width, height int) application.Window {
+	w.minW, w.minH = width, height
+	return nil
+}
+func (w *initialWindowStub) SetBounds(r application.Rect) { w.bounds = &r }
 
 func TestFitInitialWindow(t *testing.T) {
 	primary := &application.Screen{IsPrimary: true, WorkArea: application.Rect{Width: 1920, Height: 1040}}
