@@ -49,6 +49,9 @@ type BackupOptions struct {
 	Kind       string `json:"kind"` // auto | manual
 }
 
+// errOutExists: backup.create / packs.export refuse to overwrite their out path.
+var errOutExists = capError(409, "out_exists", "a file already exists at the out path; choose another name or remove it first")
+
 func (a *App) backupDir() string { return filepath.Join(a.Cfg.HomeDir, "backups") }
 
 // CreateBackup writes an .agentbak with a consistent DB snapshot (VACUUM INTO).
@@ -61,6 +64,16 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 		// Relative to the daemon's working directory is never what the caller
 		// meant, and a relative row could not be checked or deleted later.
 		return "", capError(400, "invalid_out", "backup out path must be absolute")
+	}
+	if o.Out != "" {
+		// Never replace what is already there: the path is the caller's and
+		// may name any file (before, an existing file was silently overwritten
+		// and a second row pointed at it, so deleting either removed both).
+		if exists, err := outExists(o.Out); err != nil {
+			return "", err
+		} else if exists {
+			return "", errOutExists
+		}
 	}
 	if o.Out == "" {
 		if err := os.MkdirAll(a.backupDir(), 0o700); err != nil {
@@ -191,10 +204,17 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 	if err := zw.Close(); err != nil {
 		return fail(err)
 	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
 	if err := f.Close(); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(o.Out+".part", o.Out); err != nil {
+	if err := publishNoReplace(o.Out+".part", o.Out); err != nil {
+		os.Remove(o.Out + ".part")
+		if errors.Is(err, os.ErrExist) {
+			return "", errOutExists // created by someone else while we wrote
+		}
 		return "", err
 	}
 	fi, err := os.Stat(o.Out)
@@ -209,6 +229,9 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 		}
 		return "", errors.Join(fmt.Errorf("record backup: %w", err), removeErr)
 	}
+	// Rows left for a file that was gone (shown as "file missing") would now
+	// point at this new backup: forget them so one file has one row.
+	_, _ = a.DB.ExecContext(ctx, `DELETE FROM backups WHERE path=? AND id<>?`, o.Out, backupID)
 	if o.Kind == "auto" {
 		a.pruneAutoBackups(ctx)
 	}

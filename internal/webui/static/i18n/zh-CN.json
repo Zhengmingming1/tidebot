@@ -737,7 +737,7 @@
   "set.b_usd": "{b}每日预算",
   "set.backup": "备份",
   "set.backup_now": "立即备份",
-  "set.backup_sub": "网页上做的备份不含密钥。要连密钥一起备份：{cmd}",
+  "set.backup_sub": "网页上做的备份不含密钥。要连密钥一起备份，把口令放进环境变量 TIDEBOT_BACKUP_PASSPHRASE 后运行 {cmd}",
   "set.bk_auto": "自动",
   "set.bk_done": "备份完成",
   "set.bk_kind": "类型",

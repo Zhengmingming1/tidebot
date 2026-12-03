@@ -177,3 +177,48 @@ func TestUsageMentionsBackup(t *testing.T) {
 		}
 	}
 }
+
+// Before: create ignored flags it did not know, so "--passphrase" (once shown
+// in Settings) silently made a backup without secrets.
+func TestBackupCreateRejectsUnknownFlags(t *testing.T) {
+	i18n.SetLang("en")
+	t.Cleanup(func() { i18n.SetLang("") })
+	for _, args := range [][]string{
+		{"create", "--passphrase"},
+		{"create", "--passphrase=hunter2"},
+		{"create", "--password", "x"},
+		{"create", "--with-secret"},
+		{"create", "--include-artifacts=false"},
+		{"create", "extra"},
+	} {
+		f := &fakeCaller{}
+		_, err := run(t, f, map[string]string{"TIDEBOT_BACKUP_PASSPHRASE": "pw"}, args...)
+		if err == nil || len(f.calls) != 0 {
+			t.Fatalf("%v: err %v calls %v", args, err, f.calls)
+		}
+		if strings.Contains(args[1], "pass") && !strings.Contains(err.Error(), "--with-secrets") {
+			t.Fatalf("%v: should point at --with-secrets: %v", args, err)
+		}
+	}
+	// Known flags, with values in both spellings, still go through.
+	out := filepath.Join(t.TempDir(), "new.agentbak")
+	f := &fakeCaller{answers: map[string]string{"backup.create": `{"path":"x"}`}}
+	if _, err := run(t, f, map[string]string{"PW": "pw"}, "create", "--out", out, "--include-artifacts", "--with-secrets", "--passphrase-env=PW"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || f.calls[0].params["passphrase"] != "pw" {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestBackupCreateOutExists(t *testing.T) {
+	i18n.SetLang("zh-CN")
+	t.Cleanup(func() { i18n.SetLang("") })
+	out := filepath.Join(t.TempDir(), "old.agentbak")
+	os.WriteFile(out, []byte("x"), 0o600)
+	f := &fakeCaller{}
+	_, err := run(t, f, nil, "create", "--out", out)
+	if err == nil || !strings.Contains(err.Error(), "已存在") || !strings.Contains(err.Error(), out) || len(f.calls) != 0 {
+		t.Fatalf("err %v calls %v", err, f.calls)
+	}
+}

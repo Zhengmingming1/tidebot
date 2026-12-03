@@ -9126,3 +9126,36 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 运行记录可以放进设计区旁的标签页，让页面完全不需要纵向滚动。
 - Wayland 下合成器可能忽略应用设置的位置，只能恢复大小；可在 Linux 上检测 Wayland 时跳过位置。
 - 每个工作流可以记住自己的缩放 / 滚动位置。
+
+## 2026-12-03：备份从不覆盖已有文件；`backup create` 拒绝不认识的参数，设置页提示改对
+
+- **问题**（严重：数据丢失 / 静默不带密钥）：
+  - `backup.create`（`agentctl backup create --out`、`call backup.create`）最后一步 `os.Rename(part, out)`，`out` 上已有的任何文件被直接替换。实测改前：`--out notes.txt` 把用户的 notes.txt 换成了 zip、退出 0；同一路径再做一次，列表里出现 2 行指向同一个文件，删其中一行就把另一份备份的文件也删了。
+  - 设置 › 数据与备份提示「要连密钥一起备份：`agentctl backup create --passphrase`」，但没有这个参数；`create` 对不认识的参数一律忽略，于是照做的用户得到一份**不含密钥**的备份、退出 0，什么也没提示。
+  - `packs.export` 的 `out` 是相对路径时写到 agentd 的工作目录；用 `os.WriteFile` 直接截断重写，中途失败会留下半个 zip。
+- **改法**：
+  - `CreateBackup`：`out` 上已有东西（文件、目录、链接）直接回 409 `out_exists`，不做快照；最后一步改为 `publishNoReplace`——先 `os.Link`（在所有平台上都是原子的「不存在才创建」，Windows NTFS 同样返回 `ErrExist`），没有硬链接的文件系统（FAT / exFAT U 盘、部分网络盘）退回「检查后 rename」。归档写完先 `fsync` 再发布。成功后删掉同一路径上「文件不在」的旧行，一个文件只对应一行。
+  - `agentctl backup create`：只认 `--out`、`--include-artifacts`、`--with-secrets`、`--passphrase-env`，其余参数报错且不发请求；`--passphrase` / `--password` 单独提示用 `--with-secrets` + 环境变量（口令不进 shell 历史）；`--out` 已存在时在本地先给出中英文提示。
+  - 设置页提示改成「把口令放进环境变量 TIDEBOT_BACKUP_PASSPHRASE 后运行 `agentctl backup create --with-secrets`」（中英）。
+  - `ExportPack`：拒绝相对 `out`（400 `invalid_out`）；仍允许重新导出覆盖同名包（既有测试约定的行为），但改为 `.part` + `fsync` + rename 原子替换。
+- **前后对比**（临时 agentd，同样命令）：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| `backup create --out notes.txt`（已存在） | notes.txt 被换成 zip，退出 0 | 「notes.txt 已存在，请换一个 --out」，退出 1，文件不变 |
+| 同一 `--out` 做两次 | 2 行指向同一文件 | 第二次 409，1 行 |
+| `call backup.create` 指向已有文件 | 覆盖 | 409 `out_exists`，文件不变 |
+| 文件被删后同一路径再备份 | 旧行「文件不在」+ 新行 | 只剩新行 |
+| `backup create --passphrase` | 不含密钥的备份，退出 0 | 报错指向 `--with-secrets`，不发请求 |
+
+- **测试**：`internal/app/backup_noclobber_test.go`（已有文件 / 目录 → 409 且内容不变、无 `.part`；同路径第二次 409 且只有 1 行；文件不在的旧行被替换；`publishNoReplace` 目标已存在时不替换、成功后临时文件消失；`ExportPack` 相对路径 400 且工作目录无文件、`writeReplace` 原子替换无残留）。`cmd/agentctl/backup_test.go`（`--passphrase` / `--passphrase=` / `--password` / 拼错的 `--with-secret` / `--include-artifacts=false` / 多余位置参数都报错且不调用；四个已知参数两种写法照常；`--out` 已存在中文提示含路径且不调用）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过，`build-webui.py` 产物已更新。
+- **截图**：`/workspace/tidebot-shots/backup-secrets-hint-{zh-CN-graphite,zh-CN-tide,zh-CN-midnight,en-graphite}-1024x655.png`（1024×655 下该行 577 px 宽、无横向溢出）。
+
+**心得**：接受调用方路径的写文件接口，默认语义应是「不存在才创建」，覆盖要显式要求；「检查后 rename」有竞态，硬链接是标准库里唯一跨平台的原子不覆盖发布方式。CLI 静默忽略未知参数在安全相关的开关上尤其危险——用户以为加了密钥，其实没有；UI 里引用的命令也要有测试兜底。
+
+**参考**：restic `internal/backend/local/local.go` 写文件时先写临时文件、`fsync` 后再改名的做法；Go 社区 `google/renameio` 的「临时文件 + rename」原子替换思路（只借思路，不抄代码）。
+
+**后续想法**：
+- 其它接受 `out` 的接口（运行补丁下载、任务导出）可以统一用 `publishNoReplace` / `writeReplace`。
+- agentctl 其它子命令同样静默忽略未知参数，可抽出一个小的参数白名单检查逐个接上。
+- 设置页的环境变量名可以单独渲染成 `<code>`，并按平台给出 `export` / `$env:` 写法（放进 tooltip）。

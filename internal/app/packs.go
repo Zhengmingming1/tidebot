@@ -54,6 +54,9 @@ type PackTask struct {
 
 // ExportPack writes the given tasks and their resolved skill versions to a zip.
 func (a *App) ExportPack(ctx context.Context, name string, taskIDs []string, out string) (string, error) {
+	if !filepath.IsAbs(out) {
+		return "", capError(400, "invalid_out", "pack out path must be absolute")
+	}
 	p := Pack{Format: PackFormat, Name: name, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	skillFiles := map[string]map[string][]byte{}
 	versionByName := map[string]string{}
@@ -119,7 +122,9 @@ func (a *App) ExportPack(ctx context.Context, name string, taskIDs []string, out
 	if err := zw.Close(); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
+	// Re-exporting to the same file replaces it (a pack is regenerated from
+	// tasks), but atomically: a crash never leaves a truncated zip behind.
+	if err := writeReplace(out, buf.Bytes()); err != nil {
 		return "", err
 	}
 	h := sha256.Sum256(buf.Bytes())

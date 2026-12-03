@@ -401,7 +401,7 @@
         };
       } else if (section === "data") {
         body = storageCardHtml() + '<section class="card" id="set-backups"><div class="card-head"><span class="ico">' + ic("download") + "</span><h2>" + esc(T("set.backup")) + "</h2></div>" +
-          row("backup", T("set.backup"), T("set.backup_sub"), '<button class="btn sm" id="bk-now">' + esc(T("set.backup_now")) + "</button>", "agentctl backup create --passphrase") +
+          row("backup", T("set.backup"), T("set.backup_sub"), '<button class="btn sm" id="bk-now">' + esc(T("set.backup_now")) + "</button>", "agentctl backup create --with-secrets") +
           '<div id="bk-list" class="pad-x"><p class="muted">…</p></div>' +
           row("restore", T("set.restore"), T("set.restore_sub"), "", "agentctl backup restore <file>") + "</section>";
         after = function () {

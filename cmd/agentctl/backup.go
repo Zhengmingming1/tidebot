@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
@@ -55,6 +57,9 @@ func backupCmd(cli caller, args []string, w io.Writer, getenv func(string) strin
 		return tw.Flush()
 
 	case "create":
+		if err := checkBackupCreateFlags(args); err != nil {
+			return err
+		}
 		p := map[string]any{"include_artifacts": hasFlag(args, "--include-artifacts")}
 		if o := flagOpt(args, "--out", ""); o != "" {
 			// The daemon resolves paths against its own working directory;
@@ -62,6 +67,9 @@ func backupCmd(cli caller, args []string, w io.Writer, getenv func(string) strin
 			abs, err := filepath.Abs(o)
 			if err != nil {
 				return err
+			}
+			if _, err := os.Lstat(abs); err == nil {
+				return errors.New(i18n.T("cli.backup_out_exists", abs))
 			}
 			p["out"] = abs
 		}
@@ -136,6 +144,34 @@ func humanBytes(v any) string {
 		return fmt.Sprintf("%.0f B", f)
 	}
 	return fmt.Sprintf("%.1f %s", f, units[i])
+}
+
+// checkBackupCreateFlags rejects flags create does not know. Before, a
+// mistyped or guessed flag was ignored: "--passphrase" (which Settings once
+// suggested) made a backup without secrets and said nothing.
+func checkBackupCreateFlags(args []string) error {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name := a
+		if j := strings.IndexByte(a, '='); j > 0 {
+			name = a[:j]
+		}
+		switch name {
+		case "--include-artifacts", "--with-secrets":
+			if name != a {
+				return errors.New(i18n.T("cli.unknown_flag", a, "backup create"))
+			}
+		case "--out", "--passphrase-env":
+			if name == a {
+				i++ // value follows
+			}
+		case "--passphrase", "--password":
+			return errors.New(i18n.T("cli.backup_no_passphrase_flag"))
+		default:
+			return errors.New(i18n.T("cli.unknown_flag", a, "backup create"))
+		}
+	}
+	return nil
 }
 
 func hasFlag(args []string, name string) bool {

@@ -737,7 +737,7 @@
   "set.b_usd": "{b} daily budget",
   "set.backup": "Backup",
   "set.backup_now": "Back up now",
-  "set.backup_sub": "Backups made here leave secrets out. To include them: {cmd}",
+  "set.backup_sub": "Backups made here leave secrets out. To include them, put a passphrase in TIDEBOT_BACKUP_PASSPHRASE and run {cmd}",
   "set.bk_auto": "Auto",
   "set.bk_done": "Backup done",
   "set.bk_kind": "Kind",
