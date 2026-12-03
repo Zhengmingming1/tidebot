@@ -19,7 +19,7 @@ func TestWorkflowCanvasTopologyAndSafeSVG(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	src := liveSrc(t)
-	script := regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfLevels(nodes) {") + regexpFunc(t, src, "  function wfArrange(def) {") + regexpFunc(t, src, "  function wfScene(def, selected, states) {") + `
+	script := regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfLevels(nodes) {") + regexpFunc(t, src, "  function wfArrange(def) {") + regexpFunc(t, src, "  function wfClip(text, units) {") + regexpFunc(t, src, "  function wfScene(def, selected, states) {") + `
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const copy=x=>JSON.parse(JSON.stringify(x));
 const graph=[
@@ -114,8 +114,18 @@ process.stdout.write(JSON.stringify({scenes,hostileID,hostileName,labels}));
 					t.Fatal("untrusted label created extra nodes")
 				}
 				n := root.Groups[0]
-				if n.ID != result.HostileID || n.Label != result.HostileName || len(n.Texts) != 3 || n.Texts[1] != result.HostileID || n.Texts[2] != `<svg onload="attack()">` {
+				if n.ID != result.HostileID || n.Label != result.HostileName || len(n.Texts) != 3 || n.Texts[2] != `<svg onload="attack()">` {
 					t.Fatalf("untrusted values did not remain plain SVG data: %+v", n)
+				}
+				// Long labels are shortened on the box; the full text stays in the tooltip.
+				for i, full := range []string{result.HostileName, result.HostileID} {
+					shown := n.Texts[i]
+					if shown != full && !(strings.HasSuffix(shown, "…") && strings.HasPrefix(full, strings.TrimSuffix(shown, "…"))) {
+						t.Fatalf("label %q is not a prefix of %q", shown, full)
+					}
+					if shown != full && !strings.Contains(n.Tip, full) {
+						t.Fatalf("shortened label lost its tooltip: %+v", n)
+					}
 				}
 			case "hostile-status":
 				if len(root.Groups) != 1 || root.Groups[0].Texts[2] != `wf.status_" onload="attack()` {
@@ -155,6 +165,7 @@ type workflowSVG struct {
 		Class   string   `xml:"class,attr"`
 		ID      string   `xml:"data-node,attr"`
 		Label   string   `xml:"aria-label,attr"`
+		Tip     string   `xml:"data-tip,attr"`
 		Texts   []string `xml:"text"`
 		Circles []struct {
 			Out    string `xml:"data-out,attr"`
@@ -169,7 +180,7 @@ func parseWorkflowSVG(t *testing.T, html string) workflowSVG {
 	t.Helper()
 	data := []byte("<svg>" + html + "</svg>")
 	allowed := map[string]string{
-		"svg": "", "g": " class data-node tabindex role aria-label transform ",
+		"svg": "", "g": " class data-node tabindex role aria-label data-tip transform ",
 		"path": " class d ", "rect": " class width height rx ", "text": " class x y ",
 		"circle": " class data-in data-out data-branch cx cy r ",
 	}

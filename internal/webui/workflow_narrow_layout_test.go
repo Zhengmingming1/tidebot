@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// The designer has one palette strip and a canvas/settings pair above 900px.
-// Narrow windows stack the settings instead of squeezing the drawing surface.
+// The designer has one scrolling palette row and a canvas/settings pair above
+// 900px; the canvas fills the window height and the settings column can fold
+// away. Narrow windows stack the settings instead of squeezing the canvas.
 // Browser geometry and keyboard coverage lives in testdata/responsive-workspaces.cjs.
 func TestWorkflowWorkspaceLayout(t *testing.T) {
 	raw, err := Static.ReadFile("static/styles.css")
@@ -24,13 +25,17 @@ func TestWorkflowWorkspaceLayout(t *testing.T) {
 		{".wf-designer", "grid-template-columns", `minmax\(0,\s*1fr\)\s+280px`},
 		{".wf-designer .wf-palette", "grid-column", `1\s*/\s*-1`},
 		{".wf-designer .wf-palette", "display", "flex"},
-		{".wf-designer .wf-palette", "flex-wrap", "wrap"},
+		{".wf-designer .wf-palette", "flex-wrap", "nowrap"},
+		{".wf-designer .wf-palette", "overflow-x", "auto"},
 		{".wf-designer .wf-palette", "max-height", `[1-9][0-9]*px`},
 		{"#wf-palette-skills", "display", "contents"},
 		{".wf-canvas-scroll", "overflow", "auto"},
-		{".wf-canvas-scroll", "height", `clamp\([^;]*100dvh[^;]*\)`},
-		{".wf-inspector", "position", "sticky"},
-		{".wf-inspector", "max-height", `calc\(100dvh[^;]*\)`},
+		{".wf-canvas-scroll", "flex", `1\s+1\s+auto`},
+		{".wf-inspector", "position", "static"},
+		{".wf-inspector", "height", "100%"},
+		{".wf-inspector", "overflow", "auto"},
+		{".wf-designer.insp-off", "grid-template-columns", `minmax\(0,\s*1fr\)`},
+		{".wf-opt-body", "position", "absolute"},
 	} {
 		requireLayoutDeclaration(t, css, rule.selector, rule.property, rule.value)
 	}
@@ -47,6 +52,8 @@ func TestWorkflowWorkspaceLayout(t *testing.T) {
 	requireLayoutDeclaration(t, narrow, ".wf-designer", "grid-template-columns", `minmax\(0,\s*1fr\)`)
 	requireLayoutDeclaration(t, narrow, ".wf-inspector", "position", "static")
 	requireLayoutDeclaration(t, narrow, ".wf-inspector", "max-height", "none")
+	requireLayoutDeclaration(t, narrow, ".wf-canvas-scroll", "height", `[1-9][0-9]*px`)
+	requireLayoutDeclaration(t, narrow, ".wf-opt-body", "position", "static")
 
 	source, err := os.ReadFile("src/compositions-workflows.js")
 	if err != nil {
@@ -54,6 +61,11 @@ func TestWorkflowWorkspaceLayout(t *testing.T) {
 	}
 	if !strings.Contains(string(source), `<details class="wf-options"><summary>`) {
 		t.Error("optional workflow settings should start collapsed in a native details control")
+	}
+	for _, want := range []string{"tb_wf_inspector", "wfFillHeight", "fitZoom"} {
+		if !strings.Contains(string(source), want) {
+			t.Errorf("workflow editor lost %s", want)
+		}
 	}
 	for _, field := range []string{"name", "max_parallel", "timeout_minutes", "description"} {
 		if !strings.Contains(string(source), `name="`+field+`"`) {

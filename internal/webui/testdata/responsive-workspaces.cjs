@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '..');
 const shots = process.env.LAYOUT_SCREENSHOTS || '/tmp/tidebot-layout-qa';
 fs.mkdirSync(shots, { recursive: true });
 const css = fs.readFileSync(path.join(root, 'static/styles.css'), 'utf8');
-const sources = ['i18n-time.js', 'run-chat.js', 'chat-page.js', 'compositions-workflows.js', 'select-controls.js'].map(x => fs.readFileSync(path.join(root, 'src', x), 'utf8')).join('\n');
+const sources = ['i18n-time.js', 'home.js', 'task-form.js', 'run-chat.js', 'chat-page.js', 'compositions-workflows.js', 'select-controls.js'].map(x => fs.readFileSync(path.join(root, 'src', x), 'utf8')).join('\n');
 const viewports = [[390,844], [800,800], [1024,655], [1180,780], [1280,820], [1440,900]];
 const failures = [], measurements = [];
 function check(ok, message, details) { if (!ok) failures.push({ message, details }); }
@@ -25,6 +25,8 @@ async function start(page, width, height, lang) {
     window.fieldHtml = (label, inner) => '<label class="field"><span>' + esc(label) + '</span>' + inner + '</label>';
     window.opt = (v, l, on) => '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(l) + '</option>';
     window.mount = html => { document.querySelector('#page').innerHTML = html; };
+    window.tip = t => '<span class="tip-i" data-tip="' + esc(t) + '">i</span>';
+    window.icon = n => '<svg class="ic" data-icon="' + esc(n) + '" width="16" height="16"></svg>';
     window.mdHtml = s => '<p>' + esc(s) + '</p>';
     window.toast = () => {};
     window.fail = e => { throw e; };
@@ -111,10 +113,24 @@ async function workflow(page, width, height, lang, populated) {
   if (populated) {
     check(await page.locator('#wf-canvas [data-node]').count()===8,label + ': missing nodes');
     // Exercise the production keyboard controller for the narrow zoom select.
-    const sceneWidth=await page.locator('#wf-canvas').evaluate(e=>e.viewBox.baseVal.width);
+    if(width>=901) {
+      // Fit shows the whole graph inside the visible canvas without local scrolling.
+      await page.locator('#wf-fit').click();
+      const fit=await page.evaluate(()=>{const h=document.querySelector('.wf-canvas-scroll').getBoundingClientRect();return Array.from(document.querySelectorAll('#wf-canvas [data-node]')).every(n=>{const r=n.getBoundingClientRect();return r.left>=h.left-1&&r.right<=h.right+1&&r.top>=h.top-1&&r.bottom<=h.bottom+1;});});
+      check(fit,label + ': fit does not show the whole graph');
+    }
+    const beforeWidth=await page.locator('#wf-canvas').evaluate(e=>parseFloat(e.style.width));
     await page.locator('#wf-zoom').focus(); await page.keyboard.press('End'); await page.keyboard.press('Enter');
     check(await page.locator('#wf-zoom').inputValue()==='125',label + ': keyboard zoom did not select 125%');
-    check(await page.locator('#wf-canvas').evaluate(e=>parseFloat(e.style.width))===sceneWidth*1.25,label + ': zoom did not resize graph');
+    check(await page.locator('#wf-canvas').evaluate(e=>Math.abs(parseFloat(e.style.width)-e.viewBox.baseVal.width*1.25)<0.5),label + ': zoom does not scale the drawing');
+    check(await page.locator('#wf-canvas').evaluate(e=>parseFloat(e.style.width))>beforeWidth,label + ': zoom did not resize graph');
+    if(width>=901) {
+      await page.locator('#wf-insp-hide').click();
+      const off=await rects(page,selectors);
+      check(off['.wf-canvas-panel'].width>canvas.width+200 && !await page.locator('.wf-inspector').isVisible(),label + ': hiding step settings does not widen the canvas',off);
+      await page.locator('#wf-insp-show').click();
+      check(await page.locator('.wf-inspector').isVisible(),label + ': step settings cannot be shown again');
+    }
     const afterZoom=await rects(page,selectors);
     check(afterZoom.document.width <= afterZoom.document.client + 1,label + ': zoom escapes page',afterZoom);
   }
