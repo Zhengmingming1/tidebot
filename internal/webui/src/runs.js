@@ -202,7 +202,7 @@
         }); });
         $$("[data-rerun]", $("#rtable")).forEach(function (b) { b.addEventListener("click", function (e) {
           e.stopPropagation(); b.disabled = true;
-          api("/api/runs/" + enc(b.getAttribute("data-rerun")) + "/rerun", { method: "POST", body: {} }).then(function (res) { toast(startedText(res, "runs.rerun_started")); reload(); }).catch(function (err) { b.disabled = false; fail(err); });
+          api("/api/runs/" + enc(b.getAttribute("data-rerun")) + "/rerun", { method: "POST", body: {} }).then(function (res) { toast(startedText(res, "runs.rerun_started")); reload(); }).catch(function (err) { b.disabled = false; startFail(err); if (err && err.data && err.data.code === "task_deleted") reload(); });
         }); });
         foot();
       };

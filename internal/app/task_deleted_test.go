@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/Zhengmingming1/tidebot/internal/cost"
@@ -38,8 +39,13 @@ func TestTaskRPCDeletedOrMissing(t *testing.T) {
 		wantCode(t, err, 404, "not_found")
 		_, err = a.rpcTasksRun(ctx, raw)
 		wantCode(t, err, 404, "not_found")
-		if _, err := a.startTaskAsync(target, cost.BucketProduction); err == nil {
-			t.Fatalf("%s: started", target)
+		// typed, so the WebUI answers 404 task_deleted / not_found instead of 400 / 500
+		want := tasksvc.ErrTaskArchived
+		if target == "task_nope" {
+			want = tasksvc.ErrTaskNotFound
+		}
+		if _, err := a.startTaskAsync(target, cost.BucketProduction); !errors.Is(err, want) {
+			t.Fatalf("%s: startTaskAsync %v, want %v", target, err, want)
 		}
 	}
 	if tk, _ := a.Store.GetTask(ctx, id); tk.Status != "archived" {

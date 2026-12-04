@@ -437,6 +437,8 @@ toast(e.message,true);
 function startFail(e){
 var pr=e&&e.data&&e.data.problem;
 if(pr&&state.dict["rn.ws_"+pr+"_tip"]!=null){toast(T("rn.ws_"+pr+"_tip"),true);return;}
+var code=e&&e.status===404&&e.data&&e.data.code;
+if(code==="task_deleted"||code==="not_found"){toast(T(code==="task_deleted"?"err.task_deleted":"err.task_not_found"),true);return;}
 fail(e);
 }
 var NET_WAIT=[2,3,5,5,10,10,15,30];
@@ -1082,7 +1084,7 @@ h.sub=h.kind==="task"?subT("task.",h.sub):h.kind==="run"?subT("st.",h.sub):h.sub
 if(h.kind==="task"){
 extra.push({kind:"task",icon:"tasks",label:h.name,sub:h.sub,run:function(){location.hash="#/tasks/"+enc(h.id);}});
 extra.push({kind:"run_task",icon:"play",label:T("pal.run_task",{name:h.name}),run:function(){
-api("/api/tasks/"+enc(h.id)+"/run",{method:"POST",body:{}}).then(function(){toast(T("toast.run_started"));}).catch(fail);
+api("/api/tasks/"+enc(h.id)+"/run",{method:"POST",body:{}}).then(function(){toast(T("toast.run_started"));}).catch(startFail);
 }});
 }else if(h.kind==="skill"){
 extra.push({kind:"skill",icon:"skills",label:h.name,sub:h.sub,run:function(){location.hash="#/skills/"+enc(h.id);}});
@@ -1954,7 +1956,7 @@ var running=r.status==="running",active=running||r.status==="queued";
 return '<tr class="click" data-href="#/runs/'+enc(r.id)+'"><td><div class="cell-main"><span class="ico" data-hue="'+iconHue(runIcon(r))+'">'+ic(runIcon(r),"sm")+"</span><div>"+'<div class="run-line"><a class="row-link" href="#/runs/'+enc(r.id)+'"><strong class="ell">'+hlText(runTitle(r),lq)+"</strong></a>"+runChgBadge(r)+"</div>"+(runHitHtml(r.match)||'<small class="ell">'+esc(runCtxText(r))+(r.version_no?" · v"+esc(r.version_no):"")+"</small>")+"</div></div></td>"+
 '<td class="run-prov"><span class="ell">'+esc(r.provider||"—")+"</span>"+(r.model?'<small class="ell">'+esc(r.model)+"</small>":"")+"</td>"+
 "<td>"+statusPill(r.status,r.queue_pos,r.error)+'</td><td class="nowrap">'+esc(when(r.started_at||r.created_at))+'</td><td class="nowrap c-opt">'+esc(running?dur(Date.now()-new Date(r.started_at).getTime()):dur(r.duration_ms))+
-'</td><td class="right"><strong>'+esc(usd(r.cost_usd))+'</strong></td><td class="right nowrap">'+(rerun&&active?'<button class="icon-btn sm row-act" data-stop="'+esc(r.id)+'" data-st="'+esc(r.status)+'" data-tip="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'" aria-label="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'">'+ic("stop","sm")+"</button>":"")+(rerun&&/failed|timeout|canceled/.test(r.status)?'<button class="icon-btn sm row-act" data-rerun="'+esc(r.id)+'" data-tip="'+esc(T("runs.rerun"))+'" aria-label="'+esc(T("runs.rerun"))+'">'+ic("refresh","sm")+"</button>":"")+"</td></tr>";
+'</td><td class="right"><strong>'+esc(usd(r.cost_usd))+'</strong></td><td class="right nowrap">'+(rerun&&active?'<button class="icon-btn sm row-act" data-stop="'+esc(r.id)+'" data-st="'+esc(r.status)+'" data-tip="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'" aria-label="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'">'+ic("stop","sm")+"</button>":"")+(rerun&&!r.task_deleted&&/failed|timeout|canceled/.test(r.status)?'<button class="icon-btn sm row-act" data-rerun="'+esc(r.id)+'" data-tip="'+esc(T("runs.rerun"))+'" aria-label="'+esc(T("runs.rerun"))+'">'+ic("refresh","sm")+"</button>":"")+"</td></tr>";
 }).join("")+"</tbody></table>";
 }
 function openStarted(res,msg){
@@ -6648,7 +6650,7 @@ stopRun(b.getAttribute("data-stop"),b.getAttribute("data-st")).then(function(y){
 });});
 $$("[data-rerun]",$("#rtable")).forEach(function(b){b.addEventListener("click",function(e){
 e.stopPropagation();b.disabled=true;
-api("/api/runs/"+enc(b.getAttribute("data-rerun"))+"/rerun",{method:"POST",body:{}}).then(function(res){toast(startedText(res,"runs.rerun_started"));reload();}).catch(function(err){b.disabled=false;fail(err);});
+api("/api/runs/"+enc(b.getAttribute("data-rerun"))+"/rerun",{method:"POST",body:{}}).then(function(res){toast(startedText(res,"runs.rerun_started"));reload();}).catch(function(err){b.disabled=false;startFail(err);if(err&&err.data&&err.data.code==="task_deleted")reload();});
 });});
 foot();
 };
@@ -6937,7 +6939,7 @@ var turn=r.trigger==="session"||!!(r.chat_session&&r.chat_session.turn>0);
 mount('<div class="run-workspace" id="run-workspace"><header class="rw-head"><div class="rw-title"><h1>'+esc(runTitle(r))+'</h1><div>'+statusPill(r.status,r.queue_pos,r.error)+'<span class="muted">'+esc(when(r.started_at||r.created_at))+'</span>'+runChatOfHtml(r)+'</div></div><div class="rw-actions">'+
 (live?'<button type="button" class="btn sm danger rd-stop" id="rd-stop" data-tip="'+esc(T(queued?"run.dequeue_tip":"run.stop_tip"))+'">'+ic("stop","sm")+esc(T(queued?"run.dequeue":"run.stop"))+"</button>":"")+
 (r.task_id?"":'<button type="button" class="btn sm" id="rd-save-task" data-tip="'+esc(T("rd.save_task_tip"))+'">'+ic("tasks","sm")+esc(T("rd.save_task"))+"</button>")+
-(turn?"":'<button type="button" class="btn sm" id="rd-rerun"'+(live?" disabled":"")+' data-tip="'+esc(T(r.task_id?"rd.rerun_tip":"rd.rerun_tip_q"))+' · r">'+ic("refresh","sm")+esc(T("runs.rerun"))+"</button>")+
+(turn?"":'<button type="button" class="btn sm" id="rd-rerun"'+(live||r.task_deleted?" disabled":"")+' data-tip="'+esc(r.task_deleted?T("rd.rerun_deleted_tip"):T(r.task_id?"rd.rerun_tip":"rd.rerun_tip_q")+" · r")+'">'+ic("refresh","sm")+esc(T("runs.rerun"))+"</button>")+
 (r.task_id||turn?"":'<button type="button" class="icon-btn sm" id="rd-edit" aria-label="'+esc(T("qr.edit_title"))+'" data-tip="'+esc(T("rd.edit_tip"))+' · e">'+ic("edit","sm")+"</button>")+
 '<button type="button" class="btn sm" id="rd-inspect-toggle" aria-expanded="false" aria-controls="rd-inspector">'+ic("info","sm")+esc(T("rw.inspector"))+'</button></div></header><div class="grid g4 rw-stats">'+
 '<div class="card stat"><small>'+esc(T("col.status"))+"</small><strong>"+statusPill(r.status,r.queue_pos,r.error)+"</strong><span class=\"ell\""+(r.workspace?' data-tip="'+esc(r.workspace)+'"':"")+">"+esc(runCtxText(r,true))+"</span></div>"+
@@ -6953,7 +6955,7 @@ runChangesHtml(r)+
 costCalcHtml(r)+contextPlanHtml(r)+costPolicySnapshotHtml(r)+
 (!r.result?'<div class="rw-no-answer">'+emptyState("chat",T("rw.no_answer"),T(live?"rw.answer_running":"rw.answer_missing"))+"</div>":"")+'</div>'+
 '<section class="rw-panel card" id="rw-log" role="tabpanel" aria-labelledby="rw-tab-log"><div class="card-head"><span class="ico">'+ic("terminal")+'</span><h2>'+esc(T("rd.log"))+'</h2><span class="link" id="live-ind">'+(live?'<span class="live">'+esc(T("rd.live"))+"</span>":'<span class="muted">'+esc(T("rd.finished"))+"</span>")+'</span></div><div id="lv"></div></section>'+runChatHtml(r)+'</div>'+
-'<aside class="rw-inspector" id="rd-inspector" aria-label="'+esc(T("rw.inspector"))+'" hidden><section><div class="card-head rd-head"><h3>'+esc(T("rw.run_snapshot"))+"</h3>"+idChip(T("rd.run_id"),r.id)+'</div><dl class="kv"><dt>'+esc(T("col.task"))+"</dt><dd>"+(r.task_id?'<a href="#/tasks/'+enc(r.task_id)+'">'+esc(r.task_name)+"</a>":esc(T("run.adhoc")))+"</dd>"+
+'<aside class="rw-inspector" id="rd-inspector" aria-label="'+esc(T("rw.inspector"))+'" hidden><section><div class="card-head rd-head"><h3>'+esc(T("rw.run_snapshot"))+"</h3>"+idChip(T("rd.run_id"),r.id)+'</div><dl class="kv"><dt>'+esc(T("col.task"))+"</dt><dd>"+(r.task_id?'<a href="#/tasks/'+enc(r.task_id)+'">'+esc(r.task_name||r.task_id)+"</a>"+(r.task_deleted?' <span class="muted">· '+esc(T("rd.task_deleted"))+"</span>":""):esc(T("run.adhoc")))+"</dd>"+
 (r.version_no?'<dt>'+esc(T("rw.run_version"))+'</dt><dd>v'+esc(r.version_no)+'</dd>':'')+
 runSkillKv(r)+"<dt>"+esc(T("f.provider"))+"</dt><dd>"+esc(r.provider||"—")+"</dd><dt>"+esc(T("f.model"))+"</dt><dd>"+esc(r.model||"—")+"</dd>"+runPromptHtml(r)+(r.error?"<dt>"+esc(T("rd.error"))+'</dt><dd class="err">'+esc(runErrText(r.error_info,r.error))+"</dd>":"")+"</dl></section>"+
 (r.task_id?'<section id="rw-current-task"><h3>'+esc(T("rw.current_task"))+'</h3>'+skeleton("list")+'</section>':'')+'</aside></div></div>',
@@ -6963,7 +6965,10 @@ if($("#rd-rerun"))$("#rd-rerun").addEventListener("click",function(e){
 var b=e.currentTarget;b.disabled=true;
 api("/api/runs/"+enc(id)+"/rerun",{method:"POST",body:{}}).then(function(res){
 openStarted(res,"runs.rerun_started");
-}).catch(function(err){b.disabled=false;startFail(err);});
+}).catch(function(err){
+startFail(err);
+if(err&&err.data&&err.data.code==="task_deleted")b.setAttribute("data-tip",T("rd.rerun_deleted_tip"));else b.disabled=false;
+});
 });
 if($("#rd-stop"))$("#rd-stop").addEventListener("click",function(e){
 var b=e.currentTarget;b.disabled=true;

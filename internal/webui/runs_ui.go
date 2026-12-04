@@ -41,6 +41,11 @@ func (s *Server) rerun(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	var newID string
+	if run.TaskDeleted {
+		// the task was deleted after this run: rerunning "by task" has nothing to run
+		writeJSON(w, 404, map[string]string{"error": "task was deleted", "code": "task_deleted"})
+		return
+	}
 	if run.TaskID != "" {
 		if s.deps.RunTask == nil {
 			writeErr(w, 503, "runner not available")
@@ -88,6 +93,11 @@ func writeStartErr(w http.ResponseWriter, status int, err error) {
 		writeJSON(w, 400, map[string]string{"error": err.Error(), "problem": de.Problem})
 	case errors.Is(err, guard.ErrDirBusy):
 		writeJSON(w, 409, map[string]string{"error": err.Error(), "problem": "busy"})
+	case errors.Is(err, tasksvc.ErrTaskArchived):
+		// deleted (elsewhere, or between the page load and the click)
+		writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "task_deleted"})
+	case errors.Is(err, tasksvc.ErrTaskNotFound):
+		writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "not_found"})
 	default:
 		writeErr(w, status, err.Error())
 	}

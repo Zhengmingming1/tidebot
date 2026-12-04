@@ -11,7 +11,7 @@ func TestRunDetailActions(t *testing.T) {
 	b := []byte(appJSSource(t))
 	src := strings.ReplaceAll(string(b), "\r\n", "\n") // Windows checkouts may use CRLF
 	for _, want := range []string{
-		`id="rd-rerun"' + (live ? " disabled" : "")`,
+		`id="rd-rerun"' + (live || r.task_deleted ? " disabled" : "")`,
 		`api("/api/runs/" + enc(id) + "/rerun", { method: "POST", body: {} })`,
 		// a session turn can be saved too (P3); its session's preset pins adopted versions
 		`(r.task_id ? "" : '<button type="button" class="btn sm" id="rd-save-task"`,

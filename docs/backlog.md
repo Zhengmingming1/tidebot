@@ -9273,3 +9273,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `amend` 的需求合并 `ApplyConsolidation` 现在对已删除任务回 `ErrTaskArchived`，但 `ShouldConsolidate` 的定时检查仍会扫描已删除任务的需求条目，可在查询里排除。
 - agentctl 没有 `skills versions` 子命令，用户拿不到可回滚的版本 id；可补一个只读列表。
 - `Rename` 也不检查删除状态（目前只有 WebUI 表单调用且已在外层检查）。
+
+## 2026-12-03（续）：已删除任务的运行不再提供「重跑」，运行任务被拒时说清是任务已删除（BUG，矛盾 / 错误映射）
+
+- **问题**（前两轮遗留的后续想法「运行详情里已删除任务的运行仍显示『重跑』」）：任务删除后，它的历史运行页「重跑」按钮照常可点，运行列表失败行也有重跑图标；点了回 400 和英文原文「task not found」。任务页「立即运行」/ 命令面板运行一个在别处刚删掉的任务回 500 加同样的英文。运行检查器里任务名照常是链接，看不出任务已删除。
+- **改法**：
+  - `runDTO` 新增 `task_deleted`（在已有的 `LEFT JOIN tasks` 上算：有 task_id 且任务 `archived` 或行已不在），详情、列表、导出共用，不多一次查询。
+  - `/api/runs/<id>/rerun` 对这类运行直接回 `404 {"code":"task_deleted"}`，不调用启动。
+  - `startTaskAsync` 返回带类型的 `tasksvc.ErrTaskNotFound`（仅 `sql.ErrNoRows`，其它数据库错误原样返回）/ `ErrTaskArchived`；`writeStartErr` 把两者映射为 404 `not_found` / `task_deleted`（覆盖立即运行、重跑、桌面按钮）。
+  - WebUI：运行页「重跑」对已删除任务的运行禁用，tooltip「任务已删除，不能再按任务重跑」；检查器任务名后加灰色「· 已删除」；列表失败行不再给重跑图标；`startFail` 把 `task_deleted` / `not_found` 翻成中英文案（列表重跑、命令面板运行也改走 `startFail`）；页面打开后任务才被删、点重跑时按钮保持禁用并换上说明。
+- **前后对比**：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| 已删除任务的运行页「重跑」 | 可点，400「task not found」 | 禁用，tooltip 说明 |
+| `POST /api/runs/<该运行>/rerun` | 400 英文 | 404 `task_deleted`，0 次启动 |
+| `POST /api/tasks/<已删除>/run` | 500 英文 | 404 `task_deleted`，中英文提示 |
+| 运行列表失败行 | 有重跑图标 | 不显示 |
+
+- **测试**：`internal/webui/run_task_deleted_test.go`（三种运行的 `task_deleted`、列表只有一条带标记、重跑已删除任务 404 且不启动、活任务照常 202；`ErrTaskArchived` / `ErrTaskNotFound` 映射为 404 + code；前端源码断言），`internal/app/task_deleted_test.go` 断言 `startTaskAsync` 的错误类型，`rundetail_test.go` 同步按钮条件。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。截图：`/workspace/tidebot-shots/2026-12-03-rerun-deleted-task-*-1024x655.png`（石墨 / 潮汐 / 午夜，zh-CN / en，无横向溢出、无页面错误）。
+
+**心得**：后端把「已删除」收紧后，前端仍按「有 task_id 就能重跑」画按钮，就成了必然失败的按钮；状态应随 DTO 一起下发，让界面在点击前就知道，而不是靠点击后的错误。服务层错误带类型，HTTP 层才能统一映射状态码和 code，否则每个 handler 只能各自猜字符串。
+
+**参考**：GitHub Actions 运行页对已删除工作流的历史运行隐藏「Re-run」只保留查看（产品行为借鉴，未读源码、不抄代码）。
+
+**后续想法**：
+- 已删除任务的运行仍可在检查器里加载「任务当前配置」，可改为说明「任务已删除，以下为删除前的配置」。
+- 运行列表可加「任务已删除」的筛选或在副行灰显任务名。
+- `plugins.rollback` 错误码、`skills versions` 子命令仍待做（上一轮遗留）。

@@ -169,10 +169,13 @@
   }
   // startFail: a run start refused because of its working folder (another run is
   // changing it, or the folder is missing / sensitive) says so in the reader's
-  // language, as the Run dialog does; anything else goes to fail.
+  // language, as the Run dialog does; so does a task that was deleted; anything else goes to fail.
   function startFail(e) {
     var pr = e && e.data && e.data.problem;
     if (pr && state.dict["rn.ws_" + pr + "_tip"] != null) { toast(T("rn.ws_" + pr + "_tip"), true); return; }
+    // the task was deleted (elsewhere, or after this page was drawn): say so in the reader's language
+    var code = e && e.status === 404 && e.data && e.data.code;
+    if (code === "task_deleted" || code === "not_found") { toast(T(code === "task_deleted" ? "err.task_deleted" : "err.task_not_found"), true); return; }
     fail(e);
   }
   // ---------- connection ----------
