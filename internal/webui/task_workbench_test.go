@@ -168,7 +168,7 @@ eval(grab("keepFocus") + "\n" + grab("taskRailTasksCached") + "\n" + grab("taskR
   console.log("task workspace navigation checks passed");
 })().catch(e => { console.error(e); process.exitCode=1; });
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("task workspace client: %v\n%s", err, out)
 	}
 }

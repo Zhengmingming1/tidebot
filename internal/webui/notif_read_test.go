@@ -140,7 +140,7 @@ var tick = function () { return new Promise(function (r) { setTimeout(r, 0); });
   if (state.notifSeen !== "2026-10-31T05:00:00Z") bad("storage moved back");
 })();
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("read mark: %v\n%s", err, out)
 	}
 }

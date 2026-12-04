@@ -128,7 +128,7 @@ if (runChangesHtml({ id: "r1", run_mode: "edit", status: "succeeded", file_chang
 var b = runChgBadge({ id: "r1", changes: { files: 2, add: 3, del: 0, undone_n: 1 } });
 if (b.indexOf('class="chg-badge partly"') < 0 || b.indexOf('runs.chg_partly_tip{&quot;n&quot;:&quot;1&quot;}') < 0) fail("badge partly", b);
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }

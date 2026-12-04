@@ -146,7 +146,7 @@ function tick() { return new Promise(function (r) { global.setImmediate(r); }); 
   console.log(bad.length ? bad.join("\n") : "OK");
 })();
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := nodeStdin(node, script).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "OK" {
 		t.Fatalf("prefetch checks failed: %v\n%s", err, out)
 	}

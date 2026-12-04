@@ -395,3 +395,11 @@ func TestEventsDesktop(t *testing.T) {
 	}
 	es.wait("busy", func(s evState) bool { return s.Busy == "1" })
 }
+
+// nodeStdin runs script under node from stdin: `node -e <script>` hits Windows' 32K
+// command-line limit once the cut of app.js grows ("The filename or extension is too long").
+func nodeStdin(node, script string) *exec.Cmd {
+	cmd := exec.Command(node)
+	cmd.Stdin = strings.NewReader(script)
+	return cmd
+}

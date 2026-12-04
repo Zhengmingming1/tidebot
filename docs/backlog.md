@@ -9396,3 +9396,9 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `StageSource` 对已安装扩展暂存新版本时就改写 `plugins.name` / `source`（如官方扩展暂存一个本地版本后不批准，卡片已改称「本地」、官方墙不再提示更新），可推迟到版本成为当前时再改，需给版本记来源。
 - 暂存后长期未审阅的版本文件可在启动时清理，或在存储页统计。
 - `plugins.test` / `plugins.install_official` / `plugins.ai.*` 的错误仍是无类型 500；`ShouldConsolidate` 仍无调用方。
+
+### 2026-12-04（续）：WebUI 的 node 测试改走标准输入，Windows CI 不再因 app.js 变大而失败（CI）
+
+- **问题**：上一条提交（e9684c6）推送后 Windows core 失败：`TestIntentPrefetch` 用 `node -e <脚本>` 把截下来的一大段 app.js 放进命令行，加了扩展卡片的函数后超过 Windows 32K 命令行上限（`fork/exec node.exe: The filename or extension is too long`）。Linux / macOS 没有这个上限，本机看不出来。另有 7 个测试用同样写法，迟早一样。
+- **改法**：新增 `nodeStdin`（与 `runNode` 一样从标准输入喂脚本），8 个测试的 `exec.Command(node, "-e", script)` 换成它；断言不变。
+- **心得**：凡是把生成内容塞进 argv 的测试都要按 Windows 的上限想；`runNode` 早就改走标准输入，但其它测试是各自写的，没跟上——同类调用应收敛到一个辅助函数。

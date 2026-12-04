@@ -148,7 +148,7 @@ if (skipErr({ message: "only an active scheduled task has runs to skip" }) !== "
 if (skipErr({ message: "other" }) !== "other") bad.push("other");
 console.log(JSON.stringify(bad));
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	out, err := nodeStdin(node, script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

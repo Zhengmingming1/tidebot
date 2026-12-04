@@ -151,7 +151,7 @@ function open(){skillImportModal(()=>done++);return ctx;}
   console.log("skill import preview checks passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("skill import client: %v\n%s", err, out)
 	}
 }

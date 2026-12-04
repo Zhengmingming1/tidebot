@@ -175,7 +175,7 @@ var b = runChgBadge({ id: "r1", changes: { files: 2, add: 3, del: 0, undone: tru
 if (b.indexOf('class="chg-badge undone"') < 0 || b.indexOf("runs.chg_undone_tip") < 0) fail("badge undone", b);
 if (runChgBadge({ id: "r1", changes: { files: 2, add: 3, del: 0 } }).indexOf("undone") >= 0) fail("badge", "");
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }

@@ -149,7 +149,7 @@ ub.disabled = true; ub.removeAttribute("aria-disabled");
 applyUndoCheck(card, r, { whole: "conflict", files: {} });
 if (ub.getAttribute("aria-disabled")) fail("already disabled button touched");
 `
-	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+	if out, err := nodeStdin(node, script).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
