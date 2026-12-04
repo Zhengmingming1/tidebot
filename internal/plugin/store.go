@@ -22,6 +22,15 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/secrets"
 )
 
+// Typed errors of the version pointer, so the RPC layer can answer 404 / 400 / 409 with
+// a code instead of a raw 500 string.
+var (
+	ErrPluginNotFound     = errors.New("plugin not found")
+	ErrVersionNotFound    = errors.New("plugin version not found")
+	ErrVersionNotOfPlugin = errors.New("version does not belong to plugin")
+	ErrVersionNotApproved = errors.New("permissions of this version are not approved")
+)
+
 // Store manages installed plugins.
 type Store struct {
 	DB      *sql.DB
@@ -48,7 +57,7 @@ func (s *Store) SetEnabled(ctx context.Context, pluginID string, enabled bool) e
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n == 0 {
-		return errors.New("plugin not found")
+		return ErrPluginNotFound
 	}
 	s.changed(ctx, pluginID)
 	return nil
@@ -214,8 +223,10 @@ func (s *Store) version(ctx context.Context, vid string) (*VersionInfo, error) {
 	var mj, ap string
 	err := s.DB.QueryRowContext(ctx, `SELECT id, version, content_hash, manifest_json, approved_permissions_json, dir, created_at FROM plugin_versions WHERE id=?`, vid).
 		Scan(&v.ID, &v.Version, &v.ContentHash, &mj, &ap, &v.Dir, &v.CreatedAt)
-	if err != nil {
-		return nil, errors.New("plugin version not found")
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrVersionNotFound
+	} else if err != nil {
+		return nil, err
 	}
 	v.Manifest = &Manifest{}
 	_ = json.Unmarshal([]byte(mj), v.Manifest)
@@ -250,19 +261,35 @@ func (s *Store) Approve(ctx context.Context, versionID string, approved []string
 // SetCurrent switches the current pointer (upgrade or rollback). A version whose
 // permissions were never approved cannot become current.
 func (s *Store) SetCurrent(ctx context.Context, pluginID, versionID string) error {
+	var exists int
+	if err := s.DB.QueryRowContext(ctx, `SELECT 1 FROM plugins WHERE id=?`, pluginID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return ErrPluginNotFound
+	} else if err != nil {
+		return err
+	}
 	v, err := s.version(ctx, versionID)
-	if err != nil || v.Manifest.ID != pluginID {
-		return errors.New("version does not belong to plugin")
+	if err != nil {
+		return err
+	}
+	if v.Manifest.ID != pluginID {
+		return ErrVersionNotOfPlugin
 	}
 	// A version must have been reviewed (Approve or Grant); declined/revoked items simply stay off.
 	if v.Approved == nil {
-		return errors.New("permissions of this version are not approved")
+		return ErrVersionNotApproved
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE plugins SET current_version_id=? WHERE id=?`, versionID, pluginID)
-	if err == nil {
-		s.changed(ctx, pluginID)
+	res, err := s.DB.ExecContext(ctx, `UPDATE plugins SET current_version_id=? WHERE id=?`, versionID, pluginID)
+	if err != nil {
+		return err
 	}
-	return err
+	// uninstalled between the check and the write: nothing switched, nothing to reconcile
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrPluginNotFound
+	}
+	s.changed(ctx, pluginID)
+	return nil
 }
 
 // Get returns a plugin with all versions.
@@ -270,8 +297,10 @@ func (s *Store) Get(ctx context.Context, pluginID string) (*Info, error) {
 	var in Info
 	var cur sql.NullString
 	var en int
-	if err := s.DB.QueryRowContext(ctx, `SELECT id, name, enabled, current_version_id, source FROM plugins WHERE id=?`, pluginID).Scan(&in.ID, &in.Name, &en, &cur, &in.Source); err != nil {
-		return nil, errors.New("plugin not found")
+	if err := s.DB.QueryRowContext(ctx, `SELECT id, name, enabled, current_version_id, source FROM plugins WHERE id=?`, pluginID).Scan(&in.ID, &in.Name, &en, &cur, &in.Source); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPluginNotFound
+	} else if err != nil {
+		return nil, err
 	}
 	in.Enabled = en == 1
 	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM plugin_versions WHERE plugin_id=? ORDER BY created_at`, pluginID)

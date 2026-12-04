@@ -9301,3 +9301,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 已删除任务的运行仍可在检查器里加载「任务当前配置」，可改为说明「任务已删除，以下为删除前的配置」。
 - 运行列表可加「任务已删除」的筛选或在副行灰显任务名。
 - `plugins.rollback` 错误码、`skills versions` 子命令仍待做（上一轮遗留）。
+
+## 2026-12-04：扩展回滚的错误码，未批准权限的版本不再给「回滚」按钮（BUG，错误映射 / 必败按钮）
+
+- **问题**（前两轮遗留的后续想法「`plugins.rollback` 的错误仍是无类型字符串」）：
+  - AI 迭代抽屉的版本列表对每个非当前版本都给「回滚到此版本」，包括权限从未批准的版本（迭代后拒绝安装、更新待审），点了必然失败，toast 是英文原文 `permissions of this version are not approved`，状态 500。
+  - `plugins.rollback` 的所有拒绝都是 500：不存在的版本和别的扩展的版本是同一句「version does not belong to plugin」；不存在 / 已卸载的扩展 id 不检查（版本恰好匹配时会对不存在的行写 0 行并报告变更）；缺 `id` / `version_id` 也走到存储层。
+  - `plugin.Store.version` / `Get` 把任何数据库错误都说成「not found」。
+- **改法**：`plugin` 新增 `ErrPluginNotFound` / `ErrVersionNotFound` / `ErrVersionNotOfPlugin` / `ErrVersionNotApproved`；`SetCurrent` 先查扩展存在，再查版本归属、批准状态，`UPDATE` 0 行（检查后被卸载）回 `ErrPluginNotFound` 且不触发 `OnChange`；`version` / `Get` 只在 `sql.ErrNoRows` 时说 not found，其它错误原样返回；`SetEnabled` 共用同一错误。RPC 新增 `pluginVerErr`：404 `not_found`、404 `version_not_found`、400 `version_mismatch`、409 `not_approved`，缺参数 400 `bad_request`。WebUI：未批准的版本「回滚」按钮禁用并在 tooltip 说明；回滚被拒时按 code 显示中英文案（`ai.rb_*`），扩展已被卸载时关闭抽屉并刷新列表，点击期间按钮禁用防重复提交。
+- **前后对比**：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| 抽屉里未批准版本的「回滚」 | 可点，500 英文 | 禁用，tooltip 说明 |
+| `plugins.rollback` 不存在的扩展 | 500「does not belong」 | 404 `not_found` |
+| 不存在的版本 | 500「does not belong」 | 404 `version_not_found` |
+| 别的扩展的版本 | 500 | 400 `version_mismatch` |
+| 未批准的版本 | 500 | 409 `not_approved` |
+| 缺 `id` / `version_id` | 500 | 400 `bad_request` |
+
+- **测试**：`internal/plugin/setcurrent_errors_test.go`（四种拒绝的类型、指针不动、不触发变更，`Get` / `SetEnabled` 未知 id），`internal/app/plugin_rollback_codes_test.go`（六种状态码 + code，被拒后指针不动，正常回滚仍生效），`internal/webui/plugin_rollback_ui_test.go`（前端源码断言），改前均失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。截图：`/workspace/tidebot-shots/2026-12-04-plugin-rollback-unapproved-*-1024x655.png`（石墨 / 潮汐 / 午夜，zh-CN / en，无横向溢出、无页面错误）。
+
+**心得**：同一个按钮列表里「能点但必败」的项，根源是 DTO 已经带了状态（`approved_permissions` 为 null）而界面没用；先看下发的数据能不能让按钮在点击前就知道结果，比把错误文案翻译好更重要。存储层把所有错误都说成「not found」会掩盖真正的数据库故障，sentinel 只该对应 `sql.ErrNoRows`。
+
+**参考**：Helm `helm rollback`（`pkg/action/rollback.go`）的 `prepareRollback` 在切换前先遍历历史确认目标 revision 存在，不存在时报「release has no N version」而不是继续执行（只借「先校验目标再切换」的思路，不抄代码）。
+
+**后续想法**：
+- `plugins.approve` / `plugins.enable` / `plugins.uninstall` / `plugins.config_set` 的错误同样是无类型 500，可按同一套 code 映射。
+- 版本列表可给未批准的版本加「待审」标记并直接打开审阅，而不只是禁用回滚。
+- `ShouldConsolidate` 排除已删除任务、`skills versions` 子命令仍待做。

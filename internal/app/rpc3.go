@@ -8,7 +8,26 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
 	"github.com/Zhengmingming1/tidebot/internal/ipc"
 	"github.com/Zhengmingming1/tidebot/internal/notify"
+	"github.com/Zhengmingming1/tidebot/internal/plugin"
 )
+
+// pluginVerErr maps plugins.rollback errors (before: all 500 with an English string,
+// and an uninstalled plugin id answered success): unknown plugin 404 not_found, unknown
+// version 404 version_not_found, another plugin's version 400 version_mismatch, a
+// version whose permissions were never approved 409 not_approved.
+func pluginVerErr(err error) error {
+	switch {
+	case errors.Is(err, plugin.ErrPluginNotFound):
+		return capError(404, "not_found", "plugin not found")
+	case errors.Is(err, plugin.ErrVersionNotFound):
+		return capError(404, "version_not_found", "plugin version not found")
+	case errors.Is(err, plugin.ErrVersionNotOfPlugin):
+		return capError(400, "version_mismatch", "this version belongs to another plugin")
+	case errors.Is(err, plugin.ErrVersionNotApproved):
+		return capError(409, "not_approved", "permissions of this version were never approved; approve it from the update review first")
+	}
+	return err
+}
 
 type rpcFunc = func(context.Context, json.RawMessage) (any, error)
 
@@ -179,10 +198,13 @@ func (a *App) extRPC() map[string]rpcFunc {
 				ID        string `json:"id"`
 				VersionID string `json:"version_id"`
 			}](raw)
+			if p.ID == "" || p.VersionID == "" {
+				return nil, capError(400, "bad_request", "id and version_id required")
+			}
 			// stop the running process only once the switch went in: a refused rollback
 			// (another plugin's or an unapproved version) leaves the plugin running
 			if err := a.Plugins.SetCurrent(ctx, p.ID, p.VersionID); err != nil {
-				return nil, err
+				return nil, pluginVerErr(err)
 			}
 			a.PluginHost.Stop(p.ID)
 			return nil, nil

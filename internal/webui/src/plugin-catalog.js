@@ -157,18 +157,25 @@
     });
     var box = $("#modal-root .modal"); if (box) box.classList.add("ap-modal", "ai-modal");
   }
+  // rbFail: a refused rollback (plugin uninstalled elsewhere, version gone, never
+  // approved) says why in the reader's language instead of a raw server string.
+  function rbFail(e) {
+    var code = e && e.data && e.data.code;
+    if (code && state.dict["ai.rb_" + code] != null) { toast(T("ai.rb_" + code), true); return; }
+    fail(e);
+  }
   function aiIterateDrawer(p) {
     openDrawer(function (dw) {
       var fill = function () {
         Promise.all([rpc("plugins.ai.messages", { id: p.id }), rpc("plugins.get", { id: p.id })]).then(function (r) {
           var msgs = r[0] || [], info = (r[1] || {}).plugin || {}, cur = info.current || {}, vers = (info.versions || []).slice().reverse();
           dw.innerHTML = '<div class="drawer-head"><span class="ap-logo br-ai sm">' + ic("sparkle") + '</span><div class="grow-col"><h2>' + esc(T("ai.iter_title", { n: plName(p) })) + '</h2><small class="muted">' + esc(T("ai.iter_sub")) + '</small></div><button type="button" class="icon-btn" data-drawer-close aria-label="' + esc(T("btn.close")) + '">' + ic("x") + "</button></div>" +
-            '<div class="drawer-body"><h4 class="sec">' + esc(T("ai.versions")) + '</h4><ul class="ai-vers">' + vers.map(function (v) { var isCur = v.id === cur.id; return '<li class="' + (isCur ? "cur" : "") + '"><strong>v' + esc(v.version) + "</strong>" + (isCur ? ' <span class="pill ok sm">' + esc(T("ai.current")) + "</span>" : "") + ' <span class="muted">' + esc(fmtTime(v.created_at)) + '</span><span class="grow"></span>' + (isCur ? "" : '<button class="btn sm" data-rb="' + esc(v.id) + '">' + ic("rollback", "sm") + esc(T("ai.rollback")) + "</button>") + "</li>"; }).join("") + "</ul>" +
+            '<div class="drawer-body"><h4 class="sec">' + esc(T("ai.versions")) + '</h4><ul class="ai-vers">' + vers.map(function (v) { var isCur = v.id === cur.id; return '<li class="' + (isCur ? "cur" : "") + '"><strong>v' + esc(v.version) + "</strong>" + (isCur ? ' <span class="pill ok sm">' + esc(T("ai.current")) + "</span>" : "") + ' <span class="muted">' + esc(fmtTime(v.created_at)) + '</span><span class="grow"></span>' + (isCur ? "" : v.approved_permissions == null ? '<button type="button" class="btn sm" disabled data-tip="' + esc(T("ai.rollback_unapproved")) + '" aria-label="' + esc(T("ai.rollback") + " · " + T("ai.rollback_unapproved")) + '">' + ic("rollback", "sm") + esc(T("ai.rollback")) + "</button>" : '<button type="button" class="btn sm" data-rb="' + esc(v.id) + '">' + ic("rollback", "sm") + esc(T("ai.rollback")) + "</button>") + "</li>"; }).join("") + "</ul>" +
             '<h4 class="sec">' + esc(T("ai.chat")) + '</h4><div class="ai-chat">' + (msgs.length ? msgs.map(function (m) { return '<div class="ai-msg ' + esc(m.role) + '"><div>' + esc(m.body) + '</div><small class="muted">' + (m.version ? "v" + esc(m.version) + " · " : "") + esc(fmtTime(m.created_at)) + "</small></div>"; }).join("") : '<p class="muted">' + esc(T("ai.chat_empty")) + "</p>") + "</div>" +
             '<div id="ai-iter-panel"></div><label class="field"><span>' + esc(T("ai.iter_ask")) + '</span><textarea id="ai-iter-msg" rows="3" maxlength="4000" placeholder="' + esc(T("ai.iter_ph")) + '"></textarea><small class="hint">' + esc(T("ai.no_secrets")) + "</small></label></div>" +
             '<div class="drawer-foot" id="ai-iter-foot"><span class="grow"></span><button type="button" class="btn primary" id="ai-iter-go">' + ic("sparkle", "sm") + esc(T("ai.iter_go")) + "</button></div>";
           $$("[data-drawer-close]", dw).forEach(function (b) { b.addEventListener("click", function () { closeDrawer(); refresh(); }); });
-          $$("[data-rb]", dw).forEach(function (b) { b.addEventListener("click", function () { rpc("plugins.rollback", { id: p.id, version_id: b.getAttribute("data-rb") }).then(function () { toast(T("ai.rolled_back")); fill(); }).catch(fail); }); });
+          $$("[data-rb]", dw).forEach(function (b) { b.addEventListener("click", function () { b.disabled = true; rpc("plugins.rollback", { id: p.id, version_id: b.getAttribute("data-rb") }).then(function () { toast(T("ai.rolled_back")); fill(); }).catch(function (err) { b.disabled = false; rbFail(err); if (err && err.data && err.data.code === "not_found") { closeDrawer(); refresh(); } else fill(); }); }); });
           $("#ai-iter-go", dw).addEventListener("click", function (e) {
             var m = $("#ai-iter-msg", dw).value.trim(); if (!m) return;
             e.currentTarget.disabled = true;
