@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
 	"github.com/Zhengmingming1/tidebot/internal/ipc"
@@ -11,11 +12,15 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/plugin"
 )
 
-// pluginVerErr maps plugins.rollback errors (before: all 500 with an English string,
-// and an uninstalled plugin id answered success): unknown plugin 404 not_found, unknown
-// version 404 version_not_found, another plugin's version 400 version_mismatch, a
-// version whose permissions were never approved 409 not_approved.
-func pluginVerErr(err error) error {
+// pluginErr maps the plugins.* store errors (before: all 500 with an English string):
+// unknown / uninstalled plugin 404 not_found, unknown version 404 version_not_found,
+// another plugin's version 400 version_mismatch, a version whose permissions were never
+// approved 409 not_approved, a staged-but-never-approved plugin 409 not_installed, a
+// permission or secret the manifest does not declare 400 bad_permission / bad_secret,
+// a refused config value 400 bad_config (message names the field). Anything else
+// (a database failure) stays a 500.
+func pluginErr(err error) error {
+	var ce *plugin.ConfigError
 	switch {
 	case errors.Is(err, plugin.ErrPluginNotFound):
 		return capError(404, "not_found", "plugin not found")
@@ -25,8 +30,24 @@ func pluginVerErr(err error) error {
 		return capError(400, "version_mismatch", "this version belongs to another plugin")
 	case errors.Is(err, plugin.ErrVersionNotApproved):
 		return capError(409, "not_approved", "permissions of this version were never approved; approve it from the update review first")
+	case errors.Is(err, plugin.ErrNotInstalled):
+		return capError(409, "not_installed", "no version of this plugin was approved yet; finish the install review first")
+	case errors.Is(err, plugin.ErrPermissionNotRequested):
+		return capError(400, "bad_permission", err.Error())
+	case errors.Is(err, plugin.ErrSecretNotDeclared):
+		return capError(400, "bad_secret", err.Error())
+	case errors.As(err, &ce):
+		return capError(400, "bad_config", ce.Msg)
 	}
 	return err
+}
+
+// needID refuses a plugin call without an id before it reaches the store.
+func needID(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return capError(400, "bad_request", "id required")
+	}
+	return nil
 }
 
 type rpcFunc = func(context.Context, json.RawMessage) (any, error)
@@ -128,9 +149,12 @@ func (a *App) extRPC() map[string]rpcFunc {
 		"plugins.list": func(ctx context.Context, _ json.RawMessage) (any, error) { return a.Plugins.List(ctx) },
 		"plugins.get": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			in, err := a.Plugins.Get(ctx, p.ID)
 			if err != nil {
-				return nil, err
+				return nil, pluginErr(err)
 			}
 			return map[string]any{"plugin": in, "running": a.PluginHost.Running(p.ID), "breaker_open": a.PluginHost.BreakerOpen(p.ID)}, nil
 		},
@@ -160,9 +184,12 @@ func (a *App) extRPC() map[string]rpcFunc {
 				VersionID   string   `json:"version_id"`
 				Permissions []string `json:"permissions"`
 			}](raw)
+			if strings.TrimSpace(p.VersionID) == "" {
+				return nil, capError(400, "bad_request", "version_id required")
+			}
 			// Consent is per item: anything not listed is declined and stays off.
 			if err := a.Plugins.Grant(ctx, p.VersionID, p.Permissions); err != nil {
-				return nil, err
+				return nil, pluginErr(err)
 			}
 			return map[string]bool{"ok": true}, nil
 		},
@@ -172,23 +199,36 @@ func (a *App) extRPC() map[string]rpcFunc {
 				Permission string `json:"permission"`
 				Granted    bool   `json:"granted"`
 			}](raw)
-			if err := a.Plugins.SetPermission(ctx, p.ID, p.Permission, p.Granted); err != nil {
+			if err := needID(p.ID); err != nil {
 				return nil, err
+			}
+			if err := a.Plugins.SetPermission(ctx, p.ID, p.Permission, p.Granted); err != nil {
+				return nil, pluginErr(err)
 			}
 			a.PluginHost.Stop(p.ID) // restart with the new grant set on next use
 			return map[string]bool{"ok": true}, nil
 		},
 		"plugins.config_get": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)
-			return a.Plugins.GetConfig(ctx, p.ID)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
+			cv, err := a.Plugins.GetConfig(ctx, p.ID)
+			if err != nil {
+				return nil, pluginErr(err)
+			}
+			return cv, nil
 		},
 		"plugins.config_set": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct {
 				ID     string         `json:"id"`
 				Values map[string]any `json:"values"`
 			}](raw)
-			if err := a.Plugins.SetConfig(ctx, p.ID, p.Values); err != nil {
+			if err := needID(p.ID); err != nil {
 				return nil, err
+			}
+			if err := a.Plugins.SetConfig(ctx, p.ID, p.Values); err != nil {
+				return nil, pluginErr(err)
 			}
 			a.PluginHost.Stop(p.ID)
 			return map[string]bool{"ok": true}, nil
@@ -204,7 +244,7 @@ func (a *App) extRPC() map[string]rpcFunc {
 			// stop the running process only once the switch went in: a refused rollback
 			// (another plugin's or an unapproved version) leaves the plugin running
 			if err := a.Plugins.SetCurrent(ctx, p.ID, p.VersionID); err != nil {
-				return nil, pluginVerErr(err)
+				return nil, pluginErr(err)
 			}
 			a.PluginHost.Stop(p.ID)
 			return nil, nil
@@ -214,17 +254,23 @@ func (a *App) extRPC() map[string]rpcFunc {
 				ID      string `json:"id"`
 				Enabled bool   `json:"enabled"`
 			}](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			if !p.Enabled {
 				a.PluginHost.Stop(p.ID)
 			}
-			return nil, a.Plugins.SetEnabled(ctx, p.ID, p.Enabled)
+			return nil, pluginErr(a.Plugins.SetEnabled(ctx, p.ID, p.Enabled))
 		},
 		"plugins.uninstall": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct {
 				ID       string `json:"id"`
 				KeepData bool   `json:"keep_data"`
 			}](raw)
-			return nil, a.Plugins.Uninstall(ctx, p.ID, p.KeepData)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
+			return nil, pluginErr(a.Plugins.Uninstall(ctx, p.ID, p.KeepData))
 		},
 		"plugins.set_secret": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct {
@@ -232,7 +278,10 @@ func (a *App) extRPC() map[string]rpcFunc {
 				Name  string `json:"name"`
 				Value string `json:"value"`
 			}](raw)
-			return nil, a.Plugins.SetSecret(ctx, p.ID, p.Name, p.Value)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
+			return nil, pluginErr(a.Plugins.SetSecret(ctx, p.ID, p.Name, p.Value))
 		},
 		"plugins.reset_breaker": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)

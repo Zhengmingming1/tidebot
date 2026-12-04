@@ -25,7 +25,7 @@
             var m = ver.manifest || {};
             if (m.config_schema && m.config_schema.properties) pluginConfigModal({ id: id, name: m.name, source: "official" }, id === "daily-digest" ? function () { applyPack(id); } : refresh);
             else refresh();
-          }).catch(function (err) { e.target.disabled = false; fail(err); });
+          }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
         });
       });
     }).catch(fail);
@@ -175,7 +175,7 @@
             '<div id="ai-iter-panel"></div><label class="field"><span>' + esc(T("ai.iter_ask")) + '</span><textarea id="ai-iter-msg" rows="3" maxlength="4000" placeholder="' + esc(T("ai.iter_ph")) + '"></textarea><small class="hint">' + esc(T("ai.no_secrets")) + "</small></label></div>" +
             '<div class="drawer-foot" id="ai-iter-foot"><span class="grow"></span><button type="button" class="btn primary" id="ai-iter-go">' + ic("sparkle", "sm") + esc(T("ai.iter_go")) + "</button></div>";
           $$("[data-drawer-close]", dw).forEach(function (b) { b.addEventListener("click", function () { closeDrawer(); refresh(); }); });
-          $$("[data-rb]", dw).forEach(function (b) { b.addEventListener("click", function () { b.disabled = true; rpc("plugins.rollback", { id: p.id, version_id: b.getAttribute("data-rb") }).then(function () { toast(T("ai.rolled_back")); fill(); }).catch(function (err) { b.disabled = false; rbFail(err); if (err && err.data && err.data.code === "not_found") { closeDrawer(); refresh(); } else fill(); }); }); });
+          $$("[data-rb]", dw).forEach(function (b) { b.addEventListener("click", function () { b.disabled = true; rpc("plugins.rollback", { id: p.id, version_id: b.getAttribute("data-rb") }).then(function () { toast(T("ai.rolled_back")); fill(); }).catch(function (err) { b.disabled = false; rbFail(err); if (err && err.data && err.data.code === "not_found") { closeDrawer(); plRedraw(); } else fill(); }); }); });
           $("#ai-iter-go", dw).addEventListener("click", function (e) {
             var m = $("#ai-iter-msg", dw).value.trim(); if (!m) return;
             e.currentTarget.disabled = true;
@@ -289,7 +289,8 @@
       $$("[data-pl-uninstall]").forEach(function (b) { b.addEventListener("click", function () {
         var pid = b.getAttribute("data-pl-uninstall");
         confirmDialog({ title: T("pl.uninstall_title"), body: T("pl.uninstall_confirm"), ok: T("pl.uninstall"), danger: true, typeName: pid }).then(function (y) {
-          if (y) rpc("plugins.uninstall", { id: pid }).then(refresh).catch(fail);
+          // already uninstalled elsewhere: what was asked for is done, so say so and redraw
+          if (y) rpc("plugins.uninstall", { id: pid }).then(refresh).catch(function (e) { if (plGone(e)) { toast(T("pl.uninstalled_already")); plRedraw(); } else plFail(e); });
         });
       }); });
       $$("[data-trg-del]").forEach(function (b) { b.addEventListener("click", function () {
@@ -309,10 +310,10 @@
       $$("[data-pl-pack]").forEach(function (b) { b.addEventListener("click", function () { applyPack(b.getAttribute("data-pl-pack")); }); });
       $$("[data-pl-ai]").forEach(function (b) { b.addEventListener("click", function () { aiIterateDrawer(byId[b.getAttribute("data-pl-ai")]); }); });
       $$("[data-pl-cfg]").forEach(function (b) { b.addEventListener("click", function () { var pp = byId[b.getAttribute("data-pl-cfg")]; pluginConfigModal(pp, pp.id === "daily-digest" ? refresh : null); }); });
-      $$("[data-pl-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"); rpc("plugins.enable", { id: b.getAttribute("data-pl-en"), enabled: on }).then(function () { toast(T(on ? "pl.enabled_on" : "pl.enabled_off")); refresh(); }).catch(fail); }); });
+      $$("[data-pl-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"); b.disabled = true; rpc("plugins.enable", { id: b.getAttribute("data-pl-en"), enabled: on }).then(function () { toast(T(on ? "pl.enabled_on" : "pl.enabled_off")); refresh(); }).catch(function (e) { b.disabled = false; plFail(e); }); }); });
       $$("[data-perm-t]").forEach(function (b) { b.addEventListener("click", function () {
         var pid = b.getAttribute("data-perm-t"), perm = b.getAttribute("data-perm-v"), on = !!b.getAttribute("data-on");
-        var go = function () { rpc("plugins.permission", { id: pid, permission: perm, granted: !on }).then(function () { toast(T(on ? "perm.revoked" : "perm.granted")); refresh(); }).catch(fail); };
+        var go = function () { rpc("plugins.permission", { id: pid, permission: perm, granted: !on }).then(function () { toast(T(on ? "perm.revoked" : "perm.granted")); refresh(); }).catch(plFail); };
         if (on) confirmDialog({ title: T("perm.revoke_title"), body: T("perm.revoke_body", { p: perm }), ok: T("perm.revoke"), danger: true }).then(function (y) { if (y) go(); }); else go();
       }); });
       $$("[data-trg-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"); rpc("triggers.enable", { id: b.getAttribute("data-trg-en"), enabled: on }).then(function () { toast(T(on ? "tr.on" : "tr.off")); refresh(); }).catch(fail); }); });

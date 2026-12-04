@@ -29,7 +29,31 @@ var (
 	ErrVersionNotFound    = errors.New("plugin version not found")
 	ErrVersionNotOfPlugin = errors.New("version does not belong to plugin")
 	ErrVersionNotApproved = errors.New("permissions of this version are not approved")
+	// ErrNotInstalled: the plugin row exists (a version was staged) but no version was
+	// ever approved, so there is no current version to configure.
+	ErrNotInstalled           = errors.New("plugin not installed")
+	ErrPermissionNotRequested = errors.New("the plugin does not request this permission")
+	ErrSecretNotDeclared      = errors.New("secret not declared in plugin.yaml")
 )
+
+// ConfigError is a refused configuration value (missing required field, wrong type…);
+// the message names the field and is shown to the owner as is.
+type ConfigError struct{ Msg string }
+
+func (e *ConfigError) Error() string { return e.Msg }
+
+// installed returns the plugin with its current version, or ErrPluginNotFound /
+// ErrNotInstalled; a database failure is returned as is, not called "not installed".
+func (s *Store) installed(ctx context.Context, pluginID string) (*Info, error) {
+	in, err := s.Get(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Current == nil {
+		return nil, ErrNotInstalled
+	}
+	return in, nil
+}
 
 // Store manages installed plugins.
 type Store struct {
@@ -353,16 +377,16 @@ func (s *Store) List(ctx context.Context) ([]Info, error) {
 
 // SetSecret stores a declared secret for the plugin.
 func (s *Store) SetSecret(ctx context.Context, pluginID, name, value string) error {
-	in, err := s.Get(ctx, pluginID)
-	if err != nil || in.Current == nil {
-		return errors.New("plugin not installed")
+	in, err := s.installed(ctx, pluginID)
+	if err != nil {
+		return err
 	}
 	ok := false
 	for _, d := range in.Current.Manifest.Permissions.Secrets {
 		ok = ok || d == name
 	}
 	if !ok {
-		return errors.New("secret not declared in plugin.yaml")
+		return ErrSecretNotDeclared
 	}
 	return s.Secrets.Set(secretKey(pluginID, name), value)
 }

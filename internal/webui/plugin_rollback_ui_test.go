@@ -13,7 +13,7 @@ func TestPluginRollbackUI(t *testing.T) {
 	for _, want := range []string{
 		`v.approved_permissions == null ? '<button type="button" class="btn sm" disabled data-tip="' + esc(T("ai.rollback_unapproved"))`,
 		`state.dict["ai.rb_" + code] != null`,
-		`err.data.code === "not_found") { closeDrawer(); refresh(); } else fill();`,
+		`err.data.code === "not_found") { closeDrawer(); plRedraw(); } else fill();`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js lost %q", want)

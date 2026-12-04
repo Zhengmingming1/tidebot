@@ -262,9 +262,9 @@ type ConfigView struct {
 
 // GetConfig returns the form for the current version. Secret values are never included.
 func (s *Store) GetConfig(ctx context.Context, pluginID string) (*ConfigView, error) {
-	in, err := s.Get(ctx, pluginID)
-	if err != nil || in.Current == nil {
-		return nil, errors.New("plugin not installed")
+	in, err := s.installed(ctx, pluginID)
+	if err != nil {
+		return nil, err
 	}
 	fields, err := ParseSchema(in.Current.Manifest.ConfigSchema)
 	if err != nil {
@@ -291,9 +291,9 @@ func (s *Store) GetConfig(ctx context.Context, pluginID string) (*ConfigView, er
 
 // SetConfig validates and stores values; write-only values go to the secret store.
 func (s *Store) SetConfig(ctx context.Context, pluginID string, values map[string]any) error {
-	in, err := s.Get(ctx, pluginID)
-	if err != nil || in.Current == nil {
-		return errors.New("plugin not installed")
+	in, err := s.installed(ctx, pluginID)
+	if err != nil {
+		return err
 	}
 	fields, err := ParseSchema(in.Current.Manifest.ConfigSchema)
 	if err != nil {
@@ -301,13 +301,13 @@ func (s *Store) SetConfig(ctx context.Context, pluginID string, values map[strin
 	}
 	plain, secrets, err := ValidateConfig(fields, values)
 	if err != nil {
-		return err
+		return &ConfigError{Msg: err.Error()}
 	}
 	for _, f := range fields {
 		if f.WriteOnly && f.Required {
 			if _, now := secrets[f.Key]; !now {
 				if x, e := s.Secrets.Get(secretKey(pluginID, cfgSecretName(f.Key))); e != nil || x == "" {
-					return fmt.Errorf("%s is required", label(f))
+					return &ConfigError{Msg: fmt.Sprintf("%s is required", label(f))}
 				}
 			}
 		}
@@ -319,11 +319,18 @@ func (s *Store) SetConfig(ctx context.Context, pluginID string, values map[strin
 		}
 	}
 	b, _ := json.Marshal(plain)
-	_, err = s.DB.ExecContext(ctx, `UPDATE plugins SET config_json=? WHERE id=?`, string(b), pluginID)
-	if err == nil {
-		s.changed(ctx, pluginID)
+	res, err := s.DB.ExecContext(ctx, `UPDATE plugins SET config_json=? WHERE id=?`, string(b), pluginID)
+	if err != nil {
+		return err
 	}
-	return err
+	// uninstalled between the check and the write: nothing saved, nothing to reconcile
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrPluginNotFound
+	}
+	s.changed(ctx, pluginID)
+	return nil
 }
 
 // ActivationConfig is what the plugin process receives: plain values plus write-only secrets.
@@ -356,7 +363,7 @@ func (s *Store) Grant(ctx context.Context, versionID string, granted []string) e
 		return err
 	}
 	if extra := NewPermissions(v.Requested, granted); len(extra) > 0 {
-		return fmt.Errorf("not requested by the plugin: %s", strings.Join(extra, ", "))
+		return fmt.Errorf("%w: %s", ErrPermissionNotRequested, strings.Join(extra, ", "))
 	}
 	return s.setApproved(ctx, v, granted, true)
 }
@@ -382,13 +389,13 @@ func (s *Store) setApproved(ctx context.Context, v *VersionInfo, list []string, 
 
 // SetPermission grants or revokes one permission on the current version.
 func (s *Store) SetPermission(ctx context.Context, pluginID, perm string, on bool) error {
-	in, err := s.Get(ctx, pluginID)
-	if err != nil || in.Current == nil {
-		return errors.New("plugin not installed")
+	in, err := s.installed(ctx, pluginID)
+	if err != nil {
+		return err
 	}
 	v := in.Current
 	if !inList(v.Requested, perm) {
-		return errors.New("the plugin does not request this permission")
+		return ErrPermissionNotRequested
 	}
 	next := []string{}
 	for _, p := range v.Approved {

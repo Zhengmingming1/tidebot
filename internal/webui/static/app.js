@@ -5806,7 +5806,7 @@ $$("[data-close]",foot).forEach(function(b){b.addEventListener("click",close);})
 $("#pl-ok",foot).addEventListener("click",function(e){
 e.target.disabled=true;
 var granted=$$("[data-perm]",prev).filter(function(c){return c.checked;}).map(function(c){return c.value;});
-rpc("plugins.approve",{version_id:ver.id,permissions:granted}).then(function(){close();toast(T("pl.installed_ok",{n:m.name||m.id}));refresh();}).catch(function(err){e.target.disabled=false;fail(err);});
+rpc("plugins.approve",{version_id:ver.id,permissions:granted}).then(function(){close();toast(T("pl.installed_ok",{n:m.name||m.id}));refresh();}).catch(function(err){if(plGone(err))close();else e.target.disabled=false;plFail(err);});
 });
 }).catch(function(e){prev.innerHTML='<p class="notice bad">'+ic("x","sm")+esc(e.message)+"</p>";});
 });
@@ -6147,7 +6147,11 @@ var testable=PL_TESTABLE[p.id]&&p.source==="official";
 modal('<div class="card-head"><span class="ico">'+ic("settings")+"</span><h2>"+esc(T("cfg.title",{n:plName(p)}))+'</h2></div><form id="pcf" novalidate>'+(state.dict["of."+p.id+".cfg"]?'<p class="hint">'+esc(T("of."+p.id+".cfg"))+"</p>":"")+schemaForm(cv.fields||[],cv.values||{},cv.secrets_set||{},p.id)+'<p class="notice bad hidden" id="pcf-err"></p><p class="notice ok hidden" id="pcf-ok"></p><div class="actions">'+(testable?'<button type="button" class="btn" id="pcf-test">'+ic("send","sm")+esc(T("of.test_send"))+'</button><span class="grow"></span>':"")+'<button type="button" class="btn ghost" data-close>'+esc(T("btn.cancel"))+'</button><button class="btn primary">'+esc(T("btn.save"))+"</button></div></form>",function(root,close){
 var f=$("#pcf",root),err=$("#pcf-err",root),okm=$("#pcf-ok",root);
 if(p.source==="official")wirePluginAutofill(f,p.id,cv.fields||[]);
-var showErr=function(e){okm.classList.add("hidden");err.textContent=e.message;err.classList.remove("hidden");};
+var showErr=function(e){
+if(plGone(e)){close();plFail(e);return;}
+var code=e&&e.data&&e.data.code;
+okm.classList.add("hidden");err.textContent=code&&state.dict["pl.err_"+code]!=null?T("pl.err_"+code):e.message;err.classList.remove("hidden");
+};
 f.addEventListener("submit",function(e){
 e.preventDefault();
 if(!f.reportValidity())return;
@@ -6162,6 +6166,13 @@ rpc("plugins.config_set",{id:p.id,values:readSchemaForm(f,cv.fields||[])}).then(
 }).catch(fail);
 }
 function plName(p){return(p&&p.source==="official"&&state.dict["of."+p.id+".n"])?T("of."+p.id+".n"):(p.name||p.id);}
+function plGone(e){var c=e&&e.status===404&&e.data&&e.data.code;return c==="not_found"||c==="version_not_found";}
+function plRedraw(){swrClear();refresh();}
+function plFail(e){
+var code=e&&e.data&&e.data.code;
+if(code&&state.dict["pl.err_"+code]!=null){toast(T("pl.err_"+code),true);if(plGone(e))plRedraw();return;}
+fail(e);
+}
 var OF_BRAND={"rss-feed":"br-rss","web-monitor":"br-web",wecom:"br-wecom",dingtalk:"br-ding",email:"br-mail","daily-digest":"br-digest"};
 var catView={cat:"all"};
 function catalogWall(cat){
@@ -6188,7 +6199,7 @@ close();toast(T("pl.installed_ok",{n:T("of."+id+".n")}));
 var m=ver.manifest||{};
 if(m.config_schema&&m.config_schema.properties)pluginConfigModal({id:id,name:m.name,source:"official"},id==="daily-digest"?function(){applyPack(id);}:refresh);
 else refresh();
-}).catch(function(err){e.target.disabled=false;fail(err);});
+}).catch(function(err){if(plGone(err))close();else e.target.disabled=false;plFail(err);});
 });
 });
 }).catch(fail);
@@ -6333,7 +6344,7 @@ dw.innerHTML='<div class="drawer-head"><span class="ap-logo br-ai sm">'+ic("spar
 '<div id="ai-iter-panel"></div><label class="field"><span>'+esc(T("ai.iter_ask"))+'</span><textarea id="ai-iter-msg" rows="3" maxlength="4000" placeholder="'+esc(T("ai.iter_ph"))+'"></textarea><small class="hint">'+esc(T("ai.no_secrets"))+"</small></label></div>"+
 '<div class="drawer-foot" id="ai-iter-foot"><span class="grow"></span><button type="button" class="btn primary" id="ai-iter-go">'+ic("sparkle","sm")+esc(T("ai.iter_go"))+"</button></div>";
 $$("[data-drawer-close]",dw).forEach(function(b){b.addEventListener("click",function(){closeDrawer();refresh();});});
-$$("[data-rb]",dw).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;rpc("plugins.rollback",{id:p.id,version_id:b.getAttribute("data-rb")}).then(function(){toast(T("ai.rolled_back"));fill();}).catch(function(err){b.disabled=false;rbFail(err);if(err&&err.data&&err.data.code==="not_found"){closeDrawer();refresh();}else fill();});});});
+$$("[data-rb]",dw).forEach(function(b){b.addEventListener("click",function(){b.disabled=true;rpc("plugins.rollback",{id:p.id,version_id:b.getAttribute("data-rb")}).then(function(){toast(T("ai.rolled_back"));fill();}).catch(function(err){b.disabled=false;rbFail(err);if(err&&err.data&&err.data.code==="not_found"){closeDrawer();plRedraw();}else fill();});});});
 $("#ai-iter-go",dw).addEventListener("click",function(e){
 var m=$("#ai-iter-msg",dw).value.trim();if(!m)return;
 e.currentTarget.disabled=true;
@@ -6436,7 +6447,7 @@ mount(capTabs("plugins")+'<div class="page-head"><div><h1>'+esc(T("nav.plugins")
 $$("[data-pl-uninstall]").forEach(function(b){b.addEventListener("click",function(){
 var pid=b.getAttribute("data-pl-uninstall");
 confirmDialog({title:T("pl.uninstall_title"),body:T("pl.uninstall_confirm"),ok:T("pl.uninstall"),danger:true,typeName:pid}).then(function(y){
-if(y)rpc("plugins.uninstall",{id:pid}).then(refresh).catch(fail);
+if(y)rpc("plugins.uninstall",{id:pid}).then(refresh).catch(function(e){if(plGone(e)){toast(T("pl.uninstalled_already"));plRedraw();}else plFail(e);});
 });
 });});
 $$("[data-trg-del]").forEach(function(b){b.addEventListener("click",function(){
@@ -6456,10 +6467,10 @@ $$("[data-of]").forEach(function(t){var e=cat.filter(function(c){return c.id===t
 $$("[data-pl-pack]").forEach(function(b){b.addEventListener("click",function(){applyPack(b.getAttribute("data-pl-pack"));});});
 $$("[data-pl-ai]").forEach(function(b){b.addEventListener("click",function(){aiIterateDrawer(byId[b.getAttribute("data-pl-ai")]);});});
 $$("[data-pl-cfg]").forEach(function(b){b.addEventListener("click",function(){var pp=byId[b.getAttribute("data-pl-cfg")];pluginConfigModal(pp,pp.id==="daily-digest"?refresh:null);});});
-$$("[data-pl-en]").forEach(function(b){b.addEventListener("click",function(){var on=!b.classList.contains("on");rpc("plugins.enable",{id:b.getAttribute("data-pl-en"),enabled:on}).then(function(){toast(T(on?"pl.enabled_on":"pl.enabled_off"));refresh();}).catch(fail);});});
+$$("[data-pl-en]").forEach(function(b){b.addEventListener("click",function(){var on=!b.classList.contains("on");b.disabled=true;rpc("plugins.enable",{id:b.getAttribute("data-pl-en"),enabled:on}).then(function(){toast(T(on?"pl.enabled_on":"pl.enabled_off"));refresh();}).catch(function(e){b.disabled=false;plFail(e);});});});
 $$("[data-perm-t]").forEach(function(b){b.addEventListener("click",function(){
 var pid=b.getAttribute("data-perm-t"),perm=b.getAttribute("data-perm-v"),on=!!b.getAttribute("data-on");
-var go=function(){rpc("plugins.permission",{id:pid,permission:perm,granted:!on}).then(function(){toast(T(on?"perm.revoked":"perm.granted"));refresh();}).catch(fail);};
+var go=function(){rpc("plugins.permission",{id:pid,permission:perm,granted:!on}).then(function(){toast(T(on?"perm.revoked":"perm.granted"));refresh();}).catch(plFail);};
 if(on)confirmDialog({title:T("perm.revoke_title"),body:T("perm.revoke_body",{p:perm}),ok:T("perm.revoke"),danger:true}).then(function(y){if(y)go();});else go();
 });});
 $$("[data-trg-en]").forEach(function(b){b.addEventListener("click",function(){var on=!b.classList.contains("on");rpc("triggers.enable",{id:b.getAttribute("data-trg-en"),enabled:on}).then(function(){toast(T(on?"tr.on":"tr.off"));refresh();}).catch(fail);});});

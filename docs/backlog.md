@@ -9330,3 +9330,40 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `plugins.approve` / `plugins.enable` / `plugins.uninstall` / `plugins.config_set` 的错误同样是无类型 500，可按同一套 code 映射。
 - 版本列表可给未批准的版本加「待审」标记并直接打开审阅，而不只是禁用回滚。
 - `ShouldConsolidate` 排除已删除任务、`skills versions` 子命令仍待做。
+
+## 2026-12-04（续）：扩展的启用 / 卸载 / 配置 / 权限 / 密钥 / 审阅调用的错误码；在别处卸载后页面不再停留旧卡片（BUG，错误映射 / 界面不一致）
+
+- **问题**：上一轮遗留。`plugins.get` / `enable` / `uninstall` / `config_get` / `config_set` / `permission` / `set_secret` / `approve` 的所有拒绝都是 500 加英文原文：
+  - 在别的窗口卸载扩展后，在旧页面拨启用开关、改权限、保存配置、再点卸载，toast 是 `plugin not found` / `plugin not installed`（500），卡片还留在列表里。
+  - 只暂存未批准的扩展（安装审阅中途关掉）和不存在的扩展是同一句「plugin not installed」；数据库故障也被说成「not installed」。
+  - 审阅时勾了清单没申请的权限 / 版本已不存在、权限开关碰到没申请的权限、未声明的密钥、配置值不合法都是 500；缺 `id` / `version_id` 直接进存储层。
+  - 配置写入时扩展恰好被卸载（`UPDATE` 0 行）照样回成功。
+  - 另外发现：写请求被拒时不清页面缓存，紧跟着的软刷新（`refresh()` = `route(true)`）3 秒内直接用缓存，所以上一轮「回滚时扩展已卸载 → 关闭抽屉并刷新」其实看不到卡片消失。
+- **改法**：
+  - `plugin`：新增 `ErrNotInstalled`、`ErrPermissionNotRequested`、`ErrSecretNotDeclared`、`ConfigError`（消息原样保留字段名）；`installed()` 统一「存在且有当前版本」，`GetConfig` / `SetConfig` / `SetPermission` / `SetSecret` 走它，数据库错误原样返回；`Grant` 多出的权限用 `%w` 包 `ErrPermissionNotRequested`；`SetConfig` 写入 0 行回 `ErrPluginNotFound` 且不触发 `OnChange`。
+  - RPC：`pluginVerErr` 扩为 `pluginErr`：404 `not_found` / `version_not_found`、409 `not_installed`、400 `bad_permission` / `bad_secret` / `bad_config`（以及原有的 `version_mismatch` / `not_approved`），其它仍 500；上述 8 个方法缺 `id`（`approve` 缺 `version_id`）回 400 `bad_request`。
+  - WebUI：`plFail` 按 code 显示中英文案（`pl.err_*`），扩展 / 版本已不存在时 `plRedraw()`（`swrClear()` + `refresh()`）让卡片立即消失；再次卸载已卸载的扩展算完成（「这个扩展已在别处卸载」）；安装审阅框遇到版本已不存在时关闭；配置框按 code 显示文案、扩展已卸载时关闭；启用开关点击期间禁用，防重复提交；回滚抽屉的「扩展已卸载」同样清缓存再刷新。
+- **前后对比**：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| 别处卸载后拨启用开关 | 500 `plugin not found`，卡片仍在 | 404，「这个扩展已被卸载（可能是在别的窗口里）」，卡片随刷新消失（2 s 时 0 张） |
+| 再次卸载已卸载的扩展 | 500 英文 | 「这个扩展已在别处卸载」，列表刷新 |
+| `config_get` / `config_set` / `permission` / `set_secret` 未知 id | 500 `plugin not installed` | 404 `not_found` |
+| 同上，暂存未批准的扩展 | 500 同一句 | 409 `not_installed` |
+| `approve` 未申请的权限 / 不存在的版本 / 缺 `version_id` | 500 / 500 / 500 | 400 `bad_permission` / 404 `version_not_found` / 400 `bad_request` |
+| 配置值不合法 | 500（消息原文） | 400 `bad_config`（消息原文） |
+| 数据库故障 | 说成「not installed」 | 原样 500 |
+| 失败后软刷新 | 3 s 内读缓存，旧卡片不消失（截图实测 2 s 后仍 1 张） | 清缓存后重读，0 张 |
+
+- **测试**：`internal/plugin/call_errors_test.go`（未知 / 未批准 / 未申请权限 / 未声明密钥 / 关库后不报 not installed），`internal/app/plugin_call_codes_test.go`（8 个方法的 400 / 404 / 409 及 code、`bad_config` 保留消息、二次卸载 404），`internal/webui/plugin_call_errors_ui_test.go`（前端源码断言 + 两种语言的 5 个键），改前 app 测试失败（`not requested by the plugin` 非 400）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。截图：`/workspace/tidebot-shots/2026-12-04-plugin-gone-*-1024x655.png`（石墨 / 潮汐 zh-CN、午夜 en；无横向溢出、无页面错误，卡片已消失）。
+
+**心得**：错误码映射之后还要看「失败后的界面」：前端缓存只在写成功时失效，失败的写如果意味着服务端状态已变（资源被删），必须自己清缓存，否则「刷新」只是重画旧数据。截图脚本数卡片个数比肉眼看 toast 更早发现了这一点。
+
+**参考**：Kubernetes `staging/src/k8s.io/apimachinery/pkg/api/errors/errors.go` 用带原因的 `StatusError`（`NewNotFound` / `NewConflict` / `NewBadRequest`）把存储层错误分类成状态码，调用方用 `IsNotFound` 判断而不比字符串（只借思路，不抄代码）。
+
+**后续想法**：
+- `plugins.stage` 只暂存就写入 `plugins` 行，审阅框关掉后留下没有当前版本的「扩展」，可在列表里标「待审」或在过期时清掉。
+- `plugins.test` / `plugins.install_official` / `plugins.ai.*` 的错误仍是无类型 500。
+- 「写失败且资源已不存在」时清缓存可下沉到 `api()`：对 404 `not_found` 的写统一 `swrClear()`。
+- `ShouldConsolidate` 没有调用方（死代码），可删或接入定时检查并排除已删除任务。

@@ -17,7 +17,7 @@
           $("#pl-ok", foot).addEventListener("click", function (e) {
             e.target.disabled = true;
             var granted = $$("[data-perm]", prev).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-            rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () { close(); toast(T("pl.installed_ok", { n: m.name || m.id })); refresh(); }).catch(function (err) { e.target.disabled = false; fail(err); });
+            rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () { close(); toast(T("pl.installed_ok", { n: m.name || m.id })); refresh(); }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
           });
         }).catch(function (e) { prev.innerHTML = '<p class="notice bad">' + ic("x", "sm") + esc(e.message) + "</p>"; });
       });
@@ -376,7 +376,11 @@
       modal('<div class="card-head"><span class="ico">' + ic("settings") + "</span><h2>" + esc(T("cfg.title", { n: plName(p) })) + '</h2></div><form id="pcf" novalidate>' + (state.dict["of." + p.id + ".cfg"] ? '<p class="hint">' + esc(T("of." + p.id + ".cfg")) + "</p>" : "") + schemaForm(cv.fields || [], cv.values || {}, cv.secrets_set || {}, p.id) + '<p class="notice bad hidden" id="pcf-err"></p><p class="notice ok hidden" id="pcf-ok"></p><div class="actions">' + (testable ? '<button type="button" class="btn" id="pcf-test">' + ic("send", "sm") + esc(T("of.test_send")) + '</button><span class="grow"></span>' : "") + '<button type="button" class="btn ghost" data-close>' + esc(T("btn.cancel")) + '</button><button class="btn primary">' + esc(T("btn.save")) + "</button></div></form>", function (root, close) {
         var f = $("#pcf", root), err = $("#pcf-err", root), okm = $("#pcf-ok", root);
         if (p.source === "official") wirePluginAutofill(f, p.id, cv.fields || []);
-        var showErr = function (e) { okm.classList.add("hidden"); err.textContent = e.message; err.classList.remove("hidden"); };
+        var showErr = function (e) {
+          if (plGone(e)) { close(); plFail(e); return; }
+          var code = e && e.data && e.data.code;
+          okm.classList.add("hidden"); err.textContent = code && state.dict["pl.err_" + code] != null ? T("pl.err_" + code) : e.message; err.classList.remove("hidden");
+        };
         f.addEventListener("submit", function (e) {
           e.preventDefault();
           if (!f.reportValidity()) return;
@@ -391,4 +395,17 @@
     }).catch(fail);
   }
   function plName(p) { return (p && p.source === "official" && state.dict["of." + p.id + ".n"]) ? T("of." + p.id + ".n") : (p.name || p.id); }
+  // plGone: the extension (or the version under review) was uninstalled elsewhere.
+  function plGone(e) { var c = e && e.status === 404 && e.data && e.data.code; return c === "not_found" || c === "version_not_found"; }
+  // plRedraw: a refused write leaves the page cache as it was, and a soft refresh right
+  // after a render answers from it; drop it so the gone extension leaves the list.
+  function plRedraw() { swrClear(); refresh(); }
+  // plFail: a refused extension call (uninstalled in another window, install review not
+  // finished, a permission it never asked for) says why in the reader's language and,
+  // when the extension is gone, redraws the list; anything else goes to fail.
+  function plFail(e) {
+    var code = e && e.data && e.data.code;
+    if (code && state.dict["pl.err_" + code] != null) { toast(T("pl.err_" + code), true); if (plGone(e)) plRedraw(); return; }
+    fail(e);
+  }
 
