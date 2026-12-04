@@ -316,7 +316,8 @@ func (s *Store) SetCurrent(ctx context.Context, pluginID, versionID string) erro
 	return nil
 }
 
-// Get returns a plugin with all versions.
+// Get returns a plugin with all versions, oldest first (same-second stages in insert
+// order, so the last one is the newest staged version the review dialog reopens).
 func (s *Store) Get(ctx context.Context, pluginID string) (*Info, error) {
 	var in Info
 	var cur sql.NullString
@@ -327,7 +328,7 @@ func (s *Store) Get(ctx context.Context, pluginID string) (*Info, error) {
 		return nil, err
 	}
 	in.Enabled = en == 1
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM plugin_versions WHERE plugin_id=? ORDER BY created_at`, pluginID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM plugin_versions WHERE plugin_id=? ORDER BY created_at, rowid`, pluginID)
 	if err != nil {
 		return nil, err
 	}

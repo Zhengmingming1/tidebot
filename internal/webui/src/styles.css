@@ -1324,6 +1324,7 @@ table.cmp th, table.cmp td { padding: 6px 8px; font-size: 13px; }
 .sec-h .grow { flex: 1; }
 .plug, .trig { display: flex; flex-direction: column; gap: 10px; }
 .plug.off, .trig.off { opacity: .7; }
+.plug.pending { border-style: dashed; }
 .trig-head { display: flex; gap: 10px; align-items: center; }
 .trig-head .grow { flex: 1; min-width: 0; }
 .trig-head small { display: block; color: var(--text-3); font-size: 12px; }

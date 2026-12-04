@@ -542,7 +542,7 @@
     rpc("plugins.list").then(function(rows){
       rows=rows||[];
       if(!document.contains(root)||!rows.length)return;
-      root.insertAdjacentHTML("beforeend",'<section class="card cap-result"><h2>'+esc(T('cap.legacy_plugins'))+'</h2><p class="muted sm">'+esc(T('cap.legacy_note'))+'</p>'+(rows||[]).map(function(p){return '<p><strong>'+esc(p.name||p.id)+'</strong> · '+esc((p.current||{}).version||'')+' · '+esc(T(p.enabled?'pl.enabled':'cap.disabled'))+'</p>';}).join('')+'<a class="btn sm" href="#/plugins/plugins">'+esc(T('cap.manage'))+'</a></section>');
+      root.insertAdjacentHTML("beforeend",'<section class="card cap-result"><h2>'+esc(T('cap.legacy_plugins'))+'</h2><p class="muted sm">'+esc(T('cap.legacy_note'))+'</p>'+(rows||[]).map(function(p){return '<p><strong>'+esc(p.name||p.id)+'</strong> · '+(p.current?esc(p.current.version||'')+' · '+esc(T(p.enabled?'pl.enabled':'cap.disabled')):esc(T('pl.pending')))+'</p>';}).join('')+'<a class="btn sm" href="#/plugins/plugins">'+esc(T('cap.manage'))+'</a></section>');
     }).catch(function(e){if(document.contains(root)){var p=document.createElement('p');p.className='field-err';p.textContent=e.message;root.appendChild(p);}});
   }
   function capSourceManager(root) {

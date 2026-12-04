@@ -6415,6 +6415,38 @@ sbCmdHTML(cmd)+
 '<p class="muted sb-after">'+esc(T("pl.sb_help_after"))+"</p>"+
 '<div class="actions"><button type="button" class="btn primary" data-close autofocus>'+esc(T("btn.close"))+"</button></div>",function(root){sbCmdWire(root,cmd);});
 }
+function plCardHtml(p,cat){
+var cur=p.current||{},m=cur.manifest||{},hasCfg=m.config_schema&&m.config_schema.properties&&Object.keys(m.config_schema.properties).length;
+var src=p.source||"local",pv=plPendingVer(p),logo=src==="official"?'<span class="ap-logo sm '+(OF_BRAND[p.id]||"br-other")+'">'+ic(((cat.filter(function(e){return e.id===p.id;})[0])||{}).icon||"plugins")+"</span>":src==="ai-generated"?'<span class="ap-logo sm br-ai">'+ic("sparkle")+"</span>":'<span class="ico">'+ic("plugins")+"</span>";
+if(!p.current)return '<div class="card plug pending"><div class="trig-head">'+logo+'<div class="grow"><strong>'+esc(plName(p))+' <span class="tag">'+esc((pv||{}).version||"-")+'</span> <span class="pill warn sm" data-tip="'+esc(T("pl.pending_tip"))+'">'+esc(T("pl.pending"))+'</span></strong><small class="mono">'+esc(p.id)+"</small></div></div>"+
+'<p class="muted sm-t">'+esc(T("pl.pending_note"))+"</p>"+
+'<div class="row-actions">'+(pv?'<button class="btn sm primary" data-pl-review="'+esc(p.id)+'">'+ic("shield","sm")+esc(T("pl.review"))+"</button>":"")+'<span class="grow"></span><button class="btn sm ghost danger" data-pl-uninstall="'+esc(p.id)+'">'+esc(T("pl.uninstall"))+"</button></div></div>";
+return '<div class="card plug'+(p.enabled?"":" off")+'"><div class="trig-head">'+logo+'<div class="grow"><strong>'+esc(plName(p))+' <span class="tag">'+esc(cur.version||"-")+'</span> <span class="pill sm src-'+esc(src)+'">'+esc(T("pl.src_"+src.replace("-","_")))+'</span></strong><small class="mono">'+esc(p.id)+'</small></div><button class="switch'+(p.enabled?" on":"")+'" data-pl-en="'+esc(p.id)+'" role="switch" aria-checked="'+!!p.enabled+'" aria-label="'+esc(T("pl.enabled"))+'"></button></div>'+
+'<div class="perm-box"><small class="muted">'+esc(T("perm.granted_title"))+"</small>"+permCard(p)+"</div>"+
+'<div class="row-actions">'+(hasCfg?'<button class="btn sm" data-pl-cfg="'+esc(p.id)+'">'+ic("settings","sm")+esc(T("cfg.open"))+"</button>":'<span class="muted sm-t">'+esc(T("cfg.none"))+"</span>")+
+(p.id==="daily-digest"&&src==="official"?'<button class="btn sm" data-pl-pack="'+esc(p.id)+'">'+ic("calendar","sm")+esc(T("of.apply_pack"))+"</button>":"")+
+(src==="ai-generated"?'<button class="btn sm" data-pl-ai="'+esc(p.id)+'">'+ic("sparkle","sm")+esc(T("ai.iterate"))+"</button>":"")+'<span class="grow"></span><button class="btn sm ghost danger" data-pl-uninstall="'+esc(p.id)+'">'+esc(T("pl.uninstall"))+"</button></div></div>";
+}
+function plPendingVer(p){var vs=(p&&p.versions)||[];return vs.length?vs[vs.length-1]:null;}
+function plResumeReview(p){
+var ver=plPendingVer(p)||{},m=ver.manifest||{},req=ver.requested_permissions||[],trig=((m.contributes||{}).triggers||[]);
+modal('<div class="card-head"><span class="ico">'+ic("shield")+"</span><h2>"+esc(T("pl.review_title",{n:plName(p)}))+"</h2></div>"+
+'<div class="preview"><p><strong>'+esc(m.name||p.id)+'</strong> <span class="tag">'+esc(ver.version||"")+'</span> <code class="muted">'+esc(p.id)+"</code></p>"+
+'<p class="muted">'+esc(T("pl.hash",{h:String(ver.content_hash||"").slice(0,16)}))+"</p>"+
+"<h4>"+esc(T("pl.perms"))+"</h4>"+(req.length?permChooser(req,req):'<p class="muted">'+esc(T("pl.no_perms"))+"</p>")+
+(trig.length?"<h4>"+esc(T("pl.contrib_triggers"))+"</h4><p>"+trig.map(function(t){return '<span class="pill plain">'+esc(t.kind+": "+(t.title||t.id))+"</span>";}).join(" ")+"</p>":"")+
+'<p class="hint">'+esc(T("pl.grant_hint"))+'</p></div><div class="actions"><button type="button" class="btn ghost" data-close>'+esc(T("btn.cancel"))+'</button><button type="button" class="btn primary" id="pl-rv-ok">'+ic("shield","sm")+esc(T("pl.approve"))+"</button></div>",function(root,close){
+$("#pl-rv-ok",root).addEventListener("click",function(e){
+var b=e.currentTarget;b.disabled=true;
+var granted=$$("[data-perm]",root).filter(function(c){return c.checked;}).map(function(c){return c.value;});
+rpc("plugins.approve",{version_id:ver.id,permissions:granted}).then(function(){
+close();toast(T("pl.installed_ok",{n:plName(p)}));
+if(m.config_schema&&m.config_schema.properties)pluginConfigModal({id:p.id,name:m.name,source:p.source},refresh);
+else refresh();
+}).catch(function(err){if(plGone(err))close();else b.disabled=false;plFail(err);});
+});
+});
+}
 function renderPlugins(){
 var seq=routeSeq;
 return Promise.all([rpc("dashboard"),rpc("plugins.list"),rpc("triggers.list"),rpc("backup.list"),api("/api/tasks").catch(function(){return[];}),rpc("plugins.catalog").catch(function(){return[];})]).then(function(res){
@@ -6428,15 +6460,7 @@ stat(T("pl.runs24"),n24)+stat(T("pl.success7"),Math.round((d.success_rate_7d||0)
 stat(T("pl.p95"),((d.duration_p95_ms||0)/ 1000).toFixed(1)+" s")+stat(T("pl.cost7"),usd(d.cost_7d_usd||0,2))+
 stat(T("pl.tasks_active"),d.tasks_active||0)+stat(T("pl.claude"),d.claude_version||"?")+
 stat(T("pl.disk"),((d.disk_bytes||0)/ 1048576).toFixed(1)+" MB")+stat(T("pl.backup"),d.last_backup?fmtTime(d.last_backup):T("td.none"))+"</div></section>";
-var prow=plugins.length?'<div class="grid g2 pl-cards">'+plugins.map(function(p){
-var cur=p.current||{},m=cur.manifest||{},hasCfg=m.config_schema&&m.config_schema.properties&&Object.keys(m.config_schema.properties).length;
-var src=p.source||"local",logo=src==="official"?'<span class="ap-logo sm '+(OF_BRAND[p.id]||"br-other")+'">'+ic(((cat.filter(function(e){return e.id===p.id;})[0])||{}).icon||"plugins")+"</span>":src==="ai-generated"?'<span class="ap-logo sm br-ai">'+ic("sparkle")+"</span>":'<span class="ico">'+ic("plugins")+"</span>";
-return '<div class="card plug'+(p.enabled?"":" off")+'"><div class="trig-head">'+logo+'<div class="grow"><strong>'+esc(plName(p))+' <span class="tag">'+esc(cur.version||"-")+'</span> <span class="pill sm src-'+esc(src)+'">'+esc(T("pl.src_"+src.replace("-","_")))+'</span></strong><small class="mono">'+esc(p.id)+'</small></div><button class="switch'+(p.enabled?" on":"")+'" data-pl-en="'+esc(p.id)+'" role="switch" aria-checked="'+!!p.enabled+'" aria-label="'+esc(T("pl.enabled"))+'"></button></div>'+
-'<div class="perm-box"><small class="muted">'+esc(T("perm.granted_title"))+"</small>"+permCard(p)+"</div>"+
-'<div class="row-actions">'+(hasCfg?'<button class="btn sm" data-pl-cfg="'+esc(p.id)+'">'+ic("settings","sm")+esc(T("cfg.open"))+"</button>":'<span class="muted sm-t">'+esc(T("cfg.none"))+"</span>")+
-(p.id==="daily-digest"&&src==="official"?'<button class="btn sm" data-pl-pack="'+esc(p.id)+'">'+ic("calendar","sm")+esc(T("of.apply_pack"))+"</button>":"")+
-(src==="ai-generated"?'<button class="btn sm" data-pl-ai="'+esc(p.id)+'">'+ic("sparkle","sm")+esc(T("ai.iterate"))+"</button>":"")+'<span class="grow"></span><button class="btn sm ghost danger" data-pl-uninstall="'+esc(p.id)+'">'+esc(T("pl.uninstall"))+"</button></div></div>";
-}).join("")+"</div>":emptyState("plugins",T("pl.empty"),T("pl.empty_sub"));
+var prow=plugins.length?'<div class="grid g2 pl-cards">'+plugins.map(function(p){return plCardHtml(p,cat);}).join("")+"</div>":emptyState("plugins",T("pl.empty"),T("pl.empty_sub"));
 var trow=trig.length?'<div class="grid g2 trig-cards">'+trig.map(function(t){return triggerCard(t,tname);}).join("")+"</div>":'<p class="muted">'+esc(T("pl.no_triggers"))+"</p>";
 var brow='<p class="muted">'+esc(baks.length?T("pl.backups_n",{n:baks.length}):T("pl.no_backups"))+"</p>";
 mount(capTabs("plugins")+'<div class="page-head"><div><h1>'+esc(T("nav.plugins"))+"</h1><p>"+esc(T("pl.sub"))+'</p></div><div class="actions"><button class="btn ghost" id="bk-now">'+ic("download","sm")+esc(T("pl.backup_now"))+'</button><button class="btn" id="pl-add">'+ic("upload","sm")+esc(T("pl.install"))+'</button><button class="btn primary" id="pl-ai">'+ic("sparkle","sm")+esc(T("ai.title"))+"</button></div></div>"+
@@ -6465,6 +6489,7 @@ $$("[data-ofc]").forEach(function(x){x.classList.toggle("active",x===b);x.setAtt
 $$("[data-of]").forEach(function(t){var e=cat.filter(function(c){return c.id===t.getAttribute("data-of");})[0]||{};t.classList.toggle("hidden",catView.cat!=="all"&&e.category!==catView.cat);});
 });});
 $$("[data-pl-pack]").forEach(function(b){b.addEventListener("click",function(){applyPack(b.getAttribute("data-pl-pack"));});});
+$$("[data-pl-review]").forEach(function(b){b.addEventListener("click",function(){plResumeReview(byId[b.getAttribute("data-pl-review")]);});});
 $$("[data-pl-ai]").forEach(function(b){b.addEventListener("click",function(){aiIterateDrawer(byId[b.getAttribute("data-pl-ai")]);});});
 $$("[data-pl-cfg]").forEach(function(b){b.addEventListener("click",function(){var pp=byId[b.getAttribute("data-pl-cfg")];pluginConfigModal(pp,pp.id==="daily-digest"?refresh:null);});});
 $$("[data-pl-en]").forEach(function(b){b.addEventListener("click",function(){var on=!b.classList.contains("on");b.disabled=true;rpc("plugins.enable",{id:b.getAttribute("data-pl-en"),enabled:on}).then(function(){toast(T(on?"pl.enabled_on":"pl.enabled_off"));refresh();}).catch(function(e){b.disabled=false;plFail(e);});});});
@@ -8363,7 +8388,7 @@ function capLoadLegacyInventory(root){
 rpc("plugins.list").then(function(rows){
 rows=rows||[];
 if(!document.contains(root)||!rows.length)return;
-root.insertAdjacentHTML("beforeend",'<section class="card cap-result"><h2>'+esc(T('cap.legacy_plugins'))+'</h2><p class="muted sm">'+esc(T('cap.legacy_note'))+'</p>'+(rows||[]).map(function(p){return '<p><strong>'+esc(p.name||p.id)+'</strong> · '+esc((p.current||{}).version||'')+' · '+esc(T(p.enabled?'pl.enabled':'cap.disabled'))+'</p>';}).join('')+'<a class="btn sm" href="#/plugins/plugins">'+esc(T('cap.manage'))+'</a></section>');
+root.insertAdjacentHTML("beforeend",'<section class="card cap-result"><h2>'+esc(T('cap.legacy_plugins'))+'</h2><p class="muted sm">'+esc(T('cap.legacy_note'))+'</p>'+(rows||[]).map(function(p){return '<p><strong>'+esc(p.name||p.id)+'</strong> · '+(p.current?esc(p.current.version||'')+' · '+esc(T(p.enabled?'pl.enabled':'cap.disabled')):esc(T('pl.pending')))+'</p>';}).join('')+'<a class="btn sm" href="#/plugins/plugins">'+esc(T('cap.manage'))+'</a></section>');
 }).catch(function(e){if(document.contains(root)){var p=document.createElement('p');p.className='field-err';p.textContent=e.message;root.appendChild(p);}});
 }
 function capSourceManager(root){
