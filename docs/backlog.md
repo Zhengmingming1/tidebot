@@ -9410,3 +9410,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - **测试**：新增 `TestNowUTCStrictlyIncreasing`（连续 2 万次，定长、严格递增）。`go test ./internal/optimize -count=3`、`go vet`（含 GOOS=windows）通过。
 - **参考**：cockroachdb/cockroach `pkg/util/hlc/hlc.go` 的 `Clock.Now`：物理时钟未前进时在逻辑部分加一，保证单调（只借思路，不抄代码）。
 - **后续想法**：其它按文本时间戳 `>=` 截取窗口的地方（运行列表 `since`、会话 `since` 签名）可排查是否有同样的同刻问题。
+
+## 2026-12-04（续）：只暂存不批准的版本不再改写已安装扩展的名称和来源；官方扩展不会因此停止运行（BUG，不可用）
+
+- **问题**（上一轮后续想法「`StageSource` 暂存时就改写 `plugins.name` / `source`」）：暂存一个版本时 `INSERT … ON CONFLICT DO UPDATE SET name, source` 无条件改写扩展行。实测：已安装官方 RSS（内置运行时）后，上传一个同 id 的本地扩展、审阅框不点批准就关掉 → `plugins.source` 变成 `local`、名称变成本地包的名字；当前运行的仍是官方版本，但 `host.go` 只给 `source=official` 的扩展启动内置运行时，于是触发器预览 / 运行直接报 `builtin runtime unavailable`；官方墙不再显示「更新」，卡片显示「本地」，免费池和日报包同样按来源判断而失效。AI 迭代暂存（`ai-generated`）也会在批准前改写本地扩展的来源。
+- **改法**（不加任何限制，没有界面改动）：
+  - 迁移 054：`plugin_versions` 加 `source` 列；已有的当前版本取扩展行的来源，其它旧版本为空（未知）。
+  - `StageSource` 把来源记在版本上；扩展行只在**还没有当前版本**（待审阅）时跟随最新暂存。
+  - 新增 `makeCurrent`：`Approve` / `Grant` / `SetCurrent`（升级、回滚）切换当前版本时一并带上该版本的名称和来源（来源未知的旧版本保留扩展行原值），卡片、官方墙、内置运行时检查始终描述实际运行的版本。`VersionInfo` 输出 `source`。
+  - 启动时 `RepairOfficialSources`：当前版本与官方目录逐字节一致（`OfficialVerifier`）但扩展行不是 `official` 的，改回 `official`——修复旧版本已经弄坏的安装；内容不是官方的不动。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 官方 RSS 已装，暂存同 id 本地包不批准 | 来源 `local`、名称变成本地包名 | 仍是 `official`、原名 |
+| 之后触发器预览 / 运行 | `builtin runtime unavailable` | 正常取到条目 |
+| 官方墙该行 | `source=local`、无更新提示 | `source=official`、`update=false` |
+| 批准本地版本 / 回滚到官方版本 | 来源停在最后一次暂存 | 分别变为 `local` / `official` |
+| 旧版本已弄坏的安装 | 一直不能运行 | 启动时修复 |
+
+- **测试**：`internal/plugin/stage_source_test.go`（待审阅时跟随最新暂存；批准官方后暂存本地不变；Grant 本地后变 local + 新名；回滚恢复 official；来源未知的版本保留原值），`internal/app/official_stage_local_test.go`（真实官方 RSS + 本地暂存：来源 / 名称 / 官方墙不变、`triggers.preview` 取到条目——改前分别失败于 `source="local"` 和 `builtin runtime unavailable`；`RepairOfficialSources` 只修官方内容、二次执行无操作），`internal/db/plugin_version_source_test.go`（054 回填）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是性能改动**；没有界面改动，未截图。
+
+**心得**：「暂存」和「生效」是两件事，凡是描述「正在运行的东西」的字段（名称、来源）都应该挂在版本上、随当前指针切换，而不是在暂存时写到父行。安全检查（内置运行时只给官方）依赖的字段被非生效操作改写，结果不是放宽而是把正常功能锁死。
+
+**参考**：microsoft/vscode `src/vs/platform/extensionManagement/common/extensionManagement.ts` 的 `InstallSource`（`gallery` / `vsix` / `resource`）记在每个已安装扩展的元数据上，而不是一个全局字段（只借思路，不抄代码）。
+
+**后续想法**：
+- 待审阅的新版本可以在卡片上加一个小提示（「有一个未批准的本地版本 9.0.0」+ 继续审阅 / 丢弃），现在只能在 AI 迭代抽屉的版本列表里看到。
+- 同一份内容以不同来源再次暂存时返回旧版本、来源不变（如先本地上传官方原包再点官方安装），可考虑升级为 `official`。
+- `plugins.test` / `plugins.install_official` / `plugins.ai.*` 的错误仍是无类型 500；`ShouldConsolidate` 仍无调用方。

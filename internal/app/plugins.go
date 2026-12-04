@@ -73,6 +73,13 @@ func (a *App) initPlugins() {
 			a.syncFreePool(cctx)
 		}
 	}
+	rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if ids, err := a.Plugins.RepairOfficialSources(rctx); err != nil {
+		a.Log.Warn("repair official plugin sources", "err", err)
+	} else if len(ids) > 0 {
+		a.Log.Info("repaired official plugin sources", "plugins", strings.Join(ids, ","))
+	}
+	cancel()
 	a.PluginHost = plugin.NewHost(a.Plugins, pluginAPI{a}, a.Log)
 	if plugin.BuiltinExe == "" {
 		if exe, err := os.Executable(); err == nil {

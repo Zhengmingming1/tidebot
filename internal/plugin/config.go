@@ -378,8 +378,7 @@ func (s *Store) setApproved(ctx context.Context, v *VersionInfo, list []string, 
 		return err
 	}
 	if makeCurrent {
-		_, err := s.DB.ExecContext(ctx, `UPDATE plugins SET current_version_id=? WHERE id=?`, v.ID, v.Manifest.ID)
-		if err != nil {
+		if _, err := s.makeCurrent(ctx, v); err != nil {
 			return err
 		}
 	}

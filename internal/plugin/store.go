@@ -99,14 +99,17 @@ type Info struct {
 
 // VersionInfo is one immutable plugin version.
 type VersionInfo struct {
-	ID          string    `json:"id"`
-	Version     string    `json:"version"`
-	ContentHash string    `json:"content_hash"`
-	Approved    []string  `json:"approved_permissions"`
-	Requested   []string  `json:"requested_permissions"`
-	Dir         string    `json:"-"`
-	Manifest    *Manifest `json:"manifest"`
-	CreatedAt   string    `json:"created_at"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	ContentHash string `json:"content_hash"`
+	// Source is where this version came from; empty for versions staged before it was
+	// recorded. The plugin's Source follows its current version.
+	Source    string    `json:"source,omitempty"`
+	Approved  []string  `json:"approved_permissions"`
+	Requested []string  `json:"requested_permissions"`
+	Dir       string    `json:"-"`
+	Manifest  *Manifest `json:"manifest"`
+	CreatedAt string    `json:"created_at"`
 }
 
 // HashDir hashes all regular files (path + content), sorted; symlinks are refused.
@@ -226,13 +229,16 @@ func (s *Store) StageSource(ctx context.Context, srcDir, expectedHash, source st
 		return nil, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO plugins(id, name, installed_at, source) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, source=excluded.source`, m.ID, m.Name, now, source); err != nil {
+	// Staging alone does not rename or re-source an installed plugin: an unapproved local
+	// upload of an official plugin must not cost it its builtin runtime or update badge.
+	// Only a plugin that has no current version yet (pending review) follows the latest stage.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO plugins(id, name, installed_at, source) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, source=excluded.source WHERE plugins.current_version_id IS NULL`, m.ID, m.Name, now, source); err != nil {
 		return nil, err
 	}
 	mj, _ := json.Marshal(m)
 	vid := id.New("plv")
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO plugin_versions(id, plugin_id, version, content_hash, manifest_json, dir, created_at) VALUES(?,?,?,?,?,?,?)`,
-		vid, m.ID, m.Version, hash, string(mj), dst, now); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO plugin_versions(id, plugin_id, version, content_hash, manifest_json, dir, created_at, source) VALUES(?,?,?,?,?,?,?,?)`,
+		vid, m.ID, m.Version, hash, string(mj), dst, now, source); err != nil {
 		return nil, err
 	}
 	v, err := s.version(ctx, vid)
@@ -245,8 +251,8 @@ func (s *Store) StageSource(ctx context.Context, srcDir, expectedHash, source st
 func (s *Store) version(ctx context.Context, vid string) (*VersionInfo, error) {
 	var v VersionInfo
 	var mj, ap string
-	err := s.DB.QueryRowContext(ctx, `SELECT id, version, content_hash, manifest_json, approved_permissions_json, dir, created_at FROM plugin_versions WHERE id=?`, vid).
-		Scan(&v.ID, &v.Version, &v.ContentHash, &mj, &ap, &v.Dir, &v.CreatedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT id, version, content_hash, manifest_json, approved_permissions_json, dir, created_at, source FROM plugin_versions WHERE id=?`, vid).
+		Scan(&v.ID, &v.Version, &v.ContentHash, &mj, &ap, &v.Dir, &v.CreatedAt, &v.Source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrVersionNotFound
 	} else if err != nil {
@@ -302,7 +308,7 @@ func (s *Store) SetCurrent(ctx context.Context, pluginID, versionID string) erro
 	if v.Approved == nil {
 		return ErrVersionNotApproved
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE plugins SET current_version_id=? WHERE id=?`, versionID, pluginID)
+	res, err := s.makeCurrent(ctx, v)
 	if err != nil {
 		return err
 	}
@@ -314,6 +320,58 @@ func (s *Store) SetCurrent(ctx context.Context, pluginID, versionID string) erro
 	}
 	s.changed(ctx, pluginID)
 	return nil
+}
+
+// makeCurrent points the plugin at v and takes v's name and source with it (a version of
+// unknown source keeps the plugin's), so the card, the official catalog and the builtin
+// runtime check always describe the version that actually runs.
+func (s *Store) makeCurrent(ctx context.Context, v *VersionInfo) (sql.Result, error) {
+	return s.DB.ExecContext(ctx, `UPDATE plugins SET current_version_id=?,
+		name=CASE WHEN ?<>'' THEN ? ELSE name END,
+		source=CASE WHEN ?<>'' THEN ? ELSE source END WHERE id=?`,
+		v.ID, v.Manifest.Name, v.Manifest.Name, v.Source, v.Source, v.Manifest.ID)
+}
+
+// RepairOfficialSources marks a plugin official again when its current version is
+// byte-for-byte an official catalog entry but the plugin row says otherwise — left by
+// older builds that re-sourced the plugin when an unapproved local version was staged,
+// which disabled its builtin runtime. Returns the repaired plugin ids.
+func (s *Store) RepairOfficialSources(ctx context.Context) ([]string, error) {
+	if OfficialVerifier == nil {
+		return nil, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT p.id, v.id, v.content_hash FROM plugins p JOIN plugin_versions v ON v.id = p.current_version_id WHERE p.source <> ?`, SourceOfficial)
+	if err != nil {
+		return nil, err
+	}
+	type cur struct{ pid, vid string }
+	var fix []cur
+	for rows.Next() {
+		var c cur
+		var hash string
+		if err := rows.Scan(&c.pid, &c.vid, &hash); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if OfficialVerifier(c.pid, hash) {
+			fix = append(fix, c)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var done []string
+	for _, c := range fix {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE plugin_versions SET source=? WHERE id=?`, SourceOfficial, c.vid); err != nil {
+			return done, err
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE plugins SET source=? WHERE id=? AND current_version_id=?`, SourceOfficial, c.pid, c.vid); err != nil {
+			return done, err
+		}
+		done = append(done, c.pid)
+	}
+	return done, nil
 }
 
 // Get returns a plugin with all versions, oldest first (same-second stages in insert
