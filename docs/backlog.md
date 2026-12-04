@@ -9255,3 +9255,21 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - WebUI 回滚按钮传的 `reason: "undo"` 被服务端忽略，可记入版本操作日志区分「回滚」与「撤销回滚」。
 - 运行详情里已删除任务的运行仍显示「重跑」（上一轮遗留）。
 - `skills.rollback` 等其它实体的回滚 / 标签入口也可以对照检查一遍归属校验和错误码。
+
+## 2026-12-03（续）：技能固定 / 回滚的归属与错误码；已删除任务不再被「存新版本」改写（BUG，数据不一致 / 错误映射）
+
+- **问题**（上一轮后续想法「`skills.rollback` 等其它实体的回滚 / 标签入口对照检查」）：
+  - `agentctl skills pin --task <已删除任务>` 照常执行：给已删除任务提交新版本、改写 tasks 行的 prompt / `updated_at`。根因是 `tasksvc.UpdateSpecExpected`（所有「存新版本」入口共用：技能固定、需求合并、技能组合升级、编辑表单）不检查删除状态，只有 WebUI 的两个 handler 在外面各自补了检查。
+  - `skills.pin` 用不存在 / 别的技能的版本、不存在的技能或任务，回 500 和原始的 `sql: no rows in result set`。
+  - `skills.rollback` 不存在的版本 500 `sql: no rows`，别人的版本 500「version does not belong to skill」。
+  - `plugins.rollback` 先停掉插件进程再校验版本：被拒绝的回滚（别的插件的版本 / 未批准权限的版本）也会把正在运行的插件停掉。
+- **改法**：`UpdateSpecExpected` 加锁后先 `liveTaskStatus`，并在提交版本的事务里再查一次（检查与写入之间被删除时整体回滚），不存在 / 已删除回 `ErrTaskNotFound` / `ErrTaskArchived`。`skillstore` 新增 `ErrSkillVersionNotFound`（`ResolveBindings` 查不到、`Rollback` 版本不存在）和 `ErrVersionNotOfSkill`。RPC 新增 `skillVerErr`：404 `version_not_found`、400 `version_mismatch`、任务不存在 / 已删除 404 `not_found`。`plugins.rollback` 改为切换成功后才停进程。
+- **测试**：`internal/tasksvc/update_deleted_test.go`（不存在 id、已删除任务存版本被拒、版本指针和 prompt 不变）、`internal/app/skill_pin_rollback_test.go`（pin 的四种错误码、已删除任务无新版本仍 archived；rollback 不存在 / 别的技能 / 任务的版本、指针不动），改前均失败（pin 已删除任务回 nil，其余 500）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+
+**心得**：上一轮把「已删除不可逆」收进了状态机函数，但「写新版本」是另一条改写路径；校验放在调用方（WebUI handler）只挡住了界面，CLI / RPC / 后台合并照样穿过去。凡是会改 tasks 行的服务层函数都应自己守住删除状态。
+
+**后续想法**：
+- `plugins.rollback` 的错误仍是无类型字符串（500），可以像技能一样区分 404 / 400 / 409（未批准权限）。
+- `amend` 的需求合并 `ApplyConsolidation` 现在对已删除任务回 `ErrTaskArchived`，但 `ShouldConsolidate` 的定时检查仍会扫描已删除任务的需求条目，可在查询里排除。
+- agentctl 没有 `skills versions` 子命令，用户拿不到可回滚的版本 id；可补一个只读列表。
+- `Rename` 也不检查删除状态（目前只有 WebUI 表单调用且已在外层检查）。

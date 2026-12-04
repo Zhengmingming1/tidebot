@@ -490,7 +490,23 @@ func (a *App) rpcSkillsRollback(ctx context.Context, params json.RawMessage) (an
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" || p.VersionID == "" {
 		return nil, fmt.Errorf("id and version_id required")
 	}
-	return nil, a.Skills.Rollback(ctx, p.ID, p.VersionID, "user")
+	return nil, skillVerErr(a.Skills.Rollback(ctx, p.ID, p.VersionID, "user"))
+}
+
+// skillVerErr maps skills.rollback / skills.pin errors: an unknown skill or version
+// 404 version_not_found, another skill's version 400 version_mismatch, an unknown or
+// deleted task 404 not_found (before: all 500 with a raw "sql: no rows" message, and
+// pinning on a deleted task rewrote it).
+func skillVerErr(err error) error {
+	switch {
+	case errors.Is(err, skillstore.ErrSkillVersionNotFound):
+		return capError(404, "version_not_found", "skill or version not found (agentctl skills ls shows each skill and its current version)")
+	case errors.Is(err, skillstore.ErrVersionNotOfSkill):
+		return capError(400, "version_mismatch", "this version belongs to another skill or a task")
+	case errors.Is(err, sql.ErrNoRows):
+		return errTaskNotFound // Tasks.Get of an unknown task id
+	}
+	return taskErr(err)
 }
 
 func (a *App) rpcSkillsPin(ctx context.Context, params json.RawMessage) (any, error) {
@@ -502,7 +518,7 @@ func (a *App) rpcSkillsPin(ctx context.Context, params json.RawMessage) (any, er
 	if err := json.Unmarshal(params, &p); err != nil || p.TaskID == "" || p.SkillID == "" || p.SkillVersionID == "" {
 		return nil, fmt.Errorf("task_id, skill_id, skill_version_id required")
 	}
-	return nil, a.Skills.PinOnTask(ctx, p.TaskID, p.SkillID, p.SkillVersionID, "user")
+	return nil, skillVerErr(a.Skills.PinOnTask(ctx, p.TaskID, p.SkillID, p.SkillVersionID, "user"))
 }
 
 func (a *App) rpcSpendSummary(ctx context.Context, params json.RawMessage) (any, error) {

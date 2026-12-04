@@ -179,8 +179,13 @@ func (a *App) extRPC() map[string]rpcFunc {
 				ID        string `json:"id"`
 				VersionID string `json:"version_id"`
 			}](raw)
+			// stop the running process only once the switch went in: a refused rollback
+			// (another plugin's or an unapproved version) leaves the plugin running
+			if err := a.Plugins.SetCurrent(ctx, p.ID, p.VersionID); err != nil {
+				return nil, err
+			}
 			a.PluginHost.Stop(p.ID)
-			return nil, a.Plugins.SetCurrent(ctx, p.ID, p.VersionID)
+			return nil, nil
 		},
 		"plugins.enable": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct {

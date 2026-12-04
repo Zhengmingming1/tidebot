@@ -221,6 +221,11 @@ func (s *Service) UpdateSpecExpected(ctx context.Context, taskID string, spec Sp
 	}
 	specWrites.Lock()
 	defer specWrites.Unlock()
+	// a deleted task is not edited back: every caller (skills pin, consolidation,
+	// composition upgrade, the edit form) gets ErrTaskNotFound / ErrTaskArchived
+	if err := liveTaskStatus(ctx, s.Store.DB, taskID); err != nil {
+		return TaskView{}, err
+	}
 	if expected != "" {
 		current, err := s.Ver.CurrentVersion(ctx, version.EntityTask, taskID)
 		if err != nil {
@@ -257,6 +262,10 @@ func (s *Service) UpdateSpecExpected(ctx context.Context, taskID string, spec Sp
 		EntityType: version.EntityTask, EntityID: taskID,
 		Content: spec, Source: "user_edit", Actor: actor, Reason: reason,
 		Then: func(ctx context.Context, tx *sql.Tx, _ version.CommitResult) error {
+			// deleted meanwhile: the new version is rolled back with the row update
+			if err := liveTaskStatus(ctx, tx, taskID); err != nil {
+				return err
+			}
 			return syncTaskRow(ctx, tx, taskID, spec, task.UpdatedAt)
 		},
 	})

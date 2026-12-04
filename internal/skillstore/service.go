@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -305,14 +306,25 @@ func (s *Service) List(ctx context.Context) ([]SkillView, error) {
 	return out, nil
 }
 
-// Rollback moves skill current pointer.
+// ErrSkillVersionNotFound: the skill, or the version picked for it, does not exist
+// (or the version is another skill's, for a binding).
+var ErrSkillVersionNotFound = errors.New("skill version not found")
+
+// ErrVersionNotOfSkill: the version exists but belongs to another skill or entity.
+var ErrVersionNotOfSkill = errors.New("version does not belong to skill")
+
+// Rollback moves skill current pointer. An unknown version is ErrSkillVersionNotFound,
+// another skill's (or a task's) version ErrVersionNotOfSkill.
 func (s *Service) Rollback(ctx context.Context, skillID, versionID, actor string) error {
 	ver, err := s.Ver.GetVersion(ctx, versionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSkillVersionNotFound
+	}
 	if err != nil {
 		return err
 	}
 	if ver.EntityType != version.EntitySkill || ver.EntityID != skillID {
-		return fmt.Errorf("version does not belong to skill")
+		return ErrVersionNotOfSkill
 	}
 	return s.Ver.MovePointer(ctx, version.EntitySkill, skillID, version.PointerCurrent, versionID, actor, "rollback", "")
 }

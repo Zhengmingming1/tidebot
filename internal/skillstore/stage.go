@@ -3,6 +3,7 @@ package skillstore
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -83,6 +84,9 @@ LEFT JOIN pointers p ON p.entity_type='skill' AND p.entity_id=s.id AND p.name='c
 JOIN versions v ON v.id=CASE WHEN ?='follow' THEN p.version_id ELSE ? END
  AND v.entity_type='skill' AND v.entity_id=s.id WHERE s.id=?`, b.Mode, b.VersionID, b.SkillID).Scan(&b.SkillName, &vid)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				err = ErrSkillVersionNotFound
+			}
 			return nil, fmt.Errorf("skill %s or its selected version is unavailable: %w", b.SkillID, err)
 		}
 		b.Mode, b.VersionID = "pinned", vid
