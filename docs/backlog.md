@@ -9402,3 +9402,11 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - **问题**：上一条提交（e9684c6）推送后 Windows core 失败：`TestIntentPrefetch` 用 `node -e <脚本>` 把截下来的一大段 app.js 放进命令行，加了扩展卡片的函数后超过 Windows 32K 命令行上限（`fork/exec node.exe: The filename or extension is too long`）。Linux / macOS 没有这个上限，本机看不出来。另有 7 个测试用同样写法，迟早一样。
 - **改法**：新增 `nodeStdin`（与 `runNode` 一样从标准输入喂脚本），8 个测试的 `exec.Command(node, "-e", script)` 换成它；断言不变。
 - **心得**：凡是把生成内容塞进 argv 的测试都要按 Windows 的上限想；`runNode` 早就改走标准输入，但其它测试是各自写的，没跟上——同类调用应收敛到一个辅助函数。
+
+### 2026-12-04（续）：技能金丝雀的时间戳严格递增，Windows 上金丝雀开始前的运行不再算进本次对比（BUG，CI 偶发失败）
+
+- **问题**：5fcdd3a 的 Windows core 里 `TestCanaryCompareCountsOnlyThisCanary` 失败（`fresh canary must start empty, got candidate=0 current=2`），前几次同样代码在 Windows 上通过。原因：`canary_runs.created_at` 与 `canary_started_at` 都取 `nowUTC()`，对比按 `created_at >= 开始时间` 取数；Windows 时钟粒度粗，金丝雀开始前刚记下的两条生产运行与开始时间是同一时刻，被算进新金丝雀的「当前版本」一侧。真实使用中同样可能发生（开始灰度的同一时刻刚结束一条运行），只是概率低。
+- **改法**：`nowUTC()` 在进程内严格递增：与上一次相同或更早时加 1 纳秒（混合逻辑时钟的做法）。格式、比较方式不变。
+- **测试**：新增 `TestNowUTCStrictlyIncreasing`（连续 2 万次，定长、严格递增）。`go test ./internal/optimize -count=3`、`go vet`（含 GOOS=windows）通过。
+- **参考**：cockroachdb/cockroach `pkg/util/hlc/hlc.go` 的 `Clock.Now`：物理时钟未前进时在逻辑部分加一，保证单调（只借思路，不抄代码）。
+- **后续想法**：其它按文本时间戳 `>=` 截取窗口的地方（运行列表 `since`、会话 `since` 签名）可排查是否有同样的同刻问题。

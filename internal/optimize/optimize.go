@@ -605,6 +605,25 @@ func b2i(b bool) int {
 // nowUTC is a fixed-width UTC timestamp: the queries compare created_at as text, and
 // RFC3339Nano drops trailing zeros ("…:14.1Z" sorts after "…:14.12Z"), which made a canary's
 // own runs look older than the canary now and then.
-func nowUTC() string { return time.Now().UTC().Format(tsLayout) }
+//
+// It is also strictly increasing within the process: Windows' clock can return the same
+// instant for consecutive calls, so runs recorded just before a canary started got the
+// canary's start time and were counted in it ("created_at >= since"). A tie moves on by
+// one nanosecond, as a hybrid logical clock does.
+func nowUTC() string {
+	tsMu.Lock()
+	defer tsMu.Unlock()
+	t := time.Now().UTC()
+	if !t.After(tsLast) {
+		t = tsLast.Add(time.Nanosecond)
+	}
+	tsLast = t
+	return t.Format(tsLayout)
+}
+
+var (
+	tsMu   sync.Mutex
+	tsLast time.Time
+)
 
 const tsLayout = "2006-01-02T15:04:05.000000000Z"
