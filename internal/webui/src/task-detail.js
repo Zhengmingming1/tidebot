@@ -167,6 +167,10 @@
       }).join("") + "</tbody></table></div>";
   }
   // inlineEdit: click/Enter turns el into an input; Enter (Ctrl+Enter for multi-line) saves, Esc cancels.
+  // Leaving the field saves too. Clicking elsewhere blurs on pointerdown: the save starts at
+  // once (so a click on "Run now" / "Edit" can wait for it), but the editor stays in place until
+  // the press has become a click — the 4-row prompt editor collapsing then pulled the controls
+  // below it up ~100px and the click was lost. Leaving never pulls focus back to the field.
   function inlineEdit(el, multi, save) {
     var start = function () {
       if (el.classList.contains("editing")) return;
@@ -176,22 +180,29 @@
       var inp = $(multi ? "textarea" : "input", el);
       inp.value = old; inp.focus(); inp.select();
       var done = false;
-      var end = function (commit) {
+      var end = function (commit, blur) {
         if (done) return; done = true;
-        var nv = inp.value.trim();
-        el.classList.remove("editing"); el.textContent = commit && nv ? nv : old;
-        if (commit && nv && nv !== old) save(nv).catch(function (e) { el.textContent = old; fail(e); });
-        el.focus();
+        var nv = inp.value.trim(), keep = commit && nv ? nv : old;
+        if (commit && nv && nv !== old) save(nv).catch(function (e) { keep = old; if (!el.classList.contains("editing")) el.textContent = old; fail(e); });
+        var close = function () {
+          if (!inp.parentNode) return; // the page was repainted meanwhile
+          el.classList.remove("editing"); el.textContent = keep;
+          if (!blur) el.focus();
+        };
+        if (blur) afterPress(close); else close();
       };
       inp.addEventListener("keydown", function (e) {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); }
         else if (e.key === "Enter" && (!multi || submitKey(e))) { e.preventDefault(); end(true); }
       });
-      inp.addEventListener("blur", function () { end(true); });
+      inp.addEventListener("blur", function () { end(true, true); });
     };
     el.addEventListener("click", start);
     el.addEventListener("keydown", function (e) { if (e.key === "Enter" && !el.classList.contains("editing")) { e.preventDefault(); start(); } });
   }
+  // Whether the page shown is still this task (any tab): a late repaint must not cover a page
+  // the user went to meanwhile.
+  function taskHashIs(id) { var h = location.hash, p = "#/tasks/" + enc(id); return h === p || h.indexOf(p + "/") === 0; }
   // The task page's first requests; the intent prefetch asks for exactly these.
   function taskDetailPaths(id, tab) {
     var base = "/api/tasks/" + enc(id);
@@ -310,9 +321,21 @@
         "tasks", [[T("nav.tasks"), "#/tasks"], [t.name]]);
       var refreshTaskRail = wireTaskWorkspace(id, tab);
       var reload = function () { renderTaskDetail(id, tab); };
+      // An inline save still in flight: "Run now", "Edit" and "Duplicate" wait for
+      // it, so they act on the name / prompt just typed (leaving the field by clicking one of them
+      // starts the save in the same press). The repaint after it waits for the press, and only
+      // happens while this task is still the page shown.
+      var saving = null;
+      var saved = function (fn) { return function () { var self = this, args = arguments; return Promise.resolve(saving).catch(function () {}).then(function () { return fn.apply(self, args); }); }; };
       var patch = function (field) {
         return function (val) {
-          return api(base + "/form").then(function (d) { var f = d.form; f[field] = val; return api(base, { method: "PUT", body: f }); }).then(function () { toast(T("ie.saved")); reload(); });
+          var p = api(base + "/form").then(function (d) { var f = d.form; f[field] = val; return api(base, { method: "PUT", body: f }); }).then(function () {
+            toast(T("ie.saved"));
+            afterPress(function () { if (taskHashIs(id)) refresh(); });
+          });
+          saving = p.then(function () { if (saving === q) saving = null; }, function () { if (saving === q) saving = null; });
+          var q = saving;
+          return p;
         };
       };
       var keep = ovKeep; ovKeep = null;
@@ -347,16 +370,16 @@
       wireRows();
       var depButton=document.createElement("button");depButton.className="btn";depButton.textContent=T("dep.check");depButton.id="t-dependencies";
       $("#t-run").parentNode.insertBefore(depButton,$("#t-run"));depButton.onclick=function(){dependencyCheck({kind:"task",id:id});};
-      $("#t-run").addEventListener("click", function () { api(base + "/run", { method: "POST", body: {} }).then(function (res) { toast(startedText(res, "toast.run_started")); reload(); }).catch(startFail); });
-      $("#t-edit").addEventListener("click", function () { taskFormModal(id); });
-      $("#t-dup").addEventListener("click", async function () {
+      $("#t-run").addEventListener("click", saved(function () { return api(base + "/run", { method: "POST", body: {} }).then(function (res) { toast(startedText(res, "toast.run_started")); reload(); }).catch(startFail); }));
+      $("#t-edit").addEventListener("click", saved(function () { taskFormModal(id); }));
+      $("#t-dup").addEventListener("click", saved(async function () {
         if (t.cost_control_mode === "bypass" && !await confirmDialog({title:T("costmode.confirm_title"),body:T("costmode.warning"),ok:T("costmode.confirm_ok"),danger:true})) return;
         var b = $("#t-dup"); b.disabled = true;
         api(base + "/duplicate", { method: "POST", body: { name: T("td.dup_name", { n: t.name }) } }).then(function (c) {
           location.hash = "#/tasks/" + enc(c.id);
           toastUndo(T("td.dup_done", { n: c.name }), function () { api("/api/tasks/" + enc(c.id), { method: "DELETE" }).then(function () { location.hash = "#/tasks/" + enc(id); }).catch(fail); });
         }).catch(function (e) { b.disabled = false; fail(e); });
-      });
+      }));
       var deleting = false;
       $("#t-del").addEventListener("click", function () { confirmDialog({ title: T("td.del_title"), body: T("td.confirm_del", { n: t.name }), ok: T("td.delete"), danger: true, typeName: t.name }).then(function (y) { if (y) { deleting = true; stopPoll(); } if (y) api(base, { method: "DELETE" }).then(function () { toast(T("td.deleted")); location.hash = "#/tasks"; }).catch(fail); }); });
       var tg = $("#t-toggle");

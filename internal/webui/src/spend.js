@@ -36,18 +36,21 @@
     inp.focus(); inp.select();
     var done = false;
     var back = function (refocus) { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); btn.hidden = false; btn.classList.remove("editing"); if (refocus !== false) btn.focus(); };
-    // blur = the user went elsewhere: save a valid value, drop a bad one, never pull focus back
+    // blur = the user went elsewhere: save a valid value, drop a bad one, never pull focus back.
+    // Leaving by clicking fires blur on pointerdown; the editor stays (and the save's repaint
+    // waits, see capIdle) until that press has become a click, or the click was lost.
     var end = function (commit, blur) {
       if (done) return;
       var v = parseCap(inp.value);
-      if (commit && v !== null && isNaN(v)) { if (blur) { done = true; back(false); return; } inp.setAttribute("aria-invalid", "true"); wrap.classList.add("bad"); toast(T("sp.cap_bad"), true); inp.focus(); return; }
+      var undo = blur ? function () { afterPress(function () { back(false); }); } : back;
+      if (commit && v !== null && isNaN(v)) { if (blur) { done = true; undo(); return; } inp.setAttribute("aria-invalid", "true"); wrap.classList.add("bad"); toast(T("sp.cap_bad"), true); inp.focus(); return; }
       done = true;
-      if (!commit || v === null || inp.value.trim() === old || v === (old ? parseCap(old) : 0)) { back(!blur); return; }
-      var go = v > 0 ? Promise.resolve(true) : confirmDialog({ title: T("sp.cap_off_title", { name: name }), body: T("sp.cap_off_body"), ok: T("sp.cap_off_ok"), icon: "wallet", danger: true });
+      if (!commit || v === null || inp.value.trim() === old || v === (old ? parseCap(old) : 0)) { blur ? undo() : back(); return; }
+      var go = v > 0 ? Promise.resolve(true) : new Promise(function (r) { afterPress(r); }).then(function () { return confirmDialog({ title: T("sp.cap_off_title", { name: name }), body: T("sp.cap_off_body"), ok: T("sp.cap_off_ok"), icon: "wallet", danger: true }); });
       go.then(function (ok) {
-        if (!ok) { back(); return; }
+        if (!ok) { back(!blur); return; }
         inp.disabled = true;
-        return save(v).then(function () { toast(v > 0 ? T("sp.cap_saved", { name: name, v: usd(v) }) : T("sp.cap_off_done", { name: name })); }, function (e) { back(); fail(e); });
+        return save(v, blur).then(function () { toast(v > 0 ? T("sp.cap_saved", { name: name, v: usd(v) }) : T("sp.cap_off_done", { name: name })); }, function (e) { back(!blur); fail(e); });
       });
     };
     inp.addEventListener("input", function () { inp.removeAttribute("aria-invalid"); wrap.classList.remove("bad"); fit(); });
@@ -56,6 +59,14 @@
       else if (e.key === "Enter") { e.preventDefault(); end(true); }
     });
     inp.addEventListener("blur", function () { end(true, true); });
+  }
+  // Resolves once no press is held and no cap editor is open (one that is saving does not count): the repaint after a saved cap must
+  // not swallow the click that ended the edit, nor wipe the next cap's editor opened by it.
+  function capIdle() {
+    return new Promise(function (r) {
+      var go = function () { afterPress(function () { if (document.querySelector(".cap-in input:not(:disabled)")) setTimeout(go, 200); else r(); }); };
+      go();
+    });
   }
   function bucketName(b) { return b.scope === "global" ? T("sp.global") : b.scope === "bucket" ? (T("bucket." + b.scope_id) === "bucket." + b.scope_id ? cap(b.scope_id) : T("bucket." + b.scope_id)) : (taskNames[b.scope_id] || T("col.task") + " " + String(b.scope_id).slice(0, 12)); }
   var spendView = { range: "7d", by: "task", day: "" }, spendCache = {};
@@ -235,9 +246,9 @@
       $$("[data-bcap]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           var k = +btn.getAttribute("data-bcap");
-          editCap(btn, budgets[k], function (v) {
+          editCap(btn, budgets[k], function (v, blur) {
             return postBudget(k, { max_usd: v }).then(function () {
-              return refresh().then(function () { var nb = $('[data-bcap="' + k + '"]'); if (nb) nb.focus(); });
+              capIdle().then(refresh).then(function () { var nb = $('[data-bcap="' + k + '"]'); if (nb && !blur) nb.focus(); });
             });
           });
         });
