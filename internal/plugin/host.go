@@ -144,7 +144,7 @@ func (h *Host) ensure(pluginID string) (*proc, error) {
 	ctx := h.ctx
 	if h.open[pluginID] {
 		h.mu.Unlock()
-		return nil, errors.New("plugin circuit breaker is open")
+		return nil, ErrBreakerOpen
 	}
 	if p := h.procs[pluginID]; p != nil {
 		h.mu.Unlock()
@@ -156,19 +156,19 @@ func (h *Host) ensure(pluginID string) (*proc, error) {
 	}
 	in, err := h.Store.Get(ctx, pluginID)
 	if err != nil || in.Current == nil || !in.Enabled {
-		return nil, errors.New("plugin not installed or disabled")
+		return nil, ErrHostUnavailable
 	}
 	// Only granted permissions count: revoked host APIs are refused, revoked secrets not passed.
 	m := in.Current.Manifest.Restrict(in.Current.Approved)
 	if m.Runtime.Command == "" && m.Runtime.Builtin == "" {
-		return nil, errors.New("plugin has no runtime")
+		return nil, ErrNoRuntime
 	}
 	dataDir := filepath.Join(h.Store.Root, pluginID, "data")
 	_ = os.MkdirAll(dataDir, 0o700)
 	var cmd *exec.Cmd
 	if m.Runtime.Builtin != "" {
 		if in.Source != SourceOfficial || BuiltinExe == "" {
-			return nil, errors.New("builtin runtime unavailable")
+			return nil, ErrBuiltinUnavailable
 		}
 		cmd = exec.Command(BuiltinExe, append([]string{BuiltinArg, m.Runtime.Builtin, "plugin"}, m.Runtime.Args...)...)
 	} else {
@@ -334,6 +334,23 @@ func (p *proc) send(msg rpcMsg) error {
 	return err
 }
 
+// Errors of Host.Call, so callers can tell the owner why a connector test or a
+// trigger preview did not run (the texts are the ones the host always used).
+var (
+	ErrBreakerOpen        = errors.New("plugin circuit breaker is open")
+	ErrHostUnavailable    = errors.New("plugin not installed or disabled")
+	ErrNoRuntime          = errors.New("plugin has no runtime")
+	ErrBuiltinUnavailable = errors.New("builtin runtime unavailable")
+	ErrPluginExited       = errors.New("plugin exited")
+	ErrCallTimeout        = errors.New("plugin call timed out")
+)
+
+// CallError is an error the plugin itself answered (e.g. a connector test that the
+// remote service refused); Msg has the plugin's secrets redacted.
+type CallError struct{ Msg string }
+
+func (e *CallError) Error() string { return e.Msg }
+
 func (h *Host) call(p *proc, method string, params any, timeout time.Duration) (json.RawMessage, error) {
 	pb, _ := json.Marshal(params)
 	p.mu.Lock()
@@ -350,17 +367,17 @@ func (h *Host) call(p *proc, method string, params any, timeout time.Duration) (
 	select {
 	case msg, ok := <-ch:
 		if !ok {
-			return nil, errors.New("plugin exited")
+			return nil, ErrPluginExited
 		}
 		if msg.Error != nil {
-			return nil, errors.New(p.redact(msg.Error.Message))
+			return nil, &CallError{Msg: p.redact(msg.Error.Message)}
 		}
 		return msg.Result, nil
 	case <-time.After(timeout):
 		p.mu.Lock()
 		delete(p.pending, idv)
 		p.mu.Unlock()
-		return nil, errors.New("plugin call timed out")
+		return nil, ErrCallTimeout
 	}
 }
 

@@ -9440,3 +9440,38 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 待审阅的新版本可以在卡片上加一个小提示（「有一个未批准的本地版本 9.0.0」+ 继续审阅 / 丢弃），现在只能在 AI 迭代抽屉的版本列表里看到。
 - 同一份内容以不同来源再次暂存时返回旧版本、来源不变（如先本地上传官方原包再点官方安装），可考虑升级为 `official`。
 - `plugins.test` / `plugins.install_official` / `plugins.ai.*` 的错误仍是无类型 500；`ShouldConsolidate` 仍无调用方。
+
+## 2026-12-05：扩展的连接测试 / 触发器预览 / 官方安装 / AI 生成调用回带 code 的错误（BUG）
+
+- **问题**（前几轮遗留的后续想法「`plugins.test` / `plugins.install_official` / `plugins.ai.*` 的错误仍是无类型 500」）：这些调用被拒时一律返回无类型错误（IPC 是 500，HTTP 是不带 code 的 400），界面原样弹英文。实测：
+  - 扩展设置里点「测试发送」、新建触发器里点「试一下」：未知扩展、待审阅扩展、已停用扩展都显示同一句 `plugin not installed or disabled`；RSS 地址 404 时显示 `http 404`，看不出是扩展自己报的。
+  - AI 生成扩展时 tidebot 重启，轮询直接弹 `builder session not found (it may have expired)`；「重新生成」「取消」失败后按钮一直禁用。
+  - `plugins.trigger_fields` 的触发器不存在 / 扩展未装、`plugins.install_official` 不在官方目录的 id 同样是英文 500；缺 id 直接打到存储层。
+- **改法**（不加任何限制，只是把已有的拒绝说清楚）：
+  - `plugin/host.go` 给 `Host.Call` 的失败定义哨兵错误（`ErrBreakerOpen` / `ErrHostUnavailable` / `ErrNoRuntime` / `ErrBuiltinUnavailable` / `ErrPluginExited` / `ErrCallTimeout`，文字不变），扩展自己回的错误包成 `*CallError`（仍是脱敏后的原文）；官方目录加 `ErrNotOfficial`。
+  - 新增 `pluginCallErr`：未知扩展 404 `not_found`、待审阅 409 `not_installed`、已停用 409 `disabled`、熔断 409 `breaker_open`、无运行时 / 内置运行时不可用 409、进程退出 / 超时 409 `plugin_exited` / `plugin_timeout`、扩展自己报错 422 `plugin_error`（保留原文）；数据库等其它错误原样。`plugins.test` / `triggers.preview` 走它，缺 id 400。
+  - `plugins.trigger_fields`：未知 404、待审阅 409、触发器不存在 404 `trigger_not_found`。`plugins.install_official`：不在官方目录 404 `not_official`。
+  - `plugins.ai.*`：会话丢失 404 `job_not_found`；描述 / 修改说明长度 400 `bad_description` / `bad_message`；规格不合法 400 `bad_spec`（保留原因）；未确认规格 409 `spec_required`；没有可安装内容 / 自检未过 409；官方扩展 409 `official_readonly`；暂存 / 批准失败走 `pluginErr`。
+  - WebUI：新增 `plErrText`（`plFail`、设置弹窗、触发器预览共用），`plugin_error` 显示「扩展返回错误：<原文>」；AI 生成面板与迭代抽屉用 `aiFail`，「重新生成」「取消」失败后按钮恢复；扩展在别处卸载时迭代抽屉关闭、列表刷新。中英文案 17 条。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 试一下：RSS 地址 404 | `http 404` | 「扩展返回错误：http 404」（422 `plugin_error`） |
+| 测试发送：扩展已停用 | `plugin not installed or disabled` | 「这个扩展已停用，先在扩展页启用它」（409） |
+| 测试发送：扩展在别处卸载 | 同上 | 「这个扩展已被卸载」并刷新列表（404） |
+| AI 生成中 tidebot 重启 | `builder session not found …`、500 | 「这次生成会话已失效（可能 tidebot 重启过），请重新开始」（404） |
+| AI 迭代官方扩展 | `official plugins cannot be edited`、500 | 「官方扩展不能用 AI 修改」（409） |
+| 「重新生成」被拒 | 按钮一直禁用 | 按钮恢复、提示原因 |
+
+- **测试**：`internal/app/plugin_host_codes_test.go`（真实 agentd 内核：缺 id、不在官方目录、未知 / 待审阅 / 已停用扩展、触发器不存在、无运行时、真实官方 RSS 对 404 地址回 422 且保留原文、AI 会话丢失 / 描述太短 / 官方扩展 / 未确认规格 / 无可安装内容；熔断 / 退出 / 超时 / 包装后的错误按哨兵映射、未知错误原样），`internal/webui/plugin_host_errors_ui_test.go`（node 下跑真实 `plErrText` / `plFail` / `aiFail`：中英文案、`plugin_error` / `bad_spec` 带原文、无 code 交给 `fail`、扩展已卸载刷新列表；接线）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。演示 agentd 实跑新建触发器「试一下」，截图：`/workspace/tidebot-shots/2026-12-05-1145-plugin-host-errors{,-en,-midnight}.png`（1024×655，无横向溢出、无页面错误）。
+- **不是性能改动**。
+
+**心得**：宿主层把不同原因拼成一句英文（「未安装或已停用」）时，调用方就无法给出可操作的提示；在最底层定义哨兵错误、保持原文字不变，上层按需细分（再查一次存储区分未知 / 待审阅 / 停用），改动面最小。扩展自己报的错误和 tidebot 拒绝的错误要分开标出，否则用户分不清是配置错了还是 tidebot 出了问题。
+
+**参考**：golang/go `src/io/fs/fs.go` 的 `ErrNotExist` 等哨兵错误配合 `errors.Is`，调用方按语义判断而不是比较字符串（只借思路，不抄代码）。
+
+**后续想法**：
+- 新建触发器弹窗里输入订阅地址后直接点「试一下」：输入框失焦时出现「这是内网或本机地址…」提示，按钮在按下鼠标的瞬间下移约 18px，点在按钮上半部的点击会丢失（Playwright 实测复现）。提示位置可预留或改为不推动布局。
+- 通过 `agentctl call` 看到的仍是英文原文（IPC 只带消息），CLI 可按 code 打印中文提示。
+- `ShouldConsolidate` 仍无调用方；长期未审阅的暂存版本可在启动时清理。

@@ -28,7 +28,7 @@
           }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
         });
       });
-    }).catch(fail);
+    }).catch(plFail);
   }
   function applyPack(id) {
     rpc("plugins.apply_pack", { id: id }).then(function (r) {
@@ -113,13 +113,13 @@
       else if (j.status === "installed") btns = '<button type="button" class="btn primary" id="ai-done">' + esc(T("ai.done")) + "</button>";
       foot.innerHTML = '<span class="muted ai-foot-hint">' + ic("info", "sm") + esc(T("ai.foot")) + '</span><span class="grow"></span>' + btns;
       var on = function (sel, f) { var b = $(sel, foot); if (b) b.addEventListener("click", f); };
-      on("#ai-cancel", function (e) { e.currentTarget.disabled = true; rpc("plugins.ai.cancel", { job_id: j.id }).then(poll).catch(fail); });
+      on("#ai-cancel", function (e) { var b = e.currentTarget; b.disabled = true; rpc("plugins.ai.cancel", { job_id: j.id }).then(poll).catch(function (err) { b.disabled = false; aiFail(err); }); });
       on("#ai-back", function () { stop(); opts.back(); });
-      on("#ai-gen", function (e) { e.currentTarget.disabled = true; rpc("plugins.ai.generate", { job_id: j.id }).then(function (x) { last = ""; paint(x); poll(); }).catch(fail); });
+      on("#ai-gen", function (e) { var b = e.currentTarget; b.disabled = true; rpc("plugins.ai.generate", { job_id: j.id }).then(function (x) { last = ""; paint(x); poll(); }).catch(function (err) { b.disabled = false; aiFail(err); }); });
       on("#ai-install", function (e) {
         var granted = $$("[data-perm]", host).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
         e.currentTarget.disabled = true;
-        rpc("plugins.ai.install", { job_id: j.id, permissions: granted }).then(function (r) { toast(T("ai.installed_v", { v: r.version })); last = ""; poll(); if (opts.installed) opts.installed(r); }).catch(function (err) { e.currentTarget && (e.currentTarget.disabled = false); fail(err); });
+        rpc("plugins.ai.install", { job_id: j.id, permissions: granted }).then(function (r) { toast(T("ai.installed_v", { v: r.version })); last = ""; poll(); if (opts.installed) opts.installed(r); }).catch(function (err) { e.currentTarget && (e.currentTarget.disabled = false); aiFail(err); });
       });
       on("#ai-done", function () { stop(); opts.done(); });
     };
@@ -129,7 +129,7 @@
         paint(j);
         var busy = j.status === "drafting" || j.status === "generating" || j.status === "checking" || j.status === "installing";
         if (busy && !dead) timer = setTimeout(poll, 700);
-      }).catch(function (e) { if (!dead) { stop(); fail(e); } });
+      }).catch(function (e) { if (!dead) { stop(); aiFail(e); } });
     };
     paint(job); poll();
     return { stop: stop };
@@ -150,12 +150,20 @@
         $("#ai-next", foot).addEventListener("click", function (e) {
           draft = ta.value.trim(); if (draft.length < 8) { ta.focus(); toast(T("ai.too_short"), true); return; }
           e.currentTarget.disabled = true;
-          rpc("plugins.ai.draft", { description: draft }).then(function (j) { panel = aiPanel(body, j, { foot: foot, back: describe, done: function () { close(); refresh(); }, installed: function () {} }); }).catch(function (err) { e.target.disabled = false; fail(err); });
+          rpc("plugins.ai.draft", { description: draft }).then(function (j) { panel = aiPanel(body, j, { foot: foot, back: describe, done: function () { close(); refresh(); }, installed: function () {} }); }).catch(function (err) { e.target.disabled = false; aiFail(err); });
         });
       };
       describe();
     });
     var box = $("#modal-root .modal"); if (box) box.classList.add("ap-modal", "ai-modal");
+  }
+  // aiFail: a refused builder call (session lost when tidebot restarted, a spec not
+  // confirmed yet, an official extension) says why in the reader's language; extension
+  // errors (uninstalled elsewhere, review unfinished) go to plFail.
+  function aiFail(e) {
+    var code = e && e.data && e.data.code;
+    if (code && state.dict["ai.err_" + code] != null) { toast(code === "bad_spec" ? T("ai.err_bad_spec", { m: e.message || "" }) : T("ai.err_" + code), true); return; }
+    plFail(e);
   }
   // rbFail: a refused rollback (plugin uninstalled elsewhere, version gone, never
   // approved) says why in the reader's language instead of a raw server string.
@@ -182,9 +190,9 @@
             rpc("plugins.ai.iterate", { id: p.id, message: m }).then(function (j) {
               $("#ai-iter-msg", dw).closest(".field").classList.add("hidden");
               aiPanel($("#ai-iter-panel", dw), j, { steps: false, foot: $("#ai-iter-foot", dw), back: fill, done: fill, installed: function () {} });
-            }).catch(function (err) { e.target.disabled = false; fail(err); });
+            }).catch(function (err) { if (plGone(err)) closeDrawer(); else e.target.disabled = false; aiFail(err); });
           });
-        }).catch(fail);
+        }).catch(function (err) { if (plGone(err)) closeDrawer(); plFail(err); });
       };
       fill();
     });

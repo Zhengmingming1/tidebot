@@ -11,7 +11,7 @@ import (
 func TestPluginCallErrorsUI(t *testing.T) {
 	src := strings.ReplaceAll(appJSSource(t), "\r\n", "\n")
 	for _, want := range []string{
-		`state.dict["pl.err_" + code] != null) { toast(T("pl.err_" + code), true); if (plGone(e)) plRedraw(); return; }`,
+		`if (msg) { toast(msg, true); if (plGone(e)) plRedraw(); return; }`,
 		`if (plGone(e)) { toast(T("pl.uninstalled_already")); plRedraw(); } else plFail(e);`,
 		`b.disabled = true; rpc("plugins.enable"`,
 		`.catch(plFail); };`,

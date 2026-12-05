@@ -103,7 +103,7 @@ func (a *App) aiJob(idv string) (*AIJob, error) {
 	defer aiState.mu.Unlock()
 	j := aiState.jobs[idv]
 	if j == nil {
-		return nil, errors.New("builder session not found (it may have expired)")
+		return nil, capError(404, "job_not_found", errAIJobNotFound.Error())
 	}
 	return j, nil
 }
@@ -466,16 +466,16 @@ func (a *App) aiInstall(ctx context.Context, j *AIJob, granted []string) (map[st
 	st, passed, ws := j.Status, j.Passed, j.ws
 	aiState.mu.Unlock()
 	if st != "review" || ws == "" {
-		return nil, errors.New("nothing to install yet")
+		return nil, capError(409, "nothing_to_install", "nothing to install yet")
 	}
 	if !passed {
-		return nil, errors.New("self-check failed; fix the plugin before installing")
+		return nil, capError(409, "check_failed", "self-check failed; fix the plugin before installing")
 	}
 	a.aiUpdate(j, func(j *AIJob) { j.Status = "installing" })
 	v, err := a.Plugins.StageSource(ctx, ws, "", plugin.SourceAI)
 	if err != nil {
 		a.aiUpdate(j, func(j *AIJob) { j.Status = "review" })
-		return nil, err
+		return nil, pluginErr(err)
 	}
 	// Only the items the owner ticked are granted; nothing is granted automatically.
 	if granted == nil {
@@ -483,7 +483,7 @@ func (a *App) aiInstall(ctx context.Context, j *AIJob, granted []string) (map[st
 	}
 	if err := a.Plugins.Grant(ctx, v.ID, granted); err != nil {
 		a.aiUpdate(j, func(j *AIJob) { j.Status = "review" })
-		return nil, err
+		return nil, pluginErr(err)
 	}
 	pid := v.Manifest.ID
 	a.PluginHost.Stop(pid)
@@ -504,7 +504,7 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 			}](raw)
 			d := strings.TrimSpace(p.Description)
 			if len([]rune(d)) < 8 || len(d) > 4000 {
-				return nil, errors.New("describe the plugin in 8–4000 characters")
+				return nil, capError(400, "bad_description", "describe the plugin in 8–4000 characters")
 			}
 			d, n := RedactSecrets(d)
 			j := a.newAIJob("create", d)
@@ -523,7 +523,7 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 			}
 			if p.Spec != nil {
 				if err := ValidateSpec(p.Spec); err != nil {
-					return nil, err
+					return nil, capError(400, "bad_spec", err.Error())
 				}
 				a.aiUpdate(j, func(j *AIJob) { j.Spec = p.Spec })
 			}
@@ -531,7 +531,7 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 			ok := j.Spec != nil && (j.Status == "spec_ready" || j.Status == "review" || j.Status == "failed" || j.Status == "canceled")
 			aiState.mu.Unlock()
 			if !ok {
-				return nil, errors.New("confirm a spec first")
+				return nil, capError(409, "spec_required", "confirm a spec first")
 			}
 			a.aiBuild(j, "")
 			return a.aiView(j), nil
@@ -584,16 +584,22 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 				ID      string `json:"id"`
 				Message string `json:"message"`
 			}](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			in, err := a.Plugins.Get(ctx, p.ID)
-			if err != nil || in.Current == nil {
-				return nil, errors.New("plugin not installed")
+			if err != nil {
+				return nil, pluginErr(err)
+			}
+			if in.Current == nil {
+				return nil, pluginErr(plugin.ErrNotInstalled)
 			}
 			if in.Source != plugin.SourceAI && in.Source != plugin.SourceLocal {
-				return nil, errors.New("official plugins cannot be edited")
+				return nil, capError(409, "official_readonly", "official plugins cannot be edited")
 			}
 			msg := strings.TrimSpace(p.Message)
 			if len([]rune(msg)) < 2 || len(msg) > 4000 {
-				return nil, errors.New("say what to change (2–4000 characters)")
+				return nil, capError(400, "bad_message", "say what to change (2–4000 characters)")
 			}
 			msg, n := RedactSecrets(msg)
 			j := a.newAIJob("iterate", msg)
@@ -604,6 +610,9 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 		},
 		"plugins.ai.messages": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			rows, err := a.DB.QueryContext(ctx, `SELECT m.role, m.body, m.version_id, m.created_at, COALESCE(v.version,'') FROM plugin_ai_messages m LEFT JOIN plugin_versions v ON v.id=m.version_id WHERE m.plugin_id=? ORDER BY m.created_at, m.role DESC`, p.ID)
 			if err != nil {
 				return nil, err

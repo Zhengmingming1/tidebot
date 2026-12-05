@@ -96,6 +96,9 @@ func List() ([]Entry, error) {
 }
 
 // Get returns one catalog entry.
+// ErrNotOfficial: the id is not in the built-in catalog.
+var ErrNotOfficial = errors.New("not an official plugin")
+
 func Get(id string) (*Entry, error) {
 	once.Do(load)
 	if loadErr != nil {
@@ -103,7 +106,7 @@ func Get(id string) (*Entry, error) {
 	}
 	e := entries[id]
 	if e == nil {
-		return nil, errors.New("not an official plugin")
+		return nil, ErrNotOfficial
 	}
 	return e, nil
 }
@@ -112,7 +115,7 @@ func Get(id string) (*Entry, error) {
 func extract(id string) (string, error) {
 	root := path.Join("catalog", id)
 	if _, err := fs.Stat(catalogFS, root); err != nil {
-		return "", errors.New("not an official plugin")
+		return "", ErrNotOfficial
 	}
 	dir, err := os.MkdirTemp("", "tidebot-official-")
 	if err != nil {

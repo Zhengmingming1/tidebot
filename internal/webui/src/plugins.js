@@ -52,7 +52,7 @@
         var loadPF = function () {
           var x = ptrig[+((f.ptrig || {}).value || 0)]; if (!x) return;
           $("#tr-prev-out", root).innerHTML = "";
-          rpc("plugins.trigger_fields", { plugin_id: x.plugin, trigger_id: x.t.id }).then(function (fl) { pfields = fl || []; $("#tr-pf", root).innerHTML = schemaForm(pfields, trigMemory(x.plugin, x.t.id, pfields), {}, "t-" + x.plugin); wirePluginAutofill($("#tr-pf", root), x.plugin, pfields); }).catch(fail);
+          rpc("plugins.trigger_fields", { plugin_id: x.plugin, trigger_id: x.t.id }).then(function (fl) { pfields = fl || []; $("#tr-pf", root).innerHTML = schemaForm(pfields, trigMemory(x.plugin, x.t.id, pfields), {}, "t-" + x.plugin); wirePluginAutofill($("#tr-pf", root), x.plugin, pfields); }).catch(plFail);
         };
         var sync = function () { $$("[data-k]", f).forEach(function (x) { x.classList.toggle("hidden", x.getAttribute("data-k") !== f.kind.value); }); if (f.kind.value === "plugin" && !pfields.length) loadPF(); };
         f.kind.addEventListener("change", sync); sync();
@@ -65,7 +65,7 @@
             prevBtn.disabled = false;
             var items = (r && r.items) || [];
             out.innerHTML = items.length ? '<ul class="tr-prev">' + items.map(function (it) { return "<li><strong>" + esc(it.title || it.subject || it.url || "") + '</strong> <span class="muted">' + esc(it.published || it.date || it.from || "") + "</span>" + (it.text || it.summary || it.snippet ? '<small class="muted">' + esc(String(it.text || it.summary || it.snippet).slice(0, 220)) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : '<p class="muted">' + esc(T("tr.preview_none")) + "</p>";
-          }).catch(function (e) { prevBtn.disabled = false; out.innerHTML = '<p class="notice bad">' + ic("x", "sm") + esc(e.message) + "</p>"; });
+          }).catch(function (e) { prevBtn.disabled = false; out.innerHTML = '<p class="notice bad">' + ic("x", "sm") + esc(plErrText(e) || e.message) + "</p>"; });
         });
         f.addEventListener("submit", function (e) {
           e.preventDefault();
@@ -378,8 +378,7 @@
         if (p.source === "official") wirePluginAutofill(f, p.id, cv.fields || []);
         var showErr = function (e) {
           if (plGone(e)) { close(); plFail(e); return; }
-          var code = e && e.data && e.data.code;
-          okm.classList.add("hidden"); err.textContent = code && state.dict["pl.err_" + code] != null ? T("pl.err_" + code) : e.message; err.classList.remove("hidden");
+          okm.classList.add("hidden"); err.textContent = plErrText(e) || e.message; err.classList.remove("hidden");
         };
         f.addEventListener("submit", function (e) {
           e.preventDefault();
@@ -404,8 +403,16 @@
   // finished, a permission it never asked for) says why in the reader's language and,
   // when the extension is gone, redraws the list; anything else goes to fail.
   function plFail(e) {
-    var code = e && e.data && e.data.code;
-    if (code && state.dict["pl.err_" + code] != null) { toast(T("pl.err_" + code), true); if (plGone(e)) plRedraw(); return; }
+    var msg = plErrText(e);
+    if (msg) { toast(msg, true); if (plGone(e)) plRedraw(); return; }
     fail(e);
+  }
+  // plErrText: the reader's-language text of a coded extension error ("" when the code
+  // has none). plugin_error is the extension's own answer (e.g. the remote service
+  // refused the token), so its text is kept after a localized lead.
+  function plErrText(e) {
+    var code = e && e.data && e.data.code;
+    if (!code || state.dict["pl.err_" + code] == null) return "";
+    return code === "plugin_error" ? T("pl.err_plugin_error", { m: e.message || "" }) : T("pl.err_" + code);
   }
 

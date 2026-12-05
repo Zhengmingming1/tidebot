@@ -43,9 +43,12 @@ func (a *App) officialRPC() map[string]rpcFunc {
 		// plugins.approve with the items the owner ticked; nothing is granted here.
 		"plugins.install_official": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			v, err := official.Stage(ctx, a.Plugins, p.ID)
 			if err != nil {
-				return nil, err
+				return nil, officialErr(err)
 			}
 			newPerms := v.Requested
 			if in, err := a.Plugins.Get(ctx, p.ID); err == nil && in.Current != nil {
@@ -61,9 +64,12 @@ func (a *App) officialRPC() map[string]rpcFunc {
 				ID     string         `json:"id"`
 				Config map[string]any `json:"config"`
 			}](raw)
+			if err := needID(p.ID); err != nil {
+				return nil, err
+			}
 			res, err := a.PluginHost.Call(p.ID, "plugin.test", map[string]any{"config": p.Config})
 			if err != nil {
-				return nil, err
+				return nil, a.pluginCallErr(ctx, p.ID, err)
 			}
 			var out any
 			_ = json.Unmarshal(res, &out)
@@ -74,9 +80,12 @@ func (a *App) officialRPC() map[string]rpcFunc {
 				PluginID string         `json:"plugin_id"`
 				Config   map[string]any `json:"config"`
 			}](raw)
+			if err := needField("plugin_id", p.PluginID); err != nil {
+				return nil, err
+			}
 			res, err := a.PluginHost.Call(p.PluginID, "trigger.preview", map[string]any{"config": p.Config})
 			if err != nil {
-				return nil, err
+				return nil, a.pluginCallErr(ctx, p.PluginID, err)
 			}
 			var out any
 			_ = json.Unmarshal(res, &out)
@@ -87,9 +96,15 @@ func (a *App) officialRPC() map[string]rpcFunc {
 				PluginID  string `json:"plugin_id"`
 				TriggerID string `json:"trigger_id"`
 			}](raw)
+			if err := needField("plugin_id", p.PluginID); err != nil {
+				return nil, err
+			}
 			in, err := a.Plugins.Get(ctx, p.PluginID)
-			if err != nil || in.Current == nil {
-				return nil, errors.New("plugin not installed")
+			if err != nil {
+				return nil, pluginErr(err)
+			}
+			if in.Current == nil {
+				return nil, pluginErr(plugin.ErrNotInstalled)
 			}
 			for _, t := range in.Current.Manifest.Contributes.Triggers {
 				if t.ID == p.TriggerID {
@@ -99,7 +114,7 @@ func (a *App) officialRPC() map[string]rpcFunc {
 					return plugin.ParseSchema(t.ConfigSchema)
 				}
 			}
-			return nil, errors.New("no such trigger")
+			return nil, capError(404, "trigger_not_found", "this plugin has no such trigger")
 		},
 		"plugins.apply_pack": func(ctx context.Context, raw json.RawMessage) (any, error) {
 			p, _ := decode[struct{ ID string }](raw)
