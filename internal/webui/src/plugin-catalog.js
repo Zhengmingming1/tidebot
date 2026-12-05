@@ -19,23 +19,24 @@
         '<p class="hint">' + esc(T("pl.grant_hint")) + '</p><div class="actions"><button type="button" class="btn ghost" data-close>' + esc(T("btn.cancel")) + '</button><button type="button" class="btn primary" id="of-ok">' + ic("shield", "sm") + esc(T("pl.approve")) + "</button></div>", function (root, close) {
         $("#of-ok", root).addEventListener("click", function (e) {
           e.currentTarget.disabled = true;
-          var granted = $$("[data-perm]", root).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+          var granted = $$("[data-perm]", root).filter(function (c) { return c.checked; }).map(function (c) { return c.value; }), re = refreshHere();
           rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () {
             close(); toast(T("pl.installed_ok", { n: T("of." + id + ".n") }));
             var m = ver.manifest || {};
-            if (m.config_schema && m.config_schema.properties) pluginConfigModal({ id: id, name: m.name, source: "official" }, id === "daily-digest" ? function () { applyPack(id); } : refresh);
-            else refresh();
+            if (m.config_schema && m.config_schema.properties) pluginConfigModal({ id: id, name: m.name, source: "official" }, id === "daily-digest" ? function () { applyPack(id); } : re);
+            else re();
           }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
         });
       });
     }).catch(plFail);
   }
   function applyPack(id) {
+    var re = refreshHere();
     rpc("plugins.apply_pack", { id: id }).then(function (r) {
       var miss = r.missing_plugins || [];
       toast(r.duplicate ? T("of.pack_dup") : T("of.pack_done"));
       if (miss.length) toast(T("of.pack_missing", { p: miss.map(function (x) { return T("of." + x + ".n"); }).join("、") }), true);
-      if (r.task_ids && r.task_ids[0] && !r.duplicate) location.hash = "#/tasks/" + enc(r.task_ids[0]); else refresh();
+      if (r.task_ids && r.task_ids[0] && !r.duplicate) location.hash = "#/tasks/" + enc(r.task_ids[0]); else re();
     }).catch(fail);
   }
 
@@ -150,7 +151,8 @@
         $("#ai-next", foot).addEventListener("click", function (e) {
           draft = ta.value.trim(); if (draft.length < 8) { ta.focus(); toast(T("ai.too_short"), true); return; }
           e.currentTarget.disabled = true;
-          rpc("plugins.ai.draft", { description: draft }).then(function (j) { panel = aiPanel(body, j, { foot: foot, back: describe, done: function () { close(); refresh(); }, installed: function () {} }); }).catch(function (err) { e.target.disabled = false; aiFail(err); });
+          var re = refreshHere();
+          rpc("plugins.ai.draft", { description: draft }).then(function (j) { panel = aiPanel(body, j, { foot: foot, back: describe, done: function () { close(); re(); }, installed: function () {} }); }).catch(function (err) { e.target.disabled = false; aiFail(err); });
         });
       };
       describe();
@@ -293,12 +295,12 @@
       (trig.length ? "<h4>" + esc(T("pl.contrib_triggers")) + "</h4><p>" + trig.map(function (t) { return '<span class="pill plain">' + esc(t.kind + ": " + (t.title || t.id)) + "</span>"; }).join(" ") + "</p>" : "") +
       '<p class="hint">' + esc(T("pl.grant_hint")) + '</p></div><div class="actions"><button type="button" class="btn ghost" data-close>' + esc(T("btn.cancel")) + '</button><button type="button" class="btn primary" id="pl-rv-ok">' + ic("shield", "sm") + esc(T("pl.approve")) + "</button></div>", function (root, close) {
       $("#pl-rv-ok", root).addEventListener("click", function (e) {
-        var b = e.currentTarget; b.disabled = true;
+        var b = e.currentTarget, re = refreshHere(); b.disabled = true;
         var granted = $$("[data-perm]", root).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
         rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () {
           close(); toast(T("pl.installed_ok", { n: plName(p) }));
-          if (m.config_schema && m.config_schema.properties) pluginConfigModal({ id: p.id, name: m.name, source: p.source }, refresh);
-          else refresh();
+          if (m.config_schema && m.config_schema.properties) pluginConfigModal({ id: p.id, name: m.name, source: p.source }, re);
+          else re();
         }).catch(function (err) { if (plGone(err)) close(); else b.disabled = false; plFail(err); });
       });
     });
@@ -325,15 +327,16 @@
         '<h2 class="sec-h">' + ic("globe") + esc(T("pl.triggers")) + '<span class="grow"></span><button class="btn sm" id="tr-add">' + ic("plus", "sm") + esc(T("tr.new")) + "</button></h2>" + trow +
         '<section class="card"><div class="card-head"><span class="ico">' + ic("receipt") + "</span><h2>" + esc(T("pl.backups")) + "</h2></div>" + brow + "</section>", "plugins", [[T("nav.plugins"), "#/plugins"], [T("cap.tab_plugins")]]);
       $$("[data-pl-uninstall]").forEach(function (b) { b.addEventListener("click", function () {
-        var pid = b.getAttribute("data-pl-uninstall");
+        var pid = b.getAttribute("data-pl-uninstall"), re = refreshHere();
         confirmDialog({ title: T("pl.uninstall_title"), body: T("pl.uninstall_confirm"), ok: T("pl.uninstall"), danger: true, typeName: pid }).then(function (y) {
           // already uninstalled elsewhere: what was asked for is done, so say so and redraw
-          if (y) rpc("plugins.uninstall", { id: pid }).then(refresh).catch(function (e) { if (plGone(e)) { toast(T("pl.uninstalled_already")); plRedraw(); } else plFail(e); });
+          if (y) rpc("plugins.uninstall", { id: pid }).then(re).catch(function (e) { if (plGone(e)) { toast(T("pl.uninstalled_already")); plRedraw(); } else plFail(e); });
         });
       }); });
       $$("[data-trg-del]").forEach(function (b) { b.addEventListener("click", function () {
+        var re = refreshHere();
         confirmDialog({ title: T("tr.del_title"), body: T("tr.confirm_del"), ok: T("btn.remove"), danger: true }).then(function (y) {
-          if (y) rpc("triggers.delete", { id: b.getAttribute("data-trg-del") }).then(refresh).catch(fail);
+          if (y) rpc("triggers.delete", { id: b.getAttribute("data-trg-del") }).then(re).catch(fail);
         });
       }); });
       $("#pl-add").addEventListener("click", pluginInstallModal);
@@ -349,18 +352,19 @@
       $$("[data-pl-review]").forEach(function (b) { b.addEventListener("click", function () { plResumeReview(byId[b.getAttribute("data-pl-review")]); }); });
       $$("[data-pl-ai]").forEach(function (b) { b.addEventListener("click", function () { aiIterateDrawer(byId[b.getAttribute("data-pl-ai")]); }); });
       $$("[data-pl-cfg]").forEach(function (b) { b.addEventListener("click", function () { var pp = byId[b.getAttribute("data-pl-cfg")]; pluginConfigModal(pp, pp.id === "daily-digest" ? refresh : null); }); });
-      $$("[data-pl-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"); b.disabled = true; rpc("plugins.enable", { id: b.getAttribute("data-pl-en"), enabled: on }).then(function () { toast(T(on ? "pl.enabled_on" : "pl.enabled_off")); refresh(); }).catch(function (e) { b.disabled = false; plFail(e); }); }); });
+      $$("[data-pl-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"), re = refreshHere(); b.disabled = true; rpc("plugins.enable", { id: b.getAttribute("data-pl-en"), enabled: on }).then(function () { toast(T(on ? "pl.enabled_on" : "pl.enabled_off")); re(); }).catch(function (e) { b.disabled = false; plFail(e); }); }); });
       $$("[data-perm-t]").forEach(function (b) { b.addEventListener("click", function () {
-        var pid = b.getAttribute("data-perm-t"), perm = b.getAttribute("data-perm-v"), on = !!b.getAttribute("data-on");
-        var go = function () { rpc("plugins.permission", { id: pid, permission: perm, granted: !on }).then(function () { toast(T(on ? "perm.revoked" : "perm.granted")); refresh(); }).catch(plFail); };
+        var pid = b.getAttribute("data-perm-t"), perm = b.getAttribute("data-perm-v"), on = !!b.getAttribute("data-on"), re = refreshHere();
+        var go = function () { rpc("plugins.permission", { id: pid, permission: perm, granted: !on }).then(function () { toast(T(on ? "perm.revoked" : "perm.granted")); re(); }).catch(plFail); };
         if (on) confirmDialog({ title: T("perm.revoke_title"), body: T("perm.revoke_body", { p: perm }), ok: T("perm.revoke"), danger: true }).then(function (y) { if (y) go(); }); else go();
       }); });
-      $$("[data-trg-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"); rpc("triggers.enable", { id: b.getAttribute("data-trg-en"), enabled: on }).then(function () { toast(T(on ? "tr.on" : "tr.off")); refresh(); }).catch(fail); }); });
-      $$("[data-trg-test]").forEach(function (b) { b.addEventListener("click", function () { b.disabled = true; rpc("triggers.test", { id: b.getAttribute("data-trg-test") }).then(function () { toast(T("tr.test_sent")); setTimeout(refresh, 800); }).catch(function (e) { b.disabled = false; fail(e); }); }); });
+      $$("[data-trg-en]").forEach(function (b) { b.addEventListener("click", function () { var on = !b.classList.contains("on"), re = refreshHere(); rpc("triggers.enable", { id: b.getAttribute("data-trg-en"), enabled: on }).then(function () { toast(T(on ? "tr.on" : "tr.off")); re(); }).catch(fail); }); });
+      $$("[data-trg-test]").forEach(function (b) { b.addEventListener("click", function () { var re = refreshHere(); b.disabled = true; rpc("triggers.test", { id: b.getAttribute("data-trg-test") }).then(function () { toast(T("tr.test_sent")); setTimeout(re, 800); }).catch(function (e) { b.disabled = false; fail(e); }); }); });
       $$("[data-copy]").forEach(function (b) { b.addEventListener("click", function () { copyText(b.getAttribute("data-copy")).catch(fail); }); });
       $("#tr-add").addEventListener("click", function () { triggerModal(plugins); });
       $("#bk-now").addEventListener("click", function () {
-        rpc("backup.create", {}).then(function (r) { toast(T("pl.backup_done", { path: r.path })); refresh(); }).catch(function (e) { toast(e.message, true); });
+        var re = refreshHere();
+        rpc("backup.create", {}).then(function (r) { toast(T("pl.backup_done", { path: r.path })); re(); }).catch(function (e) { toast(e.message, true); });
       });
     });
   }

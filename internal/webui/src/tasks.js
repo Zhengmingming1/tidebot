@@ -207,19 +207,20 @@
         rows();
       }
       if ($("#ttag")) $("#ttag").addEventListener("change", function (e) { v.tag = ""; setTag(e.target.value); });
-      $("#tb-tag").addEventListener("click", function () { tagBatchModal(Object.keys(v.sel), tagList.map(function (g) { return { tag: g, n: tagN[g] }; }), function () { v.sel = {}; refresh(); }); });
+      $("#tb-tag").addEventListener("click", function () { var re = refreshHere(); tagBatchModal(Object.keys(v.sel), tagList.map(function (g) { return { tag: g, n: tagN[g] }; }), function () { v.sel = {}; re(); }); });
       $$("[data-sort]").forEach(function (b) { b.addEventListener("click", function () { var k = b.getAttribute("data-sort"); if (v.sort === k) v.dir = -v.dir; else { v.sort = k; v.dir = 1; } renderTasks(); }); });
       $("#tall").addEventListener("change", function (e) { $$("[data-pick]", body).forEach(function (c) { c.checked = e.target.checked; if (c.checked) v.sel[c.getAttribute("data-pick")] = 1; else delete v.sel[c.getAttribute("data-pick")]; }); batch(); });
       $("#tclear").addEventListener("click", function () { v.sel = {}; rows(); });
       $$("[data-batch]").forEach(function (b) { b.addEventListener("click", function () {
         var act = b.getAttribute("data-batch"), ids = Object.keys(v.sel);
         var go = function () {
+          var re = refreshHere();
           api("/api/tasks/batch", { method: "POST", body: { ids: ids, action: act } }).then(function (r) {
             var inv = { pause: "resume", resume: "pause" }[act];
             if (r.failed && r.failed.length) toast(T("tl.batch_partial", { n: r.done, f: r.failed.length }), true);
-            else if (inv) toastUndo(T("tl.batch_done_" + act, { n: r.done }), function () { api("/api/tasks/batch", { method: "POST", body: { ids: ids, action: inv } }).then(function () { refresh(); }).catch(fail); });
+            else if (inv) toastUndo(T("tl.batch_done_" + act, { n: r.done }), function () { var re2 = refreshHere(); api("/api/tasks/batch", { method: "POST", body: { ids: ids, action: inv } }).then(function () { re2(); }).catch(fail); });
             else toast(T("tl.batch_done_" + act, { n: r.done }));
-            v.sel = {}; refresh();
+            v.sel = {}; re();
           }).catch(fail);
         };
         if (act === "delete") confirmDialog({ title: T("tl.del_title", { n: ids.length }), body: T("tl.del_body"), ok: T("td.delete"), danger: true }).then(function (y) { if (y) go(); });

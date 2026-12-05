@@ -239,8 +239,9 @@
       }).join('') + '</div><details><summary>' + esc(T("cap.audit")) + '</summary><ol class="cap-findings">' + events.map(function (e) { return '<li>' + esc([e.created_at, e.actor, e.action, e.result].join(' · ')) + '</li>'; }).join('') + '</ol></details><p class="field-err" id="cap-manage-error" role="alert"></p><div class="actions"><a class="btn sm" href="/api/capabilities/' + enc(capID) + '/export" download>' + esc(T("cap.export")) + '</a><button class="btn sm" type="button" id="cap-rescan">' + esc(T("cap.rescan")) + '</button><button class="btn sm" type="button" id="cap-update">' + esc(T("cap.update")) + '</button><button class="btn sm" type="button" id="cap-smoke">' + esc(T("cap.smoke")) + '</button><button class="btn sm" type="button" id="cap-deactivate">' + esc(T("cap.deactivate")) + '</button><button class="btn sm" type="button" id="cap-clean-snapshots">' + esc(T("cap.clean_snapshots")) + '</button><button class="btn sm danger" type="button" id="cap-clear-credentials">' + esc(T("cap.clear_credentials")) + '</button><button class="btn sm danger" type="button" id="cap-uninstall">' + esc(T("cap.uninstall")) + '</button><button class="btn ghost" type="button" data-close>' + esc(T("btn.close")) + '</button></div>', function (root, close) {
         var error = function (e) { var el = $("#cap-manage-error", root); if (el) el.textContent = e.message; else toast(e.message, true); };
         $$("[data-cap-rollback]", root).forEach(function (b) { b.addEventListener("click", function () {
+          var re = refreshHere();
           confirmDialog({ title: T("cap.rollback"), body: T("cap.rollback_note"), ok: T("cap.rollback") }).then(function (yes) { if (!yes) return; b.disabled = true;
-            return api("/api/capabilities/" + enc(capID) + "/rollback", { method: "POST", body: { version_id: b.getAttribute("data-cap-rollback") } }).then(function () { close(); refresh(); });
+            return api("/api/capabilities/" + enc(capID) + "/rollback", { method: "POST", body: { version_id: b.getAttribute("data-cap-rollback") } }).then(function () { close(); re(); });
           }).catch(function (e) { b.disabled = false; error(e); });
         }); });
         $("#cap-rescan", root).addEventListener("click", function (e) { var b=e.currentTarget;b.disabled=true;
@@ -254,15 +255,15 @@
         $("#cap-default", root).addEventListener("change", function (e) { var b=e.currentTarget,value=b.checked;b.disabled=true;
           api("/api/capabilities/"+enc(capID)+"/default", {method:"POST",body:{default_enabled:value}}).catch(function(err){b.checked=!value;error(err);}).finally(function(){b.disabled=false;});
         });
-        $("#cap-deactivate", root).addEventListener("click", function(e){var b=e.currentTarget;
-          confirmDialog({title:T("cap.deactivate"),body:T("cap.deactivate_note"),ok:T("cap.deactivate")}).then(function(yes){if(!yes)return;b.disabled=true;return api("/api/capabilities/"+enc(capID)+"/deactivate",{method:"POST",body:{reviewed:true}}).then(function(){close();refresh();});}).catch(error).finally(function(){b.disabled=false;});
+        $("#cap-deactivate", root).addEventListener("click", function(e){var b=e.currentTarget,re=refreshHere();
+          confirmDialog({title:T("cap.deactivate"),body:T("cap.deactivate_note"),ok:T("cap.deactivate")}).then(function(yes){if(!yes)return;b.disabled=true;return api("/api/capabilities/"+enc(capID)+"/deactivate",{method:"POST",body:{reviewed:true}}).then(function(){close();re();});}).catch(error).finally(function(){b.disabled=false;});
         });
         $("#cap-smoke", root).addEventListener("click", function(e){var b=e.currentTarget;b.disabled=true;
           capInNewSession(function(session){return api("/api/chat-sessions/"+enc(session.id)+"/bindings",{method:"PUT",body:{skills:[],capabilities:[capID]}}).then(function(){draftSave("cs_"+session.id,T("cap.smoke_prompt"));draftFlush();close();location.hash="#/chat/"+enc(session.id);toast(T("cap.smoke_note"));});}).catch(error).finally(function(){b.disabled=false;});
         });
-        $("#cap-clean-snapshots", root).addEventListener("click", function (e) { var b = e.currentTarget;
+        $("#cap-clean-snapshots", root).addEventListener("click", function (e) { var b = e.currentTarget, re = refreshHere();
           confirmDialog({ title: T("cap.clean_snapshots"), body: T("cap.clean_snapshots_note"), ok: T("cap.clean_snapshots") }).then(function (yes) { if (!yes) return; b.disabled = true;
-            return api("/api/capabilities/" + enc(capID) + "/gc", { method: "POST", body: { reviewed: true } }).then(function () { close(); refresh(); });
+            return api("/api/capabilities/" + enc(capID) + "/gc", { method: "POST", body: { reviewed: true } }).then(function () { close(); re(); });
           }).catch(error).finally(function () { b.disabled = false; });
         });
         $("#cap-clear-credentials", root).addEventListener("click", function (e) { var b = e.currentTarget;
@@ -270,9 +271,9 @@
             return api("/api/capabilities/" + enc(capID) + "/credentials_clear", { method: "POST", body: { reviewed: true } }).then(function () { toast(T("cap.credentials_cleared")); });
           }).catch(error).finally(function () { b.disabled = false; });
         });
-        $("#cap-uninstall", root).addEventListener("click", function (e) { var b = e.currentTarget;
+        $("#cap-uninstall", root).addEventListener("click", function (e) { var b = e.currentTarget, re = refreshHere();
           confirmDialog({ title: T("cap.uninstall"), body: T("cap.uninstall_note"), ok: T("cap.uninstall"), danger: true }).then(function (yes) { if (!yes) return; b.disabled = true;
-            return api("/api/capabilities/" + enc(capID) + "/uninstall", { method: "POST", body: {} }).then(function (report) { close(); refresh(); capUninstallReport(report); });
+            return api("/api/capabilities/" + enc(capID) + "/uninstall", { method: "POST", body: {} }).then(function (report) { close(); re(); capUninstallReport(report); });
           }).catch(function (e) { b.disabled = false; error(e); });
         });
       });

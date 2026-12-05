@@ -281,8 +281,8 @@
         });
       });
       if ($("#rd-stop")) $("#rd-stop").addEventListener("click", function (e) {
-        var b = e.currentTarget; b.disabled = true;
-        stopRun(id, r.status).then(function (y) { if (y) refresh(); else b.disabled = false; }).catch(function (err) { b.disabled = false; fail(err); });
+        var b = e.currentTarget, re = refreshHere(); b.disabled = true;
+        stopRun(id, r.status).then(function (y) { if (y) re(); else b.disabled = false; }).catch(function (err) { b.disabled = false; fail(err); });
       });
       if ($("#rd-ans")) bindRunAnswer($("#rd-ans"), r);
       if ($("#rd-chg")) bindRunChanges($("#rd-chg"), r);

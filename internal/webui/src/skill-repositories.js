@@ -63,7 +63,8 @@
       confirmDialog({ title: T("sr.apply"), body: T("sr.apply_hint") + (s.local_modified ? " " + T("sr.local_modified") : ""), ok: T("sr.apply") }).then(function (yes) {
         if (!yes) return;
         b.disabled = true;
-        api('/api/skills/' + enc(s.skill_id) + '/repository-apply', { method: 'POST', body: { version_id: s.latest_version_id, expected_current_version_id: s.current_version_id } }).then(function () { toast(T("sr.applied")); refresh(); }).catch(function (e) { b.disabled = false; fail(e); });
+        var re = refreshHere();
+        api('/api/skills/' + enc(s.skill_id) + '/repository-apply', { method: 'POST', body: { version_id: s.latest_version_id, expected_current_version_id: s.current_version_id } }).then(function () { toast(T("sr.applied")); re(); }).catch(function (e) { b.disabled = false; fail(e); });
       });
     };
   }
@@ -210,7 +211,8 @@
     $('#sr-remove').onclick = function () { repositoryRemove(repo); };
     $('#sr-clear-cache').onclick = function () {
       confirmDialog({ title: T('sr.clear_cache'), body: T('sr.clear_cache_hint'), ok: T('sr.clear_cache') }).then(function (yes) {
-        if (yes) api('/api/skill-repositories/' + enc(repo.id) + '/clear-cache', {method:'POST'}).then(function () { toast(T('sr.cache_cleared')); refresh(); }).catch(fail);
+        var re = refreshHere();
+        if (yes) api('/api/skill-repositories/' + enc(repo.id) + '/clear-cache', {method:'POST'}).then(function () { toast(T('sr.cache_cleared')); re(); }).catch(fail);
       });
     };
     $('#sr-scan').onclick = function () {

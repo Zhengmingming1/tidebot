@@ -59,7 +59,7 @@ ctx.stopRepositoryScan(); assert(didAbort); assert.equal(ctx.repositoryScan,null
  assert.equal(mounts,0);
  // The source panel only changes current after the user confirms, and sends the expected version.
  const btn={}; ctx.$=()=>btn; let calls=[], refreshed=0;
- ctx.confirmDialog=()=>Promise.resolve(false); ctx.api=(...a)=>{calls.push(a);return Promise.resolve({});};ctx.refresh=()=>{refreshed++;};ctx.toast=()=>{};ctx.fail=e=>{throw e;};
+ ctx.confirmDialog=()=>Promise.resolve(false); ctx.api=(...a)=>{calls.push(a);return Promise.resolve({});};ctx.refresh=()=>{refreshed++;};ctx.refreshHere=()=>()=>ctx.refresh();ctx.toast=()=>{};ctx.fail=e=>{throw e;};
  ctx.wireRepositorySource({...src,latest_version_id:'v2'},{});btn.onclick();await new Promise(r=>setTimeout(r,0));assert.equal(calls.length,0);
  ctx.confirmDialog=()=>Promise.resolve(true);btn.onclick();await new Promise(r=>setTimeout(r,0));
  assert.equal(calls[0][0],'/api/skills/s/repository-apply');

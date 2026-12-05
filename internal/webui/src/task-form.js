@@ -452,10 +452,11 @@
           var btn = f.querySelector(".btn.primary"); btn.disabled = true;
           var consent = body.cost_control.mode === "bypass" && (!tf.cost_control || tf.cost_control.mode !== "bypass") ? confirmCostBypass(root,body.name) : Promise.resolve(true);
           if (body.run_mode === "exec") consent = consent.then(function (ok) { return ok && execFirstUse(st.sandbox, $(".modal", root) || root); });
+          var re = refreshHere();
           consent.then(function(ok){ if(!ok){btn.disabled=false;return;} return api(taskId ? "/api/tasks/" + enc(taskId) : "/api/tasks", { method: taskId ? "PUT" : "POST", body: body }).then(function (t) {
             if (drafty) draftClear("task");
             close(); toast(T(taskId ? "tf.saved" : "tf.created"));
-            if (taskId) refresh(); else location.hash = "#/tasks/" + enc(t.id);
+            if (taskId) re(); else location.hash = "#/tasks/" + enc(t.id);
           }).catch(function (err) { btn.disabled = false; fail(err); }); });
         });
       });

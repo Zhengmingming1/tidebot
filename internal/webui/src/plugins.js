@@ -16,8 +16,8 @@
           $$("[data-close]", foot).forEach(function (b) { b.addEventListener("click", close); });
           $("#pl-ok", foot).addEventListener("click", function (e) {
             e.target.disabled = true;
-            var granted = $$("[data-perm]", prev).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-            rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () { close(); toast(T("pl.installed_ok", { n: m.name || m.id })); refresh(); }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
+            var granted = $$("[data-perm]", prev).filter(function (c) { return c.checked; }).map(function (c) { return c.value; }), re = refreshHere();
+            rpc("plugins.approve", { version_id: ver.id, permissions: granted }).then(function () { close(); toast(T("pl.installed_ok", { n: m.name || m.id })); re(); }).catch(function (err) { if (plGone(err)) close(); else e.target.disabled = false; plFail(err); });
           });
         }).catch(function (e) { prev.innerHTML = '<p class="notice bad">' + ic("x", "sm") + esc(e.message) + "</p>"; });
       });
@@ -73,6 +73,7 @@
           if (k === "file_change") body.config.path = f.path.value.trim();
           if (k === "plugin") { var x = ptrig[+f.ptrig.value]; body.kind = x.t.kind; body.plugin_id = x.plugin; body.config = readSchemaForm($("#tr-pf", root), pfields); body.config.trigger_id = x.t.id; }
           if (k === "plugin") trigRemember(ptrig[+f.ptrig.value].plugin, ptrig[+f.ptrig.value].t.id, pfields, body.config);
+          var re = refreshHere();
           rpc("triggers.create", body).then(function (r) {
             close();
             if (r && r.token) {
@@ -83,7 +84,7 @@
                 $$("[data-close]", r2).forEach(function (b) { b.addEventListener("click", function () { refresh(); }); });
                 $("#tok-copy", r2).addEventListener("click", function () { var t = $("#tok", r2); t.select(); (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.resolve(document.execCommand("copy"))).then(function () { toast(T("tr.copied")); }); });
               });
-            } else { toast(T("tr.created")); refresh(); }
+            } else { toast(T("tr.created")); re(); }
           }).catch(fail);
         });
       });

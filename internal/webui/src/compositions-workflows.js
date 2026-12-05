@@ -154,8 +154,8 @@
         };
         $('#sm-manual',root).onclick=function(){if(manifest.dependencies.length<16){manifest.dependencies.push({skill_name:'',optional:false});paint();}};
         $('#sm-add-env',root).onclick=function(){if(manifest.environment.length<32){manifest.environment.push({kind:'command',name:'',version:'',optional:false});paint();}};
-        $('#sm-form',root).onsubmit=function(e){e.preventDefault();var btn=$('button[type=submit]',root);btn.disabled=true;
-          api('/api/skill-manifests/'+enc(id),{method:'PUT',body:{expected_version_id:data.version_id,manifest:manifest}}).then(function(){close();toast(T('sm.saved'));refresh();}).catch(function(e){btn.disabled=false;$('#sm-error',root).textContent=e.message;});
+        $('#sm-form',root).onsubmit=function(e){e.preventDefault();var btn=$('button[type=submit]',root),re=refreshHere();btn.disabled=true;
+          api('/api/skill-manifests/'+enc(id),{method:'PUT',body:{expected_version_id:data.version_id,manifest:manifest}}).then(function(){close();toast(T('sm.saved'));re();}).catch(function(e){btn.disabled=false;$('#sm-error',root).textContent=e.message;});
         };
       });
     }).catch(fail);

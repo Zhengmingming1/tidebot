@@ -775,11 +775,12 @@
           if (hasPw && !cur.value) { cerr.textContent = T("pw.bad_current"); cur.focus(); return; }
           if (!check(true)) { (nw.value.length < 8 ? nw : rep).focus(); return; }
           busy = true; go.disabled = true;
+          var re = refreshHere();
           api("/api/auth/password", { method: "POST", body: { current: cur ? cur.value : "", new: nw.value } }).then(function (r) {
             $$("input", root).forEach(function (x) { x.value = ""; });
             clearInterval(waitTimer); close();
             toast(r.signed_out > 0 ? T("pw.done_n", { n: r.signed_out }) : T("pw.done"));
-            refresh();
+            re();
           }).catch(function (x) {
             go.disabled = false;
             var code = x.data && x.data.code;
@@ -820,9 +821,10 @@
           if (busy || go.disabled) return;
           if (pwIn && !pwIn.value) { err.textContent = T("tf.need_pw"); pwIn.focus(); return; }
           busy = true; go.disabled = true;
+          var re = refreshHere();
           api("/api/auth/2fa/disable", { method: "POST", body: { password: pwIn ? pwIn.value : "" } }).then(function () {
             if (pwIn) pwIn.value = "";
-            clearInterval(waitTimer); close(); toast(T("tf.disabled")); refresh();
+            clearInterval(waitTimer); close(); toast(T("tf.disabled")); re();
           }).catch(function (x) {
             go.disabled = false;
             if (x.status === 429) { wait((x.data && x.data.retry_after) || 60); return; }

@@ -18,6 +18,15 @@
   function afterPress(fn) {
     if (pressHeld || pressQ.length) pressQ.push(fn); else fn();
   }
+  // refreshHere(): take it when an action starts; calling the returned function once the
+  // answer is in soft-refreshes the page only while the address is still the one the action
+  // started on, after any press ends. A bare refresh() from a late answer repainted whatever
+  // page you had moved to meanwhile: text typed into its search box was wiped and the focus
+  // dropped (stop a run, go to 运行 and type: 0/4 kept). Moving on already loaded that page.
+  function refreshHere() {
+    var h = location.hash;
+    return function () { afterPress(function () { if (location.hash === h) refresh(); }); };
+  }
   // ---------- page plumbing ----------
   function page() { return $("#page"); }
   var mountSeq = 0, scrollPos = {}, pendingRestore = null;
@@ -250,8 +259,9 @@
   // ---------- HOME ----------
   function runButton(id, el) {
     if (el) el.classList.add("busy");
+    var re = refreshHere();
     return api("/api/buttons/" + enc(id) + "/run", { method: "POST", body: {} })
-      .then(function (r) { toast(T("toast.started", { name: r.started })); refresh(); })
+      .then(function (r) { toast(T("toast.started", { name: r.started })); re(); })
       .catch(fail)
       .then(function () { if (el) el.classList.remove("busy"); });
   }
