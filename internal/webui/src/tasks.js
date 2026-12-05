@@ -59,12 +59,18 @@
       if (!t || has(t) || tags.length >= TAG_MAX) return false;
       tags.push(canon(t)); return true;
     }
+    // Pressing × or a suggestion keeps focus in the box (as react-select does for its menu and
+    // remove buttons, packages/react-select/src/Select.tsx onMenuMouseDown): otherwise the
+    // blur below turned the half-typed filter ("op") into a tag and redrew the chips and the
+    // list under the pointer, so "+ ops" / × never got the click.
+    [box, sug].forEach(function (el) { el.addEventListener("mousedown", function (e) { if (e.button === 0 && e.target.closest("[data-rm], [data-add]")) e.preventDefault(); }); });
     box.addEventListener("click", function (e) {
       var rm = e.target.closest("[data-rm]");
       if (rm) { tags.splice(+rm.getAttribute("data-rm"), 1); paint(); inp.focus(); return; }
       if (e.target === box) inp.focus();
     });
-    sug.addEventListener("click", function (e) { var a = e.target.closest("[data-add]"); if (a && add(a.getAttribute("data-add"))) { paint(); if (!inp.disabled) inp.focus(); } });
+    // A picked suggestion replaces what was typed to find it.
+    sug.addEventListener("click", function (e) { var a = e.target.closest("[data-add]"); if (a && add(a.getAttribute("data-add"))) { inp.value = ""; paint(); if (!inp.disabled) inp.focus(); } });
     inp.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229) return;
       if ((e.key === "Enter" || e.key === "," || e.key === "，" || (e.key === "Tab" && inp.value.trim())) && inp.value.trim()) {
@@ -73,7 +79,10 @@
       else if (e.key === "Backspace" && !inp.value && tags.length) { tags.pop(); paint(); }
     });
     inp.addEventListener("input", function () { if (/[,，]/.test(inp.value)) { inp.value.split(/[,，]/).forEach(add); inp.value = ""; } paint(); });
-    inp.addEventListener("blur", function () { if (inp.value.trim() && add(inp.value)) { inp.value = ""; paint(); } });
+    // Leaving the box keeps what was typed as a tag; the chip is drawn once the press that
+    // moved focus has become a click, so a chip row that wraps doesn't push the next field
+    // or 保存 out from under the pointer.
+    inp.addEventListener("blur", function () { if (inp.value.trim() && add(inp.value)) { inp.value = ""; afterPress(paint); } });
     paint();
     // value(): the tags, with whatever is still typed in the box.
     return { value: function () { if (inp.value.trim()) add(inp.value); return tags.slice(); } };

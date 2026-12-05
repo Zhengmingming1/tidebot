@@ -1,3 +1,23 @@
+  // afterPress: layout changes that land while a mouse / pen / finger is pressed wait until
+  // the press has become a click (plugin autofill hints, task tag chips). Leaving a field
+  // fires "change" / "blur" on pointerdown; a hint inserted then pushes the button under the
+  // pointer down by its own height, and the pointerup lands outside, so the click is
+  // silently lost. Keyboard and idle updates still apply at once.
+  var pressQ = [], pressHeld = false;
+  (function () {
+    if (typeof document === "undefined" || !document.addEventListener) return;
+    document.addEventListener("pointerdown", function () { pressHeld = true; }, true);
+    var release = function () {
+      if (!pressHeld) return;
+      pressHeld = false;
+      setTimeout(function () { if (pressHeld) return; var q = pressQ; pressQ = []; q.forEach(function (f) { try { f(); } catch (e) { console.error(e); } }); }, 0);
+    };
+    ["pointerup", "pointercancel"].forEach(function (ev) { document.addEventListener(ev, release, true); });
+    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("blur", release);
+  })();
+  function afterPress(fn) {
+    if (pressHeld || pressQ.length) pressQ.push(fn); else fn();
+  }
   // ---------- page plumbing ----------
   function page() { return $("#page"); }
   var mountSeq = 0, scrollPos = {}, pendingRestore = null;

@@ -9498,3 +9498,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 其它在 `change` / `blur` 时插入提示或校验文字的表单（任务表单的目录检查、技能导入预览等）可排查同样的问题，必要时把 `afterPress` 挪到公共模块。
 - 新建触发器弹窗里「插件触发器」下拉和订阅地址之间缺少间距（截图可见），可统一 `#tr-pf` 的上边距。
 - `agentctl call` 看到的扩展错误仍是英文原文；`ShouldConsolidate` 仍无调用方。
+
+## 2026-12-05（续二）：任务标签输入框里先打字筛选再点「+ 已有标签」/ ×，不再丢点击、不再多出半截标签（BUG，不可用 / 数据错误）
+
+接上一轮后续想法「其它在 change / blur 时插入内容的表单可排查同样的问题」。排查 `src/` 里所有文本框的 blur / change 处理，任务表单的标签输入框最严重。
+
+- **问题**：标签框下面的「已有」建议会按输入内容过滤，正常用法就是打几个字再点建议。但按下建议按钮时输入框先 blur，blur 把半截文字（如 `op`）当成标签加进去并重画建议列表，被点的按钮在抬起前已被替换，click 丢失：结果多出一个 `op` 标签，想要的 `ops` 没加上。框里有文字时点标签上的 × 也一样：先加了文字标签、重画了 chip，× 没生效。另外 blur 新加的 chip 若让标签行换行，会把下面的控件在按下瞬间推走。
+- **改法**：
+  - 标签框和建议列表上对 `[data-rm]` / `[data-add]` 的左键 `mousedown` 调 `preventDefault`，焦点留在输入框，不触发 blur（同 `providers.js` 模型下拉已有做法）。
+  - 点建议后清空输入框：打的字只是用来找它的筛选词。点 × 时打的字保留在框里。
+  - blur 仍把打的字存成标签（数据当场改），但 chip 用 `afterPress` 等按下变成点击后再画；`afterPress` 从 `plugins.js` 挪到 `page-lifecycle.js` 作为公共函数。键盘 Tab 离开仍当场画出。
+- **前后对比**（Playwright + Chrome，1024×655，新建任务，已有标签 ops / daily / backup，真实鼠标按下 80 ms 后抬起）：
+
+| 操作 | 改前 | 改后 |
+|---|---|---|
+| 打 `op` 后点「+ ops」 | 0/4 加上 ops，4/4 多出 `op` | 6/6 加上 ops，0 次多出 |
+| 框里有 `zz` 时点 chip 的 × | 0/4 删除，且多出 `zz` | 6/6 删除，`zz` 留在框里 |
+| 打字后点别的字段 / Tab | 存成标签 | 存成标签（点击时抬起后画） |
+
+- **测试**：`internal/webui/tag_input_press_test.go`（源码断言 mousedown 保焦点、选建议清空输入、blur 用 `afterPress`、`afterPress` 只定义一次且在公共部分），改前失败；`TestAutofillWaitsForPress` 仍通过。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。截图：`/workspace/tidebot-shots/2026-12-05-tag-suggest-click-graphite-zh-CN-1024x655.png`。
+- **参考**：JedWatson/react-select `packages/react-select/src/Select.tsx`：菜单的 `onMenuMouseDown` 和多选值的删除按钮 `onMouseDown` 都 `preventDefault`，让焦点留在输入框；选中选项后把输入值清空。只借思路，未复制代码。
+- **不是性能改动**。
+
+**心得**：「blur 时提交输入」和「输入框旁边的按钮」放在一起时，按钮必须在 mousedown 阻止焦点转移，否则 blur 先改状态、再重画按钮所在区域，click 无处落地。Safari / WKWebView 点按钮本来就不给按钮焦点（`relatedTarget` 为空），所以靠 `relatedTarget` 判断不可靠，mousedown `preventDefault` 是跨平台的做法。
+
+**后续想法**：
+- 批量加标签弹窗（`tagBatchModal`）的建议点了只填入不提交，可考虑与表单一致（点即选中并可直接加）。
+- `task-detail.js` / `spend.js` 的行内编辑在 blur 时提交并重画整行，点同一行的其它按钮可能同样丢点击，可排查。
+- 新建触发器弹窗 `#tr-pf` 上边距仍待统一（上一轮遗留）。
