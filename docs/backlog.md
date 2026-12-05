@@ -9562,3 +9562,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 回车保存后整页刷新会丢焦点（改前也如此），可在刷新后把焦点还给 `#ie-name` / `#ie-prompt`。
 - `#t-run` 等操作成功后的 `reload()` 同样按旧页签重画、不检查是否仍在本任务，可统一改为 `taskHashIs` + `refresh()`。
 - 批量加标签弹窗的建议点了只填入不提交；新建触发器弹窗 `#tr-pf` 上边距仍待统一。
+
+## 2026-12-05（续四）：任务页 / 技能页的操作在应答回来前离开，不再把旧页面画回来（BUG，状态不一致）
+
+接上一轮后续想法「`#t-run` 等操作成功后的 `reload()` 同样按旧页签重画、不检查是否仍在本任务」。
+
+- **问题**（Playwright，1024×655，在页面里把 `POST …/run` 的应答延后 800ms 模拟远程 / 慢机）：
+  - 任务概览点「立即运行」后马上点「运行」页签：地址是 `…/runs`，页面却被画回概览，0/4。
+  - 点「立即运行」后马上去「技能」页：地址是 `#/skills`，页面却是这个任务的概览（左侧导航也跳回「任务」），0/4。
+  - 版本页签回滚后去「运行」列表，再点 toast 上的「撤销」：任务的版本页签被画到运行列表上，0/4。
+  - 原因：任务页的 `reload` 直接调 `renderTaskDetail(id, tab)`，用的是闭包里的旧页签、不看当前地址。技能页的 `reload` 先 `syncHash()`——离开后会把地址用 `replaceState` 改回这个技能（在别的技能页上就改成旧技能的地址），或因 `#d-a` 不在而抛 TypeError。
+- **改法**（无新限制、无新文案）：
+  - 任务页 `reload` = `afterPress` 后，仅当 `taskHashIs(id)` 时 `refresh()`（软刷新当前地址对应的页签，保留滚动位置）；所有用 `reload` 的地方（立即运行、暂停 / 恢复、跳过一次、回滚及其撤销、确认 / 驳回 / 编辑 / 裁决需求）一起生效。写操作已清空页面缓存，软刷新拿到的是新数据。
+  - 技能页：只有这次渲染仍在屏幕上（`document.contains` 渲染时的 `#d-a`）才 `syncHash()` + 重画；同一技能的更新渲染只 `refresh()`；其它页面不动。新增 `skillHashIs`（`#/skills/s1` 不匹配 `s12`）。
+- **前后对比**（同一演示数据，每项 4 次）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 立即运行 → 立刻点「运行」页签 | 0/4（地址 runs、显示概览） | 4/4 |
+| 立即运行 → 立刻去「技能」页 | 0/4（显示任务概览） | 4/4 |
+| 回滚 → 去「运行」列表 → 点「撤销」 | 0/4（版本页签盖住运行列表） | 4/4（撤销照常生效） |
+| 停留本页：立即运行 / 回滚 / 撤销 | 刷新 | 不变（新运行出现、版本号 v8→v7→v8） |
+
+- **测试**：`internal/webui/late_reload_test.go`：`TestTaskReloadOnlyWhileShown`（另一页签刷新、离开 / `t12` 不刷新、按住期间不画、不直接调 `renderTaskDetail`）、`TestSkillReloadOnlyWhileShown`（本次渲染才 `syncHash`、更新渲染只刷新、离开不动地址、`skillHashIs`）。改前两项均失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` + `node --check` 通过。截图：`/workspace/tidebot-screenshots-notes/2026-12-05-late-reload-graphite-zh-CN-1024x655.png`（立即运行后立刻去技能页，应答回来后仍是技能页，只有「运行已启动」toast）。
+- **参考**：remix-run/react-router `packages/react-router/lib/router/router.ts` 的 fetcher action 处理：action 完成后重新验证的是「此刻所在位置」的 loader，而不是发起 action 时那一页的（只借思路，未复制代码）。
+- **不是性能改动**。
+
+**心得**：「操作成功后重画」不该记住发起时的页面，而应重画此刻地址对应的页面；凡是会改地址的重画（`syncHash`）尤其要先确认自己仍在屏幕上，否则一个迟到的应答就能把用户拉回去。
+
+**后续想法**：
+- 其它页面的类似直接重画（如工作流编辑器、运行详情里操作后的 `render…()`）可逐个改成「仍在本页才 `refresh()`」。
+- 回车保存后整页刷新会丢焦点，可在刷新后把焦点还给 `#ie-name` / `#ie-prompt`。
+- 批量加标签弹窗的建议点了只填入不提交；新建触发器弹窗 `#tr-pf` 上边距仍待统一。

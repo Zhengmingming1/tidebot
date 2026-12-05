@@ -320,7 +320,13 @@
         '<section class="card"><div class="card-head"><span class="ico">' + ic("runs") + '</span><h3>' + esc(T("home.recent")) + '</h3><a class="link" href="#/runs?task=' + enc(t.id) + '">' + esc(T("td.view_all")) + "</a></div>" + mini + "</section></div></div></div></div>",
         "tasks", [[T("nav.tasks"), "#/tasks"], [t.name]]);
       var refreshTaskRail = wireTaskWorkspace(id, tab);
-      var reload = function () { renderTaskDetail(id, tab); };
+      // After an action (run now, pause / resume, rollback and its undo, amendments, skip a
+      // run): repaint in place once the press is over, and only while this task is still the
+      // page shown, on the tab shown now. It used to call renderTaskDetail(id, tab) directly,
+      // so an answer that came back after you had moved on painted this task's old tab over
+      // the page the address showed (another tab, the skills page), and "undo" on the toast
+      // dragged the task page back over wherever you were.
+      var reload = function () { afterPress(function () { if (taskHashIs(id)) refresh(); }); };
       // An inline save still in flight: "Run now", "Edit" and "Duplicate" wait for
       // it, so they act on the name / prompt just typed (leaving the field by clicking one of them
       // starts the save in the same press). The repaint after it waits for the press, and only

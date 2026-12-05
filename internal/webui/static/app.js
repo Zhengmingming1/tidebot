@@ -3180,7 +3180,7 @@ wfCard+
 '<section class="card"><div class="card-head"><span class="ico">'+ic("runs")+'</span><h3>'+esc(T("home.recent"))+'</h3><a class="link" href="#/runs?task='+enc(t.id)+'">'+esc(T("td.view_all"))+"</a></div>"+mini+"</section></div></div></div></div>",
 "tasks",[[T("nav.tasks"),"#/tasks"],[t.name]]);
 var refreshTaskRail=wireTaskWorkspace(id,tab);
-var reload=function(){renderTaskDetail(id,tab);};
+var reload=function(){afterPress(function(){if(taskHashIs(id))refresh();});};
 var saving=null;
 var saved=function(fn){return function(){var self=this,args=arguments;return Promise.resolve(saving).catch(function(){}).then(function(){return fn.apply(self,args);});};};
 var patch=function(field){
@@ -3864,6 +3864,7 @@ return '<details class="diff-file" open><summary><code>'+esc(f.path)+'</code><sp
 function promoteStale(p,current){
 return!!(p&&p.base_version_id&&current&&current!==p.base_version_id&&current!==p.version_id);
 }
+function skillHashIs(id){var h=location.hash,p="#/skills/"+enc(id);return h===p||h.indexOf(p+"?")===0||h.indexOf(p+"/")===0;}
 function renderSkillDetail(id,params){
 var base="/api/skills/"+enc(id);
 var vp=api(skillVersionsPath(id,params)),pp=rpc("skills.proposals",{skill_id:id}).catch(function(){return[];});
@@ -4011,7 +4012,13 @@ $("#sk-export").addEventListener("click",function(){exportSkill(id,"",$("#sk-exp
 $$("[data-v-export]").forEach(function(bt){bt.addEventListener("click",function(){exportSkill(id,bt.getAttribute("data-v-export"),bt);});});
 $$("[data-cmp]").forEach(function(bt){bt.addEventListener("click",function(){$("#d-a").value=bt.getAttribute("data-cmp");$("#d-b").value=vers.current;showTab("diff",true);load();$("#diff").scrollIntoView({block:"nearest"});});});
 $$("[data-cmp-pair]").forEach(function(bt){bt.addEventListener("click",function(){$("#d-a").value=vers.current;$("#d-b").value=bt.getAttribute("data-cmp-pair");showTab("diff",true);load();$("#diff").scrollIntoView({block:"nearest"});});});
-var reload=function(){syncHash();renderSkillDetail(id,new URLSearchParams(location.hash.split("?")[1]||""));};
+var reloadRoot=$("#d-a");
+var reload=function(){
+afterPress(function(){
+if(document.contains(reloadRoot)){syncHash();renderSkillDetail(id,new URLSearchParams(location.hash.split("?")[1]||""));}
+else if(skillHashIs(id))refresh();
+});
+};
 $$("[data-srb]").forEach(function(bt){bt.addEventListener("click",function(){
 var vid=bt.getAttribute("data-srb"),no=bt.getAttribute("data-no"),prev=vers.current,prevNo=(byId[prev]||{}).no;
 confirmDialog({title:T("ver.rb_title",{n:no}),body:T("ver.rb_pointer"),ok:T("ver.rollback")}).then(function(y){

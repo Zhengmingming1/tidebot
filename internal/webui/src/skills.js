@@ -47,6 +47,8 @@
   function promoteStale(p, current) {
     return !!(p && p.base_version_id && current && current !== p.base_version_id && current !== p.version_id);
   }
+  // Whether the page shown is this skill's detail page (any tab or query).
+  function skillHashIs(id) { var h = location.hash, p = "#/skills/" + enc(id); return h === p || h.indexOf(p + "?") === 0 || h.indexOf(p + "/") === 0; }
   function renderSkillDetail(id, params) {
     var base = "/api/skills/" + enc(id);
     var vp = api(skillVersionsPath(id, params)), pp = rpc("skills.proposals", { skill_id: id }).catch(function () { return []; });
@@ -204,7 +206,18 @@
       $$("[data-v-export]").forEach(function (bt) { bt.addEventListener("click", function () { exportSkill(id, bt.getAttribute("data-v-export"), bt); }); });
       $$("[data-cmp]").forEach(function (bt) { bt.addEventListener("click", function () { $("#d-a").value = bt.getAttribute("data-cmp"); $("#d-b").value = vers.current; showTab("diff", true); load(); $("#diff").scrollIntoView({ block: "nearest" }); }); });
       $$("[data-cmp-pair]").forEach(function (bt) { bt.addEventListener("click", function () { $("#d-a").value = vers.current; $("#d-b").value = bt.getAttribute("data-cmp-pair"); showTab("diff", true); load(); $("#diff").scrollIntoView({ block: "nearest" }); }); });
-      var reload = function () { syncHash(); renderSkillDetail(id, new URLSearchParams(location.hash.split("?")[1] || "")); };
+      // After rollback / pin / optimizer actions. syncHash() writes this view's tab and versions
+      // into the address, so it may run only while this very render is on screen: after you
+      // had moved on, a late answer or "undo" on the toast used to rewrite the address back to
+      // this skill (or throw on the missing #d-a) and paint it over the page you were on. A
+      // newer render of the same skill just refreshes in place; any other page is left alone.
+      var reloadRoot = $("#d-a");
+      var reload = function () {
+        afterPress(function () {
+          if (document.contains(reloadRoot)) { syncHash(); renderSkillDetail(id, new URLSearchParams(location.hash.split("?")[1] || "")); }
+          else if (skillHashIs(id)) refresh();
+        });
+      };
       $$("[data-srb]").forEach(function (bt) { bt.addEventListener("click", function () {
         var vid = bt.getAttribute("data-srb"), no = bt.getAttribute("data-no"), prev = vers.current, prevNo = (byId[prev] || {}).no;
         confirmDialog({ title: T("ver.rb_title", { n: no }), body: T("ver.rb_pointer"), ok: T("ver.rollback") }).then(function (y) {
