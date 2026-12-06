@@ -364,7 +364,32 @@ var box=$("#toasts");
 if(!box){box=document.createElement("div");box.id="toasts";box.className="toasts";box.setAttribute("aria-live","polite");document.body.appendChild(box);}
 return box;
 }
-function toast(msg,bad,undo,act){
+function modalErr(msg){
+var box=$("#modal-root .modal");
+if(!box||box.classList.contains("discarding"))return null;
+var all=$$(".actions",box),foot=all.length?all[all.length-1]:null;
+if(!foot||foot.classList.contains("hidden")||foot.offsetParent===null)return null;
+var el=$(".modal-err",foot);
+if(el&&el._tbClear)el._tbClear();
+el=document.createElement("span");
+el.className="modal-err";el.setAttribute("role","alert");
+el.innerHTML=ic("info","sm")+'<span class="me-msg"></span>';
+$(".me-msg",el).textContent=msg;
+el.setAttribute("data-tip",msg);
+var gone=false;
+var clear=function(){
+if(gone)return;gone=true;
+box.removeEventListener("input",clear,true);box.removeEventListener("change",clear,true);
+el.remove();
+};
+el._tbClear=clear;
+box.addEventListener("input",clear,true);box.addEventListener("change",clear,true);
+foot.insertBefore(el,foot.firstChild);
+setTimeout(function(){if(!gone&&!document.contains(box)){gone=true;toast(msg,true,null,null,true);}},0);
+return clear;
+}
+function toast(msg,bad,undo,act,float){
+if(bad&&!undo&&!float){var inl=modalErr(msg);if(inl)return inl;}
 var el=document.createElement("div");
 el.className="toast"+(bad?" bad":"")+(undo?" undo":"");
 el.setAttribute("role",bad?"alert":"status");
@@ -431,7 +456,7 @@ return desktopOpenOK;
 function desktopOpen(body){return api("/api/desktop/open",{method:"POST",body:body}).catch(fail);}
 function toastUndo(msg,undo){return toast(msg,false,undo);}
 function fail(e){
-if(e&&e.offline){if(!net.toast){var c=toast(e.message,true);net.toast=function(){c();net.toast=null;};}return;}
+if(e&&e.offline){if(!net.toast){var c=toast(e.message,true,null,null,true);net.toast=function(){c();net.toast=null;};}return;}
 toast(e.message,true);
 }
 function startFail(e){

@@ -2317,6 +2317,11 @@ button.spc-col:focus-visible .spc-bar { outline: 2px solid var(--accent); outlin
 .card.modal form > .actions.discard-bar:last-child, .card.modal > .actions.discard-bar:last-child { align-items: center; background: var(--warn-50); box-shadow: 0 -1px 0 var(--border); }
 .discard-bar .dc-msg { display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: auto; min-width: 0; color: var(--warn); font-weight: 600; font-size: var(--fs-sm, 13px); }
 .discard-bar .dc-msg .i { flex: none; }
+/* An error raised while a dialog is open: at the start of the footer, beside the buttons (a
+   floating toast covered Save at 1024×655). Two lines at most; the full text is in the tooltip. */
+.modal .actions > .modal-err { display: inline-flex; align-items: flex-start; gap: var(--sp-1); margin-right: auto; flex: 1 1 120px; min-width: 0; align-self: center; color: var(--danger); font-weight: 600; font-size: var(--fs-sm, 13px); line-height: 16px; }
+.modal-err .i { flex: none; margin-top: 1px; }
+.modal-err .me-msg { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .card.modal.discarding { animation: dc-nudge .24s var(--ease); }
 @keyframes dc-nudge { 0%, 100% { transform: translateX(0); } 30% { transform: translateX(-4px); } 70% { transform: translateX(4px); } }
 @media (prefers-reduced-motion: reduce) { .card.modal.discarding { animation: none; } }
