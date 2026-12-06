@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"database/sql"
 
 	"encoding/json"
 	"errors"
@@ -61,10 +62,41 @@ func (s *Server) loadButtons(ctx context.Context) []buttonDTO {
 	return out
 }
 
+// buttonView is a button as the pages see it: the stored button plus whether the task
+// it runs was deleted since. Computed on every read, never stored: a PUT decodes into
+// buttonDTO, which drops the flag the page sends back.
+type buttonView struct {
+	buttonDTO
+	TaskDeleted bool `json:"task_deleted,omitempty"`
+}
+
+// buttonViews marks buttons whose task is deleted (archived) or no longer exists. Such a
+// button cannot run; the pages say so instead of offering it. A failed lookup leaves the
+// button as it is (the run itself still refuses a deleted task).
+func (s *Server) buttonViews(ctx context.Context, list []buttonDTO) []buttonView {
+	out := make([]buttonView, len(list))
+	seen := map[string]bool{}
+	for i, b := range list {
+		out[i].buttonDTO = b
+		if b.TaskID == "" || s.deps.DB == nil {
+			continue
+		}
+		gone, ok := seen[b.TaskID]
+		if !ok {
+			var st string
+			err := s.deps.DB.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, b.TaskID).Scan(&st)
+			gone = errors.Is(err, sql.ErrNoRows) || (err == nil && st == "archived")
+			seen[b.TaskID] = gone
+		}
+		out[i].TaskDeleted = gone
+	}
+	return out
+}
+
 func (s *Server) handleButtons(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, 200, s.loadButtons(r.Context()))
+		writeJSON(w, 200, s.buttonViews(r.Context(), s.loadButtons(r.Context())))
 	case http.MethodPut, http.MethodPost:
 		auth.RequireCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var list []buttonDTO
@@ -108,7 +140,7 @@ func (s *Server) handleButtons(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 500, err.Error())
 				return
 			}
-			writeJSON(w, 200, list)
+			writeJSON(w, 200, s.buttonViews(r.Context(), list))
 		})).ServeHTTP(w, r)
 	default:
 		writeErr(w, 405, "method")
@@ -123,11 +155,12 @@ func (s *Server) handleButtonRun(w http.ResponseWriter, r *http.Request) {
 	}
 	label, runID, err := s.runButton(r.Context(), parts[0])
 	if err != nil {
-		code := 500
 		if label == "" {
-			code = 404
+			writeErr(w, 404, err.Error())
+			return
 		}
-		writeErr(w, code, err.Error())
+		// the button's task was deleted (404 task_deleted), its folder is busy, …
+		writeStartErr(w, 500, err)
 		return
 	}
 	out := map[string]any{"ok": true, "started": label}

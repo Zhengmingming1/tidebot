@@ -9682,3 +9682,39 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 实时跟随（`liveFollow`）的重画用的是各页自己的 `keepFocus`，可以考虑也统一走 `softFocus`。
 - `plRedraw`（扩展已在别处卸载时）仍是直接 `swrClear()` + `refresh()`，可改成 `refreshHere` 风格。
 - 新建 webhook 触发器的应答若在离开后才到，带 token 的弹窗仍会弹在别的页面上；批量加标签弹窗的建议点了只填入不提交；新建触发器弹窗 `#tr-pf` 上边距仍待统一。
+
+## 2026-12-06（续）：绑定已删除任务的按钮不再把任务「复活」运行；命令面板不再列出已删除任务（BUG，数据不一致 / 必败控件）
+
+换个方向（前几轮都在 WebUI 焦点 / 重画），从「全局搜索」接口顺藤摸瓜查到按钮。
+
+- **问题**（演示数据，删除「Clean Logs」任务后）：
+  1. **按钮会运行已删除的任务**：「按钮」绑定任务时走 `startCapabilityButton`，它只 `GetTask` 不看状态，删除（归档）后的任务照样以它的目录、权限、费用跑起来（实测 `POST /api/buttons/clean-logs/run` → 202，运行列表多出一条「Clean Logs」运行、`task_deleted: true`）。「立即运行」/ 重跑 / agentctl / 触发器早就拒绝已删除任务，只漏了这条路径。
+  2. 按钮页、首页「常用按钮」、命令面板、桌面托盘仍把这个按钮当可运行的；按钮页卡片上任务名显示成原始 id（`/api/tasks` 不含已删除任务）；编辑它时任务下拉框悄悄选中列表第一个任务，一保存就改绑了。
+  3. Ctrl+K 搜「Clean」列出「任务 | Clean Logs | 已归档」和「立即运行任务：Clean Logs」（点了只能失败）。
+  4. 命令面板「运行技能」一行的类别标签显示原始 key `pal.kind.run_skill`（中英都缺）。
+- **改法**（无新限制）：
+  - `startCapabilityButton`：任务不存在回 `ErrTaskNotFound`，已归档回 `ErrTaskArchived`，与 `startTaskAsync` 一致；`/api/buttons/{id}/run` 的错误走 `writeStartErr`，回 404 `task_deleted`（改前 500 英文原文），页面用 `startFail` 显示中英文案，并在原页面时软刷新。
+  - `GET /api/buttons`、`/api/overview` 的按钮、`PUT` 的应答都带计算出来的 `task_deleted`（任务已归档或不存在）；只在读时算、不存库（`PUT` 解码到 `buttonDTO`，页面原样回传的字段被丢掉）。桌面托盘 `Buttons()` 不列这种按钮。
+  - 按钮页：卡片图标置灰，底部写「任务已删除」（警示色，tooltip 说明），右侧「运行」换成「编辑」；点击 / Enter 打开编辑框而不是运行。编辑框里任务下拉框多一个选中且禁用的「（任务已删除，请重新选择）」，不选新任务就保存会提示「请选择一个任务」，不再悄悄改绑。
+  - 首页常用按钮：置灰、副标题「任务已删除」，点击去「按钮」页。命令面板不列这种按钮。
+  - `/api/search` 的任务只查 `status <> 'archived'`（参数化不变）。补上 `pal.kind.run_skill`。
+- **前后对比**（同一演示数据）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 运行绑定已删除任务的按钮 | 202，已删除任务被运行 | 404 `task_deleted`，不产生运行 |
+| 按钮页点该卡片 | 运行已删除任务 | 打开编辑框，0 次运行 |
+| 编辑该按钮直接保存 | 悄悄改绑到第一个任务 | 提示「请选择一个任务」 |
+| Ctrl+K 搜「Clean」 | 3 项（已归档任务、立即运行、运行按钮） | 0 项 |
+| 「运行技能」行类别 | `pal.kind.run_skill` | 运行 / Run |
+
+- **测试**：`internal/app/button_task_deleted_test.go`：`TestCapabilityButtonDeletedTask`（已删除 → `ErrTaskArchived` 且 0 次运行、任务仍归档；不存在 → `ErrTaskNotFound`；正常任务照跑）。`internal/webui/button_task_deleted_test.go`：`TestButtonOfDeletedTask`（GET / overview / PUT 应答的标记、标记不入库、托盘不列、运行 404 `task_deleted`、未知按钮 404、正常按钮 202）、`TestSearchSkipsDeletedTasks`（按名称、按 id 都搜不到已删除任务）、`TestButtonOfDeletedTaskUI`（面板过滤、`startFail`、卡片 / 首页 / 编辑框接线、CSS、命令面板每个 `kind` 在中英文件里都有 `pal.kind.*`）。改前四项均失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` + `node --check` 通过。Playwright 1024×655 实测上表各项。截图：`/workspace/tidebot-shots/2026-12-06-button-task-deleted-graphite-zh-CN-1024x655.png`。
+- **不是性能改动**。
+
+**心得**：「已删除任务不能再运行」这条规则已经在五六个入口各写了一遍，最后一个漏网的是按钮在接入能力包时新加的启动函数。规则散落在调用方时，新入口很容易漏；以后新增「按任务 id 启动」的路径，应先过 `startTaskAsync` 同款检查（或者把检查下沉到 `runTaskTriggerOn`）。另外 `T()` 找不到 key 时原样返回 key，`check-i18n.py` 只比两份文件的 key 集合，查不出「代码用了但两边都没有」的 key；这次在测试里按 `kind:` 枚举补了一处，可推广成通用检查。
+
+**后续想法**：
+- 把「任务已归档就拒绝」下沉到 `runTaskTriggerOn` 一处，各入口不再各写一遍（注意调度 / 策略重试路径的语义）。
+- 绑定的技能被卸载后，按钮运行仍回 500 英文原文、页面也照常显示可运行；可同样标 `skill_missing`。
+- 写一个通用的 i18n 用量检查：扫描 `T("…")` 字面量，确认两份语言文件都有。
+- 命令面板还搜不到工作流和会话。

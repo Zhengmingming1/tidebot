@@ -262,7 +262,9 @@
     var re = refreshHere();
     return api("/api/buttons/" + enc(id) + "/run", { method: "POST", body: {} })
       .then(function (r) { toast(T("toast.started", { name: r.started })); re(); })
-      .catch(fail)
+      // refused: say why in the reader's language; a task deleted since redraws the page,
+      // which then shows the button as not runnable
+      .catch(function (e) { startFail(e); if (e && e.data && e.data.code === "task_deleted") re(); })
       .then(function () { if (el) el.classList.remove("busy"); });
   }
   // ---------- live polling: pauses while the tab is hidden, catches up when it returns ----------

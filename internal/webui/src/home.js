@@ -94,7 +94,10 @@
       var o = r[0], d = r[1];
       renderStatus(o);
       // Presets retain their own colours and actions; the separate composer owns quick runs.
+      // A button whose task was deleted can't run: shown muted, its tooltip says why and a click
+      // goes to the Buttons page to fix or remove it.
       var qa = (o.buttons || []).slice(0, 5).map(function (b) {
+        if (b.task_deleted) return '<button class="qb gone" data-color="' + esc(b.color || "") + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-btn-gone="' + esc(b.id) + '" data-tip="' + esc(T("home.btn_deleted_tip")) + '"><span class="qb-ico">' + ic(btnIcon(b), "sm") + '</span><span class="qb-copy"><strong class="qb-txt">' + esc(b.label) + '</strong><small>' + esc(T("bt.task_deleted")) + "</small></span></button>";
         return '<button class="qb" data-color="' + esc(b.color || "") + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-btn="' + esc(b.id) + '" data-tip="' + esc(b.description || b.label) + '"><span class="qb-ico">' + ic(btnIcon(b), "sm") + '</span><span class="qb-copy"><strong class="qb-txt">' + esc(b.label) + '</strong><small>' + esc(b.description || T("home.quick_label")) + '</small></span><span class="qb-play">' + ic("play", "sm") + "</span></button>";
       });
       var noTasks = !d.tasks.length;
@@ -143,6 +146,7 @@
       loadPending();
       var spb = $("#spz-home"); if (spb) spb.addEventListener("click", function (e) { e.stopPropagation(); spMenu(spb, "down"); });
       $$("[data-btn]").forEach(function (b) { b.addEventListener("click", function () { runButton(b.getAttribute("data-btn"), b); }); });
+      $$("[data-btn-gone]").forEach(function (b) { b.addEventListener("click", function () { location.hash = "#/buttons"; }); });
       if ($("#home-new")) $("#home-new").addEventListener("click", function () { taskFormModal(null); });
       var ticks = 0, gate = revGate();
       livePoll(function () {

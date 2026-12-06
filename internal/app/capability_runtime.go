@@ -357,8 +357,15 @@ func (a *App) startCapabilityButton(id, taskID, prompt, provider, skillID, versi
 	ctx := context.WithValue(context.Background(), capabilityOwnerKey{}, capabilityOwner{"button", id})
 	if taskID != "" {
 		task, err := a.Store.GetTask(ctx, taskID)
-		if err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return "", tasksvc.ErrTaskNotFound
+		case err != nil:
 			return "", err
+		case task.Status == "archived":
+			// a button bound to a task deleted since: like Run now, it does not
+			// bring the deleted task back to life (before: it ran it)
+			return "", tasksvc.ErrTaskArchived
 		}
 		return launch(startWait, func(start func(string)) error {
 			return a.runTaskTriggerOn(ctx, *task, "manual", cost.BucketProduction, start)

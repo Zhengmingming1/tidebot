@@ -111,7 +111,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	var active int
 	_ = s.deps.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM runs WHERE status IN ('queued','running')`).Scan(&active)
 	writeJSON(w, 200, map[string]any{
-		"buttons":  s.loadButtons(ctx),
+		"buttons":  s.buttonViews(ctx, s.loadButtons(ctx)),
 		"schedule": sched,
 		"runs":     runs,
 		"spend": map[string]any{

@@ -1065,7 +1065,7 @@ return;
 }
 var looks=q?palLookItems(true).filter(function(c){return palMatch(c.label.split(" › ").pop()+" "+c.kw,q);}):[];
 var local=looks.concat(palCommands().filter(m));
-var btns=(pal.buttons||[]).filter(function(b){return palMatch(b.label,q);}).slice(0,5).map(function(b){
+var btns=(pal.buttons||[]).filter(function(b){return!b.task_deleted&&palMatch(b.label,q);}).slice(0,5).map(function(b){
 return{kind:"button",icon:"play",label:T("pal.run_button",{name:b.label}),run:function(){runButton(b.id);}};
 });
 pal.items=local.concat(btns);
@@ -1999,7 +1999,7 @@ if(el)el.classList.add("busy");
 var re=refreshHere();
 return api("/api/buttons/"+enc(id)+"/run",{method:"POST",body:{}})
 .then(function(r){toast(T("toast.started",{name:r.started}));re();})
-.catch(fail)
+.catch(function(e){startFail(e);if(e&&e.data&&e.data.code==="task_deleted")re();})
 .then(function(){if(el)el.classList.remove("busy");});
 }
 var poller={t:null,fn:null,ms:0,hash:""};
@@ -2268,6 +2268,7 @@ return Promise.all([api("/api/overview"),api("/api/dashboard")]).then(function(r
 var o=r[0],d=r[1];
 renderStatus(o);
 var qa=(o.buttons||[]).slice(0,5).map(function(b){
+if(b.task_deleted)return '<button class="qb gone" data-color="'+esc(b.color||"")+'" data-hue="'+esc(iconHue(btnIcon(b)))+'" data-btn-gone="'+esc(b.id)+'" data-tip="'+esc(T("home.btn_deleted_tip"))+'"><span class="qb-ico">'+ic(btnIcon(b),"sm")+'</span><span class="qb-copy"><strong class="qb-txt">'+esc(b.label)+'</strong><small>'+esc(T("bt.task_deleted"))+"</small></span></button>";
 return '<button class="qb" data-color="'+esc(b.color||"")+'" data-hue="'+esc(iconHue(btnIcon(b)))+'" data-btn="'+esc(b.id)+'" data-tip="'+esc(b.description||b.label)+'"><span class="qb-ico">'+ic(btnIcon(b),"sm")+'</span><span class="qb-copy"><strong class="qb-txt">'+esc(b.label)+'</strong><small>'+esc(b.description||T("home.quick_label"))+'</small></span><span class="qb-play">'+ic("play","sm")+"</span></button>";
 });
 var noTasks=!d.tasks.length;
@@ -2314,6 +2315,7 @@ var loadPending=function(){return api("/api/notifications/center").then(function
 loadPending();
 var spb=$("#spz-home");if(spb)spb.addEventListener("click",function(e){e.stopPropagation();spMenu(spb,"down");});
 $$("[data-btn]").forEach(function(b){b.addEventListener("click",function(){runButton(b.getAttribute("data-btn"),b);});});
+$$("[data-btn-gone]").forEach(function(b){b.addEventListener("click",function(){location.hash="#/buttons";});});
 if($("#home-new"))$("#home-new").addEventListener("click",function(){taskFormModal(null);});
 var ticks=0,gate=revGate();
 livePoll(function(){
@@ -4580,15 +4582,16 @@ var list=r[0],tasks=r[1],skills=r[2]||[],tname={},sname={};
 tasks.forEach(function(t){tname[t.id]=t.name;});
 skills.forEach(function(x){sname[x.id]=x.name;});
 var cards=list.map(function(b,i){
-var target=b.task_id?T("bt.runs_task",{name:tname[b.task_id]||b.task_id}):b.skill_id?T("bt.runs_skill",{name:sname[b.skill_id]||b.skill_id}):T("bt.prompt",{p:b.prompt});
+var gone=!!b.task_deleted;
+var target=gone?T("bt.task_deleted_tip"):b.task_id?T("bt.runs_task",{name:tname[b.task_id]||b.task_id}):b.skill_id?T("bt.runs_skill",{name:sname[b.skill_id]||b.skill_id}):T("bt.prompt",{p:b.prompt});
 var tIco=b.task_id?"tasks":b.skill_id?"skills":"chat";
-var tName=b.task_id?tname[b.task_id]||b.task_id:b.skill_id?sname[b.skill_id]||b.skill_id:b.prompt;
-return '<div class="card qa bt-card'+(b.color?" colored":"")+'" draggable="true" tabindex="0" data-idx="'+i+'" aria-roledescription="'+esc(T("bt.sortable"))+'" aria-label="'+esc(b.label)+'" data-hue="'+esc(iconHue(btnIcon(b)))+'" data-color="'+esc(b.color||"")+'" data-run="'+esc(b.id)+'">'+
+var tName=gone?T("bt.task_deleted"):b.task_id?tname[b.task_id]||b.task_id:b.skill_id?sname[b.skill_id]||b.skill_id:b.prompt;
+return '<div class="card qa bt-card'+(b.color?" colored":"")+(gone?" gone":"")+'" draggable="true" tabindex="0" data-idx="'+i+'" aria-roledescription="'+esc(T("bt.sortable"))+'" aria-label="'+esc(b.label)+'" data-hue="'+esc(iconHue(btnIcon(b)))+'" data-color="'+esc(b.color||"")+'" data-run="'+esc(b.id)+'">'+
 '<div class="bt-top"><span class="qa-ico">'+ic(btnIcon(b))+'</span><div class="bt-acts"><span class="grip qa-grip" aria-hidden="true" data-tip="'+esc(T("bt.sort_hint",{k:keyLabel("Alt+← →")}))+'">⋮⋮</span>'+
 '<button class="icon-btn sm" data-edit="'+i+'" data-tip="'+esc(T("btn.edit"))+'" aria-label="'+esc(T("btn.edit"))+'">'+ic("edit","sm")+'</button>'+
 '<button class="icon-btn sm danger-text" data-del="'+i+'" data-tip="'+esc(T("btn.remove"))+'" aria-label="'+esc(T("btn.remove"))+'">'+ic("trash","sm")+"</button></div></div>"+
 "<strong>"+esc(b.label)+"</strong>"+(b.description?'<small class="bt-sub">'+esc(b.description)+"</small>":"")+
-'<div class="bt-foot"><span class="bt-target" data-tip="'+esc(target)+'">'+ic(tIco,"sm")+"<span>"+esc(tName)+'</span></span><span class="bt-go">'+ic("play","sm")+esc(T("bt.run"))+"</span></div></div>";
+'<div class="bt-foot"><span class="bt-target" data-tip="'+esc(target)+'">'+ic(tIco,"sm")+"<span>"+esc(tName)+"</span></span>"+(gone?'<span class="bt-go">'+ic("edit","sm")+esc(T("btn.edit"))+"</span>":'<span class="bt-go">'+ic("play","sm")+esc(T("bt.run"))+"</span>")+"</div></div>";
 });
 if(!list.length)cards.push('<div class="bt-empty">'+emptyState("bolt",T("bt.none"),T("bt.new_sub"))+"</div>");
 mount('<div class="page-head"><div><h1>'+esc(T("nav.buttons"))+"</h1><p>"+esc(T("bt.sub"))+tip(T("bt.sort_hint",{k:keyLabel("Alt+← →")}))+'</p></div><div class="actions"><button class="btn primary" id="b-add">'+ic("plus","sm")+esc(T("bt.new"))+'</button></div></div><div class="grid g4" id="bt-grid">'+cards.join("")+'</div><div class="sr-only" aria-live="polite" id="bt-live"></div>',"buttons",[[T("nav.buttons")]]);
@@ -4597,7 +4600,8 @@ var save=function(nl,quiet){return api("/api/buttons",{method:"PUT",body:nl}).th
 $("#b-add").addEventListener("click",function(){buttonModal(list,null,tasks,skills,save);});
 $$("[data-edit]").forEach(function(b){b.addEventListener("click",function(e){e.stopPropagation();buttonModal(list,+b.getAttribute("data-edit"),tasks,skills,save);});});
 $$("[data-del]").forEach(function(b){b.addEventListener("click",function(e){e.stopPropagation();var k=+b.getAttribute("data-del");var before=list.slice(),nl=list.slice(),gone=nl.splice(k,1)[0];save(nl,true).then(function(){toastUndo(T("bt.removed",{n:gone.label}),function(){save(before,true).catch(fail);});}).catch(fail);});});
-$$("[data-run]").forEach(function(c){c.addEventListener("click",function(e){if(e.target.closest("button"))return;runButton(c.getAttribute("data-run"),c);});});
+var press=function(c){var k=+c.getAttribute("data-idx");if(list[k]&&list[k].task_deleted)buttonModal(list,k,tasks,skills,save);else runButton(c.getAttribute("data-run"),c);};
+$$("[data-run]").forEach(function(c){c.addEventListener("click",function(e){if(e.target.closest("button"))return;press(c);});});
 var grid=$("#bt-grid"),order=function(){return $$("[data-idx]",grid).map(function(c){return list[+c.getAttribute("data-idx")];});};
 var persist=function(focusId){
 var nl=order();
@@ -4613,7 +4617,7 @@ c.addEventListener("dragstart",function(e){c.classList.add("dragging");e.dataTra
 c.addEventListener("dragend",function(){c.classList.remove("dragging");persist(c.getAttribute("data-run"));});
 c.addEventListener("keydown",function(e){
 if(e.target!==c)return;
-if(e.key==="Enter"||e.key===" "){e.preventDefault();runButton(c.getAttribute("data-run"),c);return;}
+if(e.key==="Enter"||e.key===" "){e.preventDefault();press(c);return;}
 if(!e.altKey)return;
 var back=e.key==="ArrowLeft"||e.key==="ArrowUp",fwd=e.key==="ArrowRight"||e.key==="ArrowDown";
 if(!back&&!fwd)return;
@@ -4845,7 +4849,7 @@ modal('<div class="card-head"><span class="ico">'+ic("buttons")+"</span><h2>"+es
 '<div class="field"><span>'+esc(T("bt.icon"))+'<span class="af-pill hidden" data-af="icon" data-tip="">'+ic("sparkle","sm")+esc(T("af.auto"))+'</span></span><input id="ic-q" type="search" placeholder="'+esc(T("bt.icon_search"))+'"><div class="icon-grid" id="ic-grid">'+icons.map(function(k){return '<button type="button" class="ic-cell'+(k===b.icon?" on":"")+'" data-ic="'+k+'" title="'+k+'">'+ic(k)+"</button>";}).join("")+"</div></div>"+
 '<div class="field"><span>'+esc(T("bt.color"))+'</span><div class="swatches">'+SWATCHES.map(function(c){return '<button type="button" class="sw'+(c===(b.color||"")?" on":"")+(c?"":" none")+'" data-sw="'+c+'" data-color="'+c+'" aria-label="'+esc(c||T("bt.color_default"))+'"></button>';}).join("")+"</div></div>"+
 '<div class="field"><span>'+esc(T("bt.action"))+'</span><div class="seg" id="bt-mode">'+[["prompt",T("bt.m_prompt")],["skill",T("bt.m_skill")],["task",T("bt.m_task")]].map(function(m){return '<button type="button" data-m="'+m[0]+'" class="'+(m[0]===mode?"active":"")+'">'+esc(m[1])+"</button>";}).join("")+"</div></div>"+
-'<div data-for="task">'+fieldHtml(T("col.task"),'<select name="task_id">'+tasks.map(function(t){return opt(t.id,t.name,t.id===b.task_id);}).join("")+"</select>")+"</div>"+
+'<div data-for="task">'+fieldHtml(T("col.task"),'<select name="task_id">'+(b.task_id&&!tasks.some(function(t){return t.id===b.task_id;})?'<option value="" selected disabled>'+esc(T("bt.task_deleted_opt"))+"</option>":"")+tasks.map(function(t){return opt(t.id,t.name,t.id===b.task_id);}).join("")+"</select>")+"</div>"+
 '<div data-for="skill" class="form-row">'+fieldHtml(T("bt.skill"),'<select name="skill_id">'+skills.map(function(s){return opt(s.id,s.name,s.id===b.skill_id);}).join("")+"</select>")+fieldHtml(T("bt.skill_ver"),'<select name="skill_version_id"><option value="">'+esc(T("bt.latest"))+"</option></select>")+"</div>"+
 '<div data-for="prompt skill">'+fieldHtml(T("bt.prompt_label"),'<textarea name="prompt" maxlength="8000">'+esc(b.prompt)+"</textarea>",T("bt.params_hint"))+
 '<div class="field"><span>'+esc(T("bt.params"))+'</span><div id="pl"></div><button type="button" class="btn sm" id="p-add">'+ic("plus","sm")+esc(T("bt.param_add"))+"</button></div></div>"+

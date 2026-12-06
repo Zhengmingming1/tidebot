@@ -2144,6 +2144,10 @@ time.ago[data-tip]:hover::after { white-space: nowrap; max-width: none; }
 .bt-card .bt-go { position: absolute; right: 0; bottom: 0; height: 24px; padding-left: 12px; background: linear-gradient(90deg, transparent, var(--surface) 12px); }
 .bt-card .bt-target[data-tip]:hover::after { left: 0; transform: none; }
 .bt-card .bt-go { top: 8px; bottom: auto; height: 17px; }
+/* A button whose task was deleted: muted icon, the reason in the warning colour; it can't run. */
+.bt-card.gone .qa-ico, .qb.gone .qb-ico { filter: grayscale(1); opacity: .55; }
+.bt-card.gone .bt-target, .qb.gone .qb-copy small { color: var(--warn); }
+.qb.gone .qb-txt { color: var(--text-2); }
 
 /* ---- Spend chart (2026-10-20): full day axis, gridlines, per-day tooltip ---- */
 .spc { display: grid; grid-template-columns: 56px 1fr; gap: 8px; margin: 8px 0 16px; }

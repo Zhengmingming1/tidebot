@@ -162,7 +162,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	query("task", `SELECT id, name, status FROM tasks WHERE name LIKE ? ESCAPE '\' OR id LIKE ? ESCAPE '\' LIMIT 10`)
+	// deleted tasks are kept (archived) for their runs' history; they are not offered:
+	// "Run task" on one could only fail.
+	query("task", `SELECT id, name, status FROM tasks WHERE status <> 'archived' AND (name LIKE ? ESCAPE '\' OR id LIKE ? ESCAPE '\') LIMIT 10`)
 	query("skill", `SELECT id, name, '' FROM skills WHERE name LIKE ? ESCAPE '\' OR id LIKE ? ESCAPE '\' LIMIT 10`)
 	query("run", `SELECT id, id, status FROM runs WHERE id LIKE ? ESCAPE '\' OR prompt LIKE ? ESCAPE '\' ORDER BY created_at DESC LIMIT 10`)
 	writeJSON(w, 200, out)
