@@ -9229,7 +9229,9 @@ return T("net.eff_"+(e.source.indexOf("system")===0?"system":e.source),{p:e.http
 }
 function savedMark(el){
 if(!el)return;
-var host=el.closest(".set-row, .field")||el.parentNode,m=$(".saved-mark",host);
+var host=el.closest(".set-row, .field")||el.parentNode,m;
+if(host.classList.contains("field")&&host.firstElementChild&&host.firstElementChild.tagName==="SPAN")host=host.firstElementChild;
+m=$(".saved-mark",host);
 if(!m){m=document.createElement("span");m.className="saved-mark";m.setAttribute("role","status");host.appendChild(m);}
 m.textContent=T("set.saved");
 m.classList.remove("fade");void m.offsetWidth;m.classList.add("fade");
@@ -9623,6 +9625,14 @@ return parts.join("\n");
 function sesOthersHtml(n){
 return n>0?'<button class="btn sm ghost" id="ses-others" data-tip="'+esc(T("ses.others_tip"))+'">'+esc(T("ses.others",{n:n}))+"</button>":"";
 }
+function fxRepaint(bud,st){
+if(!bud||!document.contains(bud)||!st)return;
+var fx=st.fx||{},g=(st.budgets||[]).filter(function(x){return x.scope==="global"&&x.period==="day";})[0]||{};
+var lab=$("#set-g_usd > span",bud),inp=$('[data-bud="g_usd"]',bud);
+if(lab&&fx.display)lab.textContent=T("set.g_usd")+" ("+curSym(fx.display)+")";
+if(!inp||(inp===document.activeElement&&inp.value!==inp.defaultValue))return;
+inp.value=inp.defaultValue=g.max_usd?String(g.max_usd):"";
+}
 function sesListHtml(list){
 list=list||[];
 if(!list.length)return "";
@@ -9855,8 +9865,12 @@ body='<section class="card">'+head.replace("</h2>","</h2>"+tip(T("set.bud_auto")
 '<label class="field"><span>'+esc(T("sp.warn_at"))+'</span><input data-bud="warn_at_pct" type="number" required min="1" max="100" step="1" value="'+esc(g.warn_at_pct||80)+'"></label>'+
 '</div><p class="pad-x"><a href="#/spend">'+esc(T("set.bud_more"))+" "+ic("arrow","sm")+"</a></p></section>";
 after=function(){
+var bud=$("#bud");
 var saveFx=function(el){
-rpc("pricing.fx.set",{display:$("#fx-cur").value,usd_cny:parseFloat($("#fx-rate").value)||0}).then(function(f){state.currency=f.display;savedMark(el);setTimeout(refresh,400);}).catch(fail);
+rpc("pricing.fx.set",{display:$("#fx-cur").value,usd_cny:parseFloat($("#fx-rate").value)||0}).then(function(f){
+state.currency=f.display;savedMark(el);
+return api("/api/settings",{fresh:true}).then(function(s2){fxRepaint(bud,s2);},function(){});
+}).catch(fail);
 };
 $("#fx-cur").addEventListener("change",function(e){saveFx(e.target);});
 $("#fx-rate").addEventListener("change",function(e){saveFx(e.target);});
@@ -9868,7 +9882,7 @@ req={scope:"global",period:"day"};
 if(k==="g_usd")req.max_usd=v===""?0:Number(v);
 else if(k==="action")req.action=v;
 else req.warn_at_pct=Number(v);
-api("/api/budgets",{method:"POST",body:req}).then(function(){savedMark(inp);}).catch(fail);
+api("/api/budgets",{method:"POST",body:req}).then(function(){inp.defaultValue=v;savedMark(inp);}).catch(fail);
 });
 });
 };

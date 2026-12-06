@@ -87,6 +87,17 @@
   function sesOthersHtml(n) {
     return n > 0 ? '<button class="btn sm ghost" id="ses-others" data-tip="' + esc(T("ses.others_tip")) + '">' + esc(T("ses.others", { n: n })) + "</button>" : "";
   }
+  // fxRepaint: once the display currency / rate is saved, show the daily cap in the new
+  // currency without repainting the page. A cap you are editing (focused and different
+  // from what was last saved) is left as typed.
+  function fxRepaint(bud, st) {
+    if (!bud || !document.contains(bud) || !st) return;
+    var fx = st.fx || {}, g = (st.budgets || []).filter(function (x) { return x.scope === "global" && x.period === "day"; })[0] || {};
+    var lab = $("#set-g_usd > span", bud), inp = $('[data-bud="g_usd"]', bud);
+    if (lab && fx.display) lab.textContent = T("set.g_usd") + " (" + curSym(fx.display) + ")";
+    if (!inp || (inp === document.activeElement && inp.value !== inp.defaultValue)) return;
+    inp.value = inp.defaultValue = g.max_usd ? String(g.max_usd) : "";
+  }
   function sesListHtml(list) {
     list = list || [];
     if (!list.length) return "";
@@ -330,8 +341,16 @@
           '<label class="field"><span>' + esc(T("sp.warn_at")) + '</span><input data-bud="warn_at_pct" type="number" required min="1" max="100" step="1" value="' + esc(g.warn_at_pct || 80) + '"></label>' +
           '</div><p class="pad-x"><a href="#/spend">' + esc(T("set.bud_more")) + " " + ic("arrow", "sm") + "</a></p></section>";
         after = function () {
+          // Changing the currency or rate converts the daily cap on the server; only that
+          // field's symbol and amount depend on it, so they are updated in place. A delayed
+          // whole-page refresh(400 ms) wiped what you had started typing into the cap (change
+          // the rate, click the cap, type: 0/4 kept) and repainted any page you had moved to.
+          var bud = $("#bud");
           var saveFx = function (el) {
-            rpc("pricing.fx.set", { display: $("#fx-cur").value, usd_cny: parseFloat($("#fx-rate").value) || 0 }).then(function (f) { state.currency = f.display; savedMark(el); setTimeout(refresh, 400); }).catch(fail);
+            rpc("pricing.fx.set", { display: $("#fx-cur").value, usd_cny: parseFloat($("#fx-rate").value) || 0 }).then(function (f) {
+              state.currency = f.display; savedMark(el);
+              return api("/api/settings", { fresh: true }).then(function (s2) { fxRepaint(bud, s2); }, function () {});
+            }).catch(fail);
           };
           $("#fx-cur").addEventListener("change", function (e) { saveFx(e.target); });
           $("#fx-rate").addEventListener("change", function (e) { saveFx(e.target); });
@@ -343,7 +362,7 @@
               if (k === "g_usd") req.max_usd = v === "" ? 0 : Number(v);
               else if (k === "action") req.action = v;
               else req.warn_at_pct = Number(v);
-              api("/api/budgets", { method: "POST", body: req }).then(function () { savedMark(inp); }).catch(fail);
+              api("/api/budgets", { method: "POST", body: req }).then(function () { inp.defaultValue = v; savedMark(inp); }).catch(fail);
             });
           });
         };

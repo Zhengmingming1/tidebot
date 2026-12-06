@@ -109,7 +109,11 @@
   }
   function savedMark(el) {
     if (!el) return;
-    var host = el.closest(".set-row, .field") || el.parentNode, m = $(".saved-mark", host);
+    var host = el.closest(".set-row, .field") || el.parentNode, m;
+    // in a stacked field the mark sits in the label line: as a row of its own under the
+    // input it pushed everything below down 20px (e.g. the daily cap right after a currency save)
+    if (host.classList.contains("field") && host.firstElementChild && host.firstElementChild.tagName === "SPAN") host = host.firstElementChild;
+    m = $(".saved-mark", host);
     if (!m) { m = document.createElement("span"); m.className = "saved-mark"; m.setAttribute("role", "status"); host.appendChild(m); }
     m.textContent = T("set.saved");
     m.classList.remove("fade"); void m.offsetWidth; m.classList.add("fade");
