@@ -193,7 +193,8 @@
       };
       inp.addEventListener("keydown", function (e) {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); }
-        else if (e.key === "Enter" && (!multi || submitKey(e))) { e.preventDefault(); end(true); }
+        // stopPropagation: the same Enter bubbling on to el used to open the editor again at once.
+        else if (e.key === "Enter" && (!multi || submitKey(e))) { e.preventDefault(); e.stopPropagation(); end(true); }
       });
       inp.addEventListener("blur", function () { end(true, true); });
     };

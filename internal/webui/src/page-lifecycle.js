@@ -332,6 +332,33 @@
     var el = $$("[" + key[0] + "]", box).filter(function (x) { return x.getAttribute(key[0]) === key[1]; })[0];
     if (el && el.focus) el.focus({ preventScroll: true });
   }
+  // softFocus(): taken just before a soft repaint; the function it returns, called once the page
+  // is painted again, puts the focus back on the control that had it (same id, or the row keys
+  // keepFocus matches) when the repaint dropped it to <body>. Rename a task inline and press
+  // Enter: the save's refresh used to leave the focus on <body>, so Enter / Tab did nothing
+  // (0/4 kept). Leaving the control on purpose meanwhile (it blurs while still on the page)
+  // or focusing something else cancels; text fields get their caret back if the text is the same.
+  function softFocus() {
+    var a = document.activeElement, pg = page(), key = null;
+    if (!a || !pg || a === pg || !pg.contains(a)) return function () {};
+    if (a.id) key = ["id", a.id];
+    else ["data-pick", "data-runnow", "data-href"].some(function (n) { var v = a.getAttribute(n); if (v != null) key = [n, v]; return key; });
+    if (!key) return function () {};
+    // Chrome blurs a focused node while innerHTML removes it (it is still connected then), so
+    // whether it was left on purpose is checked once the current task is done.
+    var moved = false, off = function () { Promise.resolve().then(function () { if (a.isConnected) moved = true; }); };
+    var text = typeof a.value === "string" && typeof a.selectionStart === "number" ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    a.addEventListener("blur", off);
+    return function () {
+      a.removeEventListener("blur", off);
+      var now = document.activeElement, p2 = page();
+      if (moved || a.isConnected || !p2 || (now && now !== document.body && document.contains(now))) return;
+      var el = $$("[" + key[0] + "]", p2).filter(function (x) { return x.getAttribute(key[0]) === key[1]; })[0];
+      if (!el || !el.focus) return;
+      el.focus({ preventScroll: true });
+      if (text && el.value === text[0] && el.setSelectionRange) try { el.setSelectionRange(text[1], text[2]); } catch (e) {}
+    };
+  }
   // liveFollow(load, shown, apply, quiet) → a check for livePoll. shown = the data on screen.
   function liveFollow(load, shown, apply, quiet) {
     var gate = revGate(), sig = JSON.stringify(shown), held = null;

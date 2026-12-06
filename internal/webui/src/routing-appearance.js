@@ -104,6 +104,7 @@
     }
     lastHash = location.hash;
     var rs = ++routeSeq;
+    var focusBack = soft ? softFocus() : null;
     var nav0 = (location.hash.replace(/^#\/?/, "").split(/[/?]/)[0]) || "home";
     if (!soft) setNav(nav0);
     var h = location.hash.replace(/^#\/?/, "");
@@ -129,7 +130,7 @@
       default: p = renderHome();
     }
     } finally { swr.on = false; }
-    p = Promise.resolve(p).then(function () { if (soft) { window.scrollTo(0, y); if (page()) page().scrollTop = sy; } }, function (e) {
+    p = Promise.resolve(p).then(function () { if (soft) { window.scrollTo(0, y); if (page()) page().scrollTop = sy; if (rs === routeSeq && location.hash === lastHash) focusBack(); } }, function (e) {
       routeFailed(e, rs);
     });
     loadCC(false);

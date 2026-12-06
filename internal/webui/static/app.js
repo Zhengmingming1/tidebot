@@ -2047,6 +2047,25 @@ if(!key)return;
 var el=$$("["+key[0]+"]",box).filter(function(x){return x.getAttribute(key[0])===key[1];})[0];
 if(el&&el.focus)el.focus({preventScroll:true});
 }
+function softFocus(){
+var a=document.activeElement,pg=page(),key=null;
+if(!a||!pg||a===pg||!pg.contains(a))return function(){};
+if(a.id)key=["id",a.id];
+else["data-pick","data-runnow","data-href"].some(function(n){var v=a.getAttribute(n);if(v!=null)key=[n,v];return key;});
+if(!key)return function(){};
+var moved=false,off=function(){Promise.resolve().then(function(){if(a.isConnected)moved=true;});};
+var text=typeof a.value==="string"&&typeof a.selectionStart==="number"?[a.value,a.selectionStart,a.selectionEnd]:null;
+a.addEventListener("blur",off);
+return function(){
+a.removeEventListener("blur",off);
+var now=document.activeElement,p2=page();
+if(moved||a.isConnected||!p2||(now&&now!==document.body&&document.contains(now)))return;
+var el=$$("["+key[0]+"]",p2).filter(function(x){return x.getAttribute(key[0])===key[1];})[0];
+if(!el||!el.focus)return;
+el.focus({preventScroll:true});
+if(text&&el.value===text[0]&&el.setSelectionRange)try{el.setSelectionRange(text[1],text[2]);}catch(e){}
+};
+}
 function liveFollow(load,shown,apply,quiet){
 var gate=revGate(),sig=JSON.stringify(shown),held=null;
 return function(){
@@ -3071,7 +3090,7 @@ if(blur)afterPress(close);else close();
 };
 inp.addEventListener("keydown",function(e){
 if(e.key==="Escape"){e.preventDefault();e.stopPropagation();end(false);}
-else if(e.key==="Enter"&&(!multi||submitKey(e))){e.preventDefault();end(true);}
+else if(e.key==="Enter"&&(!multi||submitKey(e))){e.preventDefault();e.stopPropagation();end(true);}
 });
 inp.addEventListener("blur",function(){end(true,true);});
 };
@@ -10439,6 +10458,7 @@ setTimeout(function(){if(mountSeq===seq&&page()){page().innerHTML=skeleton(kind)
 }
 lastHash=location.hash;
 var rs=++routeSeq;
+var focusBack=soft?softFocus():null;
 var nav0=(location.hash.replace(/^#\/?/,"").split(/[/?]/)[0])||"home";
 if(!soft)setNav(nav0);
 var h=location.hash.replace(/^#\/?/,"");
@@ -10464,7 +10484,7 @@ case "settings":p=renderSettings(parts[1],parts[2]);break;
 default:p=renderHome();
 }
 }finally{swr.on=false;}
-p=Promise.resolve(p).then(function(){if(soft){window.scrollTo(0,y);if(page())page().scrollTop=sy;}},function(e){
+p=Promise.resolve(p).then(function(){if(soft){window.scrollTo(0,y);if(page())page().scrollTop=sy;if(rs===routeSeq&&location.hash===lastHash)focusBack();}},function(e){
 routeFailed(e,rs);
 });
 loadCC(false);

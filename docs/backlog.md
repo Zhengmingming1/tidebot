@@ -9651,3 +9651,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `plRedraw`（扩展已在别处卸载时）仍是直接 `swrClear()` + `refresh()`，可改成 `refreshHere` 风格。
 - 新建 webhook 触发器的应答若在离开后才到，带 token 的弹窗仍会弹在别的页面上。
 - 回车保存后整页刷新会丢焦点；批量加标签弹窗的建议点了只填入不提交；新建触发器弹窗 `#tr-pf` 上边距仍待统一。
+
+## 2026-12-06：行内改名回车保存后焦点不丢、编辑框不再闪开又被抹掉（BUG，键盘不可用）
+
+接上一轮后续想法「回车保存后整页刷新会丢焦点，可在刷新后把焦点还给 `#ie-name` / `#ie-prompt`」。
+
+- **问题**（Playwright，1024×655，演示数据，任务页）：点任务名改名后按 Enter（提示词按 Ctrl+Enter）保存，1.5 秒后焦点在 `<body>`，再按 Enter / Tab 都没反应，名称 0/4、提示词 0/4。实测还发现两层原因：
+  1. 输入框上的 Enter 没有 `stopPropagation`，同一个按键冒泡到标题 `#ie-name`，标题的 keydown 看到「不在编辑」就**立刻又打开了编辑框**（4/4）；随后保存应答回来软刷新，把这个刚打开的编辑框抹掉。
+  2. 软刷新（`route(true)`）用 `innerHTML` 整页重画，原来有焦点的节点被移除，焦点落到 `<body>`；按 id 能找到的同一控件就在新页面上，却没人把焦点还回去。
+- **改法**（无新限制、无新文案）：
+  - `inlineEdit`：保存用的 Enter / Mod+Enter 也 `stopPropagation()`（Escape 早就这样做）。
+  - `page-lifecycle.js` 新增 `softFocus()`：软刷新前取一次，记下有焦点的控件（id，或 `keepFocus` 用的 `data-pick` / `data-runnow` / `data-href`）；重画完成后，只在旧节点已被换掉、焦点落在 `<body>` 时，把焦点还给新页面上的同一控件（`preventScroll`），文本框文字没变时连光标位置一起还原。期间用户自己离开（节点仍在页面上时 blur）或焦点已到别的控件，就不动。Chrome 在 `innerHTML` 移除有焦点的节点时会先发 blur（此刻节点还连着），所以「是否主动离开」放到当前任务结束后再判断。
+  - `route(soft)` 接上：仍是最新一次路由、地址没变才还焦点。所有软刷新（操作后的 `refresh()` / `refreshHere()`）一起受益。
+- **前后对比**（同一演示数据，每项 4 次）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 改名 → Enter → 1.5s 后焦点在标题、再按 Enter 能重新编辑 | 0/4（焦点在 body） | 4/4 |
+| 改提示词 → Ctrl+Enter → 同上 | 0/4 | 4/4 |
+| Enter 保存后编辑框又被打开 | 4/4（随即被刷新抹掉） | 0/4 |
+| 对照：改名后点空白处离开（blur 保存） | 焦点不在标题，已保存 | 不变 4/4（不会把焦点拉回） |
+
+- **测试**：`internal/webui/soft_focus_test.go`：`TestSoftFocusBack`（node：按 id / `data-href` 还焦点、主动离开不拉回、焦点已在别的控件不抢、节点没被换掉不动、无 key 不动、新页面没有该控件不抛错、文本框光标还原）、`TestSoftRouteRestoresFocus`（`route` 接线且只在最新路由、同地址时还）、`TestInlineEditEnterStaysClosed`（node：Enter 保存后编辑框不再被打开）。改前三项均失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` + `node --check` 通过。截图：`/workspace/tidebot-shots/2026-12-06-inline-enter-focus-graphite-zh-CN-1024x655.png`（回车保存后标题保留焦点环、「已保存」toast）。
+- **参考**：bigskysoftware/htmx `src/htmx.js` 的 swap：替换内容前记下 `document.activeElement` 及其 `selectionStart/End`，替换后若旧节点已不在文档里且有 id，就按 id 找到新节点重新聚焦并还原选区（只借思路，未复制代码）。
+- **不是性能改动**。
+
+**心得**：「保存后焦点回到原处」的代码（`el.focus()`）本身是对的，但被两个不相干的东西抵消：一个冒泡出去的同名按键，和一次随后到来的整页重画。键盘相关的 bug 要用真实按键序列测，只看 DOM 结果容易漏掉「打开又被抹掉」这种一闪而过的状态。
+
+**后续想法**：
+- 实时跟随（`liveFollow`）的重画用的是各页自己的 `keepFocus`，可以考虑也统一走 `softFocus`。
+- `plRedraw`（扩展已在别处卸载时）仍是直接 `swrClear()` + `refresh()`，可改成 `refreshHere` 风格。
+- 新建 webhook 触发器的应答若在离开后才到，带 token 的弹窗仍会弹在别的页面上；批量加标签弹窗的建议点了只填入不提交；新建触发器弹窗 `#tr-pf` 上边距仍待统一。
