@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,7 +57,8 @@ func TestRerunOfDeletedTask(t *testing.T) {
 }
 
 // "Run now" / "Run again" refused because the task was deleted or is gone (the service
-// answers ErrTaskArchived / ErrTaskNotFound) is 404 with a code the page translates
+// answers ErrTaskArchived / ErrTaskNotFound), or because a bound skill is gone
+// (ErrUnknownSkill), is 404 with a code the page translates
 // (before: 500 / 400 and the English text).
 func TestStartErrTaskCodes(t *testing.T) {
 	c := login(t)
@@ -65,7 +67,9 @@ func TestStartErrTaskCodes(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		code string
-	}{{tasksvc.ErrTaskArchived, "task_deleted"}, {tasksvc.ErrTaskNotFound, "not_found"}} {
+	}{{tasksvc.ErrTaskArchived, "task_deleted"}, {tasksvc.ErrTaskNotFound, "not_found"},
+		// a bound skill (or its pinned version) is gone (app.runTaskTriggerOn wraps it)
+		{fmt.Errorf("%w: stage skills: skill version not found", ErrUnknownSkill), "skill_missing"}} {
 		answer = tc.err
 		if code, out := c.json(http.MethodPost, "/api/tasks/task_x/run", map[string]any{}); code != 404 || out["code"] != tc.code {
 			t.Errorf("%v: %d %v", tc.err, code, out)

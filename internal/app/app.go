@@ -757,7 +757,8 @@ func (a *App) runTaskTriggerOn(ctx context.Context, task db.Task, trigger, bucke
 		// Staged in tidebot's own directory, never in ws (see skillstage.go).
 		st, err := a.stageSkills(ctx, bindings)
 		if err != nil {
-			return fmt.Errorf("stage skills: %w", err)
+			// a bound skill (or its pinned version) is gone: 404 skill_missing, as buttons
+			return unknownSkill(fmt.Errorf("stage skills: %w", err))
 		}
 		defer st.Close()
 		staged = st

@@ -9774,3 +9774,28 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 能定位到字段的校验（如「请先填写提示词」）可以进一步标在字段下并聚焦该字段（`aria-invalid`）。
 - 弹窗外的页面级错误 toast 是否也该在一段时间后淡出或可堆叠收起，待观察。
+
+## 2026-12-07 07:55 Asia/Shanghai：绑定的技能已不存在时，任务「立即运行」回 404 skill_missing（BUG，报错不可读）
+
+接 2026-12-06 技能按钮那一轮的后续想法「`stageSkills` 统一返回 `ErrUnknownSkill`；任务绑定的技能被卸载后待查」。
+
+- **问题**：任务绑定的技能随扩展卸载被删掉，或固定的版本已不存在时，任务页 / 列表的「立即运行」、运行页「再跑一次」、首页 / 托盘绑定该任务的按钮都回 500（重跑 400），toast 是英文原文 `stage skills: skill skill_… or its selected version is unavailable: skill version not found`。前端 `startFail` 早就会翻译 `skill_missing`，只是任务这条启动路径（`runTaskTriggerOn` 暂存技能）没把 `skillstore.ErrSkillVersionNotFound` 翻成 `webui.ErrUnknownSkill`。
+- **改法**（不加任何限制）：`runTaskTriggerOn` 暂存技能失败时经过已有的 `unknownSkill` 包一层，`writeStartErr` 统一回 404 `code=skill_missing`，界面显示中英文案「这个技能（或所选版本）已不存在，不能运行。」。其他错误原样返回；仍在建运行行之前拒绝，0 次运行、不留暂存目录。定时运行同一路径，错误文本多了前缀，`policy.Classify` 仍归为 unknown（不重试），行为不变。
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 「立即运行」绑定已删技能的任务 | 500，英文原文 | 404 `skill_missing`，中英文案 |
+| 固定版本不存在 | 500 | 404 `skill_missing` |
+| 两个技能其一已删 | 500 | 404 `skill_missing` |
+| 「再跑一次」上述任务的旧运行 | 400，英文原文 | 404 `skill_missing` |
+| 创建的运行 / 残留暂存目录 | 0 / 0 | 0 / 0 |
+| 技能正常的任务 | 202 | 202（不变） |
+
+- **测试**：`internal/app/task_skill_missing_test.go` 的 `TestTaskRunMissingSkill`（已删技能、丢失的固定版本、两个技能其一已删都回 `ErrUnknownSkill`，0 次运行、无暂存目录残留；正常技能照跑）。改前 3 个子场景全部失败。`TestStartErrTaskCodes` 增加包了一层的 `ErrUnknownSkill` → 404 `skill_missing`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是 UI 改动**（文案已有），**不是性能改动**。
+
+**心得**：错误分类放在各入口时，「翻译一层」最容易漏。这次只补了任务入口；工作流节点暂存失败记在工作流运行里，会话 / 依赖检查 / 技能组合评测各有自己的错误路径，没有一并改，以免改变它们现有的错误码。
+
+**后续想法**：
+- 任务页 / 任务列表能否像按钮页一样提前标出「绑定的技能已不存在」（`GET /api/tasks` 带 `skill_missing`），点「立即运行」前就提示去编辑重选技能。
+- 定时运行遇到技能缺失目前算作一次 unknown 失败、累计触发熔断后暂停，暂停原因显示为 unknown；可以加 `skill_missing` 分类，让暂停原因说清楚。
