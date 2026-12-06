@@ -136,12 +136,13 @@
       tasks.forEach(function (t) { tname[t.id] = t.name; });
       skills.forEach(function (x) { sname[x.id] = x.name; });
       var cards = list.map(function (b, i) {
-        // the task this button runs was deleted: the card says so instead of offering "Run",
-        // and a click opens the editor to pick another task (before: it ran the deleted task)
-        var gone = !!b.task_deleted;
-        var target = gone ? T("bt.task_deleted_tip") : b.task_id ? T("bt.runs_task", { name: tname[b.task_id] || b.task_id }) : b.skill_id ? T("bt.runs_skill", { name: sname[b.skill_id] || b.skill_id }) : T("bt.prompt", { p: b.prompt });
+        // what this button runs is gone (its task deleted, or its skill / pinned version removed,
+        // e.g. with an extension): the card says so instead of offering "Run", and a click opens
+        // the editor to pick another (before: it ran the deleted task / failed with a 500)
+        var gone = !!(b.task_deleted || b.skill_missing), why = b.task_deleted ? "bt.task_deleted" : "bt.skill_missing";
+        var target = gone ? T(why + "_tip") : b.task_id ? T("bt.runs_task", { name: tname[b.task_id] || b.task_id }) : b.skill_id ? T("bt.runs_skill", { name: sname[b.skill_id] || b.skill_id }) : T("bt.prompt", { p: b.prompt });
         var tIco = b.task_id ? "tasks" : b.skill_id ? "skills" : "chat";
-        var tName = gone ? T("bt.task_deleted") : b.task_id ? tname[b.task_id] || b.task_id : b.skill_id ? sname[b.skill_id] || b.skill_id : b.prompt;
+        var tName = gone ? T(why) : b.task_id ? tname[b.task_id] || b.task_id : b.skill_id ? sname[b.skill_id] || b.skill_id : b.prompt;
         return '<div class="card qa bt-card' + (b.color ? " colored" : "") + (gone ? " gone" : "") + '" draggable="true" tabindex="0" data-idx="' + i + '" aria-roledescription="' + esc(T("bt.sortable")) + '" aria-label="' + esc(b.label) + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-color="' + esc(b.color || "") + '" data-run="' + esc(b.id) + '">' +
           '<div class="bt-top"><span class="qa-ico">' + ic(btnIcon(b)) + '</span><div class="bt-acts"><span class="grip qa-grip" aria-hidden="true" data-tip="' + esc(T("bt.sort_hint", { k: keyLabel("Alt+← →") })) + '">⋮⋮</span>' +
           '<button class="icon-btn sm" data-edit="' + i + '" data-tip="' + esc(T("btn.edit")) + '" aria-label="' + esc(T("btn.edit")) + '">' + ic("edit", "sm") + '</button>' +
@@ -156,8 +157,8 @@
       $("#b-add").addEventListener("click", function () { buttonModal(list, null, tasks, skills, save); });
       $$("[data-edit]").forEach(function (b) { b.addEventListener("click", function (e) { e.stopPropagation(); buttonModal(list, +b.getAttribute("data-edit"), tasks, skills, save); }); });
       $$("[data-del]").forEach(function (b) { b.addEventListener("click", function (e) { e.stopPropagation(); var k = +b.getAttribute("data-del"); var before = list.slice(), nl = list.slice(), gone = nl.splice(k, 1)[0]; save(nl, true).then(function () { toastUndo(T("bt.removed", { n: gone.label }), function () { save(before, true).catch(fail); }); }).catch(fail); }); });
-      // press(card): run it, or open the editor when its task was deleted
-      var press = function (c) { var k = +c.getAttribute("data-idx"); if (list[k] && list[k].task_deleted) buttonModal(list, k, tasks, skills, save); else runButton(c.getAttribute("data-run"), c); };
+      // press(card): run it, or open the editor when its task / skill is gone
+      var press = function (c) { var k = +c.getAttribute("data-idx"); if (list[k] && (list[k].task_deleted || list[k].skill_missing)) buttonModal(list, k, tasks, skills, save); else runButton(c.getAttribute("data-run"), c); };
       $$("[data-run]").forEach(function (c) { c.addEventListener("click", function (e) { if (e.target.closest("button")) return; press(c); }); });
       // ordering: drag with the mouse, or focus a card and press Alt+←/→ (Alt+↑/↓)
       var grid = $("#bt-grid"), order = function () { return $$("[data-idx]", grid).map(function (c) { return list[+c.getAttribute("data-idx")]; }); };

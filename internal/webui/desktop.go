@@ -32,11 +32,12 @@ type Button struct {
 	Label string `json:"label"`
 }
 
-// Buttons lists configured presets that can run (one bound to a deleted task is left out).
+// Buttons lists configured presets that can run (one bound to a deleted task or a skill
+// that is gone is left out).
 func (s *Server) Buttons(ctx context.Context) []Button {
 	var out []Button
 	for _, b := range s.buttonViews(ctx, s.loadButtons(ctx)) {
-		if b.TaskDeleted {
+		if b.blocked() {
 			continue
 		}
 		out = append(out, Button{ID: b.ID, Label: b.Label})

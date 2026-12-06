@@ -139,7 +139,7 @@
     // Only names count here ("深色", "Midnight"), so "主题" still puts "Change theme…" first.
     var looks = q ? palLookItems(true).filter(function (c) { return palMatch(c.label.split(" › ").pop() + " " + c.kw, q); }) : [];
     var local = looks.concat(palCommands().filter(m));
-    var btns = (pal.buttons || []).filter(function (b) { return !b.task_deleted && palMatch(b.label, q); }).slice(0, 5).map(function (b) {
+    var btns = (pal.buttons || []).filter(function (b) { return !b.task_deleted && !b.skill_missing && palMatch(b.label, q); }).slice(0, 5).map(function (b) {
       return { kind: "button", icon: "play", label: T("pal.run_button", { name: b.label }), run: function () { runButton(b.id); } };
     });
     pal.items = local.concat(btns);

@@ -231,7 +231,7 @@
       '<div class="field"><span>' + esc(T("bt.color")) + '</span><div class="swatches">' + SWATCHES.map(function (c) { return '<button type="button" class="sw' + (c === (b.color || "") ? " on" : "") + (c ? "" : " none") + '" data-sw="' + c + '" data-color="' + c + '" aria-label="' + esc(c || T("bt.color_default")) + '"></button>'; }).join("") + "</div></div>" +
       '<div class="field"><span>' + esc(T("bt.action")) + '</span><div class="seg" id="bt-mode">' + [["prompt", T("bt.m_prompt")], ["skill", T("bt.m_skill")], ["task", T("bt.m_task")]].map(function (m) { return '<button type="button" data-m="' + m[0] + '" class="' + (m[0] === mode ? "active" : "") + '">' + esc(m[1]) + "</button>"; }).join("") + "</div></div>" +
       '<div data-for="task">' + fieldHtml(T("col.task"), '<select name="task_id">' + (b.task_id && !tasks.some(function (t) { return t.id === b.task_id; }) ? '<option value="" selected disabled>' + esc(T("bt.task_deleted_opt")) + "</option>" : "") + tasks.map(function (t) { return opt(t.id, t.name, t.id === b.task_id); }).join("") + "</select>") + "</div>" +
-      '<div data-for="skill" class="form-row">' + fieldHtml(T("bt.skill"), '<select name="skill_id">' + skills.map(function (s) { return opt(s.id, s.name, s.id === b.skill_id); }).join("") + "</select>") + fieldHtml(T("bt.skill_ver"), '<select name="skill_version_id"><option value="">' + esc(T("bt.latest")) + "</option></select>") + "</div>" +
+      '<div data-for="skill" class="form-row">' + fieldHtml(T("bt.skill"), '<select name="skill_id">' + (b.skill_id && !skills.some(function (s) { return s.id === b.skill_id; }) ? '<option value="" selected disabled>' + esc(T("bt.skill_missing_opt")) + "</option>" : "") + skills.map(function (s) { return opt(s.id, s.name, s.id === b.skill_id); }).join("") + "</select>") + fieldHtml(T("bt.skill_ver"), '<select name="skill_version_id"><option value="">' + esc(T("bt.latest")) + "</option></select>") + "</div>" +
       '<div data-for="prompt skill">' + fieldHtml(T("bt.prompt_label"), '<textarea name="prompt" maxlength="8000">' + esc(b.prompt) + "</textarea>", T("bt.params_hint")) +
       '<div class="field"><span>' + esc(T("bt.params")) + '</span><div id="pl"></div><button type="button" class="btn sm" id="p-add">' + ic("plus", "sm") + esc(T("bt.param_add")) + "</button></div></div>" +
       '</form><div class="bt-prev"><small class="muted">' + esc(T("bt.preview")) + '</small><div id="bt-card"></div></div></div>' +
@@ -257,7 +257,10 @@
         var sel = f.skill_version_id;
         if (!f.skill_id.value) { sel.innerHTML = '<option value="">' + esc(T("bt.latest")) + "</option>"; return; }
         api("/api/skills/" + enc(f.skill_id.value) + "/versions").then(function (v) {
-          sel.innerHTML = '<option value="">' + esc(T("bt.latest")) + "</option>" + v.versions.slice().reverse().map(function (x) { return opt(x.id, T("bt.pin_v", { n: x.no }), x.id === b.skill_version_id); }).join("");
+          // the pinned version is gone: say so and make the user choose (before: it silently
+          // showed "latest" and saving switched the button to follow the latest version)
+          var lost = b.skill_version_id && !v.versions.some(function (x) { return x.id === b.skill_version_id; });
+          sel.innerHTML = (lost ? '<option value="" selected disabled data-lost>' + esc(T("bt.ver_missing_opt")) + "</option>" : "") + '<option value="">' + esc(T("bt.latest")) + "</option>" + v.versions.slice().reverse().map(function (x) { return opt(x.id, T("bt.pin_v", { n: x.no }), x.id === b.skill_version_id); }).join("");
         }).catch(fail);
       };
       applyColors(root);
@@ -311,6 +314,7 @@
         if (!f.reportValidity()) return;
         if (mode === "task" && !f.task_id.value) { toast(T("bt.need_task"), true); return; }
         if (mode === "skill" && !f.skill_id.value) { toast(T("bt.need_skill"), true); return; }
+        if (mode === "skill" && $("option[data-lost]:checked", f)) { toast(T("bt.need_version"), true); return; }
         if (mode !== "task" && !f.prompt.value.trim()) { toast(T("bt.need_prompt"), true); return; }
         var nb = { id: b.id, label: f.label.value.trim(), description: f.description.value.trim(), icon: b.icon, color: b.color || "",
           task_id: mode === "task" ? f.task_id.value : "", skill_id: mode === "skill" ? f.skill_id.value : "", skill_version_id: mode === "skill" ? f.skill_version_id.value : "",

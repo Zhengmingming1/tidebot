@@ -62,33 +62,59 @@ func (s *Server) loadButtons(ctx context.Context) []buttonDTO {
 	return out
 }
 
-// buttonView is a button as the pages see it: the stored button plus whether the task
-// it runs was deleted since. Computed on every read, never stored: a PUT decodes into
-// buttonDTO, which drops the flag the page sends back.
+// buttonView is a button as the pages see it: the stored button plus whether what it runs
+// is gone — its task deleted since, or its skill (or pinned skill version) no longer there,
+// e.g. removed with the extension that shipped it. Computed on every read, never stored:
+// a PUT decodes into buttonDTO, which drops the flags the page sends back.
 type buttonView struct {
 	buttonDTO
-	TaskDeleted bool `json:"task_deleted,omitempty"`
+	TaskDeleted  bool `json:"task_deleted,omitempty"`
+	SkillMissing bool `json:"skill_missing,omitempty"`
 }
 
-// buttonViews marks buttons whose task is deleted (archived) or no longer exists. Such a
-// button cannot run; the pages say so instead of offering it. A failed lookup leaves the
-// button as it is (the run itself still refuses a deleted task).
+// blocked: the button cannot run as configured (the run would be refused).
+func (b buttonView) blocked() bool { return b.TaskDeleted || b.SkillMissing }
+
+// buttonViews marks buttons that cannot run: the task is deleted (archived) or no longer
+// exists, or — for a skill button (no task; a task wins when both are set) — the skill or
+// the version it pins is gone. The pages say so instead of offering them. A failed lookup
+// leaves the button as it is (the run itself still refuses).
 func (s *Server) buttonViews(ctx context.Context, list []buttonDTO) []buttonView {
 	out := make([]buttonView, len(list))
 	seen := map[string]bool{}
 	for i, b := range list {
 		out[i].buttonDTO = b
-		if b.TaskID == "" || s.deps.DB == nil {
+		if s.deps.DB == nil {
 			continue
 		}
-		gone, ok := seen[b.TaskID]
-		if !ok {
-			var st string
-			err := s.deps.DB.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, b.TaskID).Scan(&st)
-			gone = errors.Is(err, sql.ErrNoRows) || (err == nil && st == "archived")
-			seen[b.TaskID] = gone
+		if b.TaskID != "" {
+			gone, ok := seen["t:"+b.TaskID]
+			if !ok {
+				var st string
+				err := s.deps.DB.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, b.TaskID).Scan(&st)
+				gone = errors.Is(err, sql.ErrNoRows) || (err == nil && st == "archived")
+				seen["t:"+b.TaskID] = gone
+			}
+			out[i].TaskDeleted = gone
+			continue
 		}
-		out[i].TaskDeleted = gone
+		if b.SkillID == "" {
+			continue
+		}
+		key := "s:" + b.SkillID + "@" + b.SkillVerID
+		gone, ok := seen[key]
+		if !ok {
+			// the version the run would resolve: the pinned one, or the skill's current
+			// one (as skillstore.ResolveBindings does)
+			var one int
+			err := s.deps.DB.QueryRowContext(ctx, `SELECT 1 FROM skills s
+JOIN versions v ON v.entity_type='skill' AND v.entity_id=s.id AND v.id=CASE WHEN ?='' THEN
+ (SELECT p.version_id FROM pointers p WHERE p.entity_type='skill' AND p.entity_id=s.id AND p.name='current') ELSE ? END
+WHERE s.id=?`, b.SkillVerID, b.SkillVerID, b.SkillID).Scan(&one)
+			gone = errors.Is(err, sql.ErrNoRows)
+			seen[key] = gone
+		}
+		out[i].SkillMissing = gone
 	}
 	return out
 }
@@ -159,7 +185,8 @@ func (s *Server) handleButtonRun(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, err.Error())
 			return
 		}
-		// the button's task was deleted (404 task_deleted), its folder is busy, …
+		// the button's task was deleted (404 task_deleted), its skill is gone (404
+		// skill_missing), its folder is busy, …
 		writeStartErr(w, 500, err)
 		return
 	}
@@ -217,7 +244,7 @@ func (s *Server) handleQuickRun(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, guard.ErrDirBusy):
 			writeJSON(w, 409, map[string]string{"error": err.Error(), "problem": "busy"})
 		case errors.Is(err, ErrUnknownSkill):
-			writeErr(w, 404, err.Error())
+			writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "skill_missing"})
 		default:
 			writeErr(w, 500, err.Error())
 		}

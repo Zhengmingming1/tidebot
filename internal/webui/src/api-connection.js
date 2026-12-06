@@ -176,6 +176,8 @@
     // the task was deleted (elsewhere, or after this page was drawn): say so in the reader's language
     var code = e && e.status === 404 && e.data && e.data.code;
     if (code === "task_deleted" || code === "not_found") { toast(T(code === "task_deleted" ? "err.task_deleted" : "err.task_not_found"), true); return; }
+    // the skill (or the version it pins) is gone, e.g. removed with its extension
+    if (code === "skill_missing") { toast(T("err.skill_missing"), true); return; }
     fail(e);
   }
   // ---------- connection ----------

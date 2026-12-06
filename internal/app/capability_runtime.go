@@ -15,6 +15,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/contextplan"
 	"github.com/Zhengmingming1/tidebot/internal/cost"
 	"github.com/Zhengmingming1/tidebot/internal/runner"
+	"github.com/Zhengmingming1/tidebot/internal/skillstore"
 	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
 	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
@@ -383,7 +384,7 @@ func (a *App) startCapabilityButton(id, taskID, prompt, provider, skillID, versi
 		var err error
 		st, err = a.stageSkills(ctx, []tasksvc.SkillBinding{{SkillID: skillID, Mode: mode, VersionID: versionID}})
 		if err != nil {
-			return "", err
+			return "", unknownSkill(err)
 		}
 	}
 	return launch(startWait, func(start func(string)) error {
@@ -402,6 +403,16 @@ func (a *App) startCapabilityButton(id, taskID, prompt, provider, skillID, versi
 		_, err := a.RunPromptEx(ctx, opts, provider, 0)
 		return err
 	}, func(err error) { a.Log.Warn("capability button", "error", err) })
+}
+
+// unknownSkill marks "the skill (or its pinned version) no longer exists" — e.g. removed
+// with the extension that shipped it — as webui.ErrUnknownSkill, so a button run answers
+// 404 skill_missing instead of a 500 with English text. Other errors pass unchanged.
+func unknownSkill(err error) error {
+	if errors.Is(err, skillstore.ErrSkillVersionNotFound) && !errors.Is(err, webui.ErrUnknownSkill) {
+		return fmt.Errorf("%w: %w", webui.ErrUnknownSkill, err)
+	}
+	return err
 }
 
 // CapabilityBindingRequest is owner-only; it is never in the session MCP dispatch.

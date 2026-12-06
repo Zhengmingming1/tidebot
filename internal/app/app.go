@@ -966,7 +966,7 @@ func (a *App) startQuickRunSkill(prompt, providerName, skillID, versionID string
 	}
 	st, err := a.stageSkills(context.Background(), []tasksvc.SkillBinding{{SkillID: skillID, Mode: mode, VersionID: versionID}})
 	if err != nil {
-		return "", fmt.Errorf("skill: %w", err)
+		return "", fmt.Errorf("skill: %w", unknownSkill(err))
 	}
 	ws := filepath.Join(st.Dir, "work")
 	if err := os.MkdirAll(ws, 0o700); err != nil {

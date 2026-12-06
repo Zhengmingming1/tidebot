@@ -264,7 +264,7 @@
       .then(function (r) { toast(T("toast.started", { name: r.started })); re(); })
       // refused: say why in the reader's language; a task deleted since redraws the page,
       // which then shows the button as not runnable
-      .catch(function (e) { startFail(e); if (e && e.data && e.data.code === "task_deleted") re(); })
+      .catch(function (e) { startFail(e); var c = e && e.data && e.data.code; if (c === "task_deleted" || c === "skill_missing") re(); })
       .then(function () { if (el) el.classList.remove("busy"); });
   }
   // ---------- live polling: pauses while the tab is hidden, catches up when it returns ----------

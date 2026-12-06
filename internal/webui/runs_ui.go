@@ -98,6 +98,9 @@ func writeStartErr(w http.ResponseWriter, status int, err error) {
 		writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "task_deleted"})
 	case errors.Is(err, tasksvc.ErrTaskNotFound):
 		writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "not_found"})
+	case errors.Is(err, ErrUnknownSkill):
+		// the skill (or its pinned version) is gone, e.g. removed with its extension
+		writeJSON(w, 404, map[string]string{"error": err.Error(), "code": "skill_missing"})
 	default:
 		writeErr(w, status, err.Error())
 	}

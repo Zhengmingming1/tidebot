@@ -94,10 +94,10 @@
       var o = r[0], d = r[1];
       renderStatus(o);
       // Presets retain their own colours and actions; the separate composer owns quick runs.
-      // A button whose task was deleted can't run: shown muted, its tooltip says why and a click
+      // A button whose task was deleted, or whose skill is gone, can't run: shown muted, its tooltip says why and a click
       // goes to the Buttons page to fix or remove it.
       var qa = (o.buttons || []).slice(0, 5).map(function (b) {
-        if (b.task_deleted) return '<button class="qb gone" data-color="' + esc(b.color || "") + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-btn-gone="' + esc(b.id) + '" data-tip="' + esc(T("home.btn_deleted_tip")) + '"><span class="qb-ico">' + ic(btnIcon(b), "sm") + '</span><span class="qb-copy"><strong class="qb-txt">' + esc(b.label) + '</strong><small>' + esc(T("bt.task_deleted")) + "</small></span></button>";
+        if (b.task_deleted || b.skill_missing) return '<button class="qb gone" data-color="' + esc(b.color || "") + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-btn-gone="' + esc(b.id) + '" data-tip="' + esc(T(b.task_deleted ? "home.btn_deleted_tip" : "home.btn_skill_missing_tip")) + '"><span class="qb-ico">' + ic(btnIcon(b), "sm") + '</span><span class="qb-copy"><strong class="qb-txt">' + esc(b.label) + '</strong><small>' + esc(T(b.task_deleted ? "bt.task_deleted" : "bt.skill_missing")) + "</small></span></button>";
         return '<button class="qb" data-color="' + esc(b.color || "") + '" data-hue="' + esc(iconHue(btnIcon(b))) + '" data-btn="' + esc(b.id) + '" data-tip="' + esc(b.description || b.label) + '"><span class="qb-ico">' + ic(btnIcon(b), "sm") + '</span><span class="qb-copy"><strong class="qb-txt">' + esc(b.label) + '</strong><small>' + esc(b.description || T("home.quick_label")) + '</small></span><span class="qb-play">' + ic("play", "sm") + "</span></button>";
       });
       var noTasks = !d.tasks.length;

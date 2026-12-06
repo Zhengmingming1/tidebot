@@ -9718,3 +9718,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 绑定的技能被卸载后，按钮运行仍回 500 英文原文、页面也照常显示可运行；可同样标 `skill_missing`。
 - 写一个通用的 i18n 用量检查：扫描 `T("…")` 字面量，确认两份语言文件都有。
 - 命令面板还搜不到工作流和会话。
+
+## 2026-12-06（续）：技能按钮的技能已不存在时不再 500；按钮页 / 首页 / 命令面板 / 托盘标为「技能已不存在」（BUG，必败控件 / 英文报错）
+
+接上一轮的后续想法「绑定的技能被卸载后，按钮运行仍回 500 英文原文」。
+
+- **问题**（演示数据：导入技能 pdf-tools，建「Fill PDF」技能按钮，再按扩展卸载的做法删掉该技能的 `skills` / `pointers` 行）：
+  1. `POST /api/buttons/fill-pdf/run` → **500** `{"error":"skill skill_… or its selected version is unavailable: skill version not found"}`，页面只能弹英文原文。固定版本（`skill_version_id`）不存在时同样 500。
+  2. 按钮页、首页常用按钮、命令面板、桌面托盘仍把它当可运行的；按钮页卡片的技能名显示原始 id。
+  3. 编辑这个按钮：技能下拉框悄悄选中列表第一个技能，一保存就改绑；固定版本不存在时版本框悄悄显示「最新」，一保存就从固定版本变成跟随最新。
+- **改法**（无新限制）：
+  - `app.unknownSkill`：`skillstore.ErrSkillVersionNotFound` 包成 `webui.ErrUnknownSkill`（双 `%w`，原错误链保留），`startCapabilityButton` 与 `startQuickRunSkill` 的暂存失败都过一遍；`writeStartErr` 对 `ErrUnknownSkill` 回 404 `code: skill_missing`；`/api/runs/quick` 原有的 404 也带上同一 code。
+  - `buttonViews` 多一个读时计算、不入库的 `skill_missing`：只看没绑任务的技能按钮（任务优先，与运行路径一致），用与 `ResolveBindings` 同样的规则（固定版本，或技能的 `current` 指针）一条参数化 SQL 判断；按 技能@版本 去重。`blocked()` 合并两种标记，托盘不列。
+  - 页面：按钮页卡片、首页常用按钮复用上一轮的置灰样式，文案换成「技能已不存在」及对应 tooltip；命令面板不列；`startFail` 显示「这个技能（或所选版本）已不存在」，在原页面时软刷新。编辑框：技能不在列表时多一个选中且禁用的「（技能已不存在，请重新选择）」，固定版本不在列表时多一个「（所选版本已不存在，请重新选择）」（`data-lost`），不重选就保存分别提示「请选择一个技能」/「所选版本已不存在，请选择「最新」或别的版本」。
+- **前后对比**（同一演示数据，改前用 HEAD 5396065 构建的 agentd 跑同一份数据库副本）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 运行技能已删除的按钮 | 500，英文原文 | 404 `skill_missing`，中英文案，0 次运行 |
+| 运行固定版本不存在的按钮 | 500 | 404 `skill_missing` |
+| `GET /api/buttons` 标记 | 无 | `skill_missing: true`（仅这两个） |
+| 按钮页点该卡片 | 运行失败 | 打开编辑框 |
+| 编辑后直接保存 | 悄悄改绑第一个技能 / 固定版本变跟随最新 | 提示重选，不保存；改选「最新」后保存，标记消失 |
+| 正常技能按钮 | 202 | 202（不变） |
+
+- **测试**：`internal/app/button_skill_missing_test.go`：`TestSkillButtonMissingSkill`（已删除技能 / 未知 id / 不存在的固定版本，两条启动路径都回 `ErrUnknownSkill`、0 次运行、不留暂存目录；无关错误不被误标；存在的技能跟随 / 固定版本照跑）。`internal/webui/button_skill_missing_test.go`：`TestButtonOfMissingSkill`（GET / overview / PUT 应答的标记、标记不入库、托盘不列、三种失效按钮运行 404 `skill_missing`、正常按钮 202、任务按钮不看技能）、`TestButtonOfMissingSkillUI`（接线与中英文案）。改前两个后端测试均失败。`TestButtonOfDeletedTaskUI` 的字符串断言随合并后的写法更新。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` + `node --check` 通过。Playwright（系统 Chrome）1024×655 中英文实测上表。截图：`/workspace/tidebot-shots/2026-12-06-button-skill-missing-graphite-zh-CN-1024x655.png`（卡片 tooltip）、`…-editor-graphite-zh-CN-1024x655.png`（编辑框保存被拦下）。
+- **不是性能改动**。
+
+**心得**：「技能不存在」在 `skillstore` 里早有哨兵错误（`ErrSkillVersionNotFound`），`/api/runs/quick` 也早有 `ErrUnknownSkill` → 404，只是按钮这两条启动路径没把前者翻译成后者。错误分类放在各入口时，新入口最容易漏的就是这种「翻译一层」；下一步可以让 `stageSkills` 自己返回 `ErrUnknownSkill`，所有暂存技能的入口一起受益（需核对任务 / 工作流节点 / 会话的现有错误码不被改变）。
+
+**后续想法**：
+- 错误 toast 常驻右下角，在 1024×655 下正好盖住弹窗的「保存」按钮（本轮实测：提示「请选择一个技能」后，点保存被 toast 挡住，须先关掉 toast）；所有弹窗里的校验提示都受影响，可考虑弹窗打开时 toast 上移、或校验提示就地显示在字段下。
+- `stageSkills` 统一返回 `ErrUnknownSkill`（见心得）；任务 / 工作流节点绑定的技能被卸载后，任务页是否也该标出来，待查。

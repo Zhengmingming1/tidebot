@@ -143,13 +143,13 @@ func TestSearchSkipsDeletedTasks(t *testing.T) {
 func TestButtonOfDeletedTaskUI(t *testing.T) {
 	src := strings.ReplaceAll(appJSSource(t), "\r\n", "\n")
 	for _, want := range []string{
-		`return !b.task_deleted && palMatch(b.label, q);`,
-		`.catch(function (e) { startFail(e); if (e && e.data && e.data.code === "task_deleted") re(); })`,
-		`var gone = !!b.task_deleted;`,
+		`return !b.task_deleted && !b.skill_missing && palMatch(b.label, q);`,
+		`.catch(function (e) { startFail(e); var c = e && e.data && e.data.code; if (c === "task_deleted" || c === "skill_missing") re(); })`,
+		`var gone = !!(b.task_deleted || b.skill_missing)`,
 		`(gone ? " gone" : "")`,
-		`if (list[k] && list[k].task_deleted) buttonModal(list, k, tasks, skills, save); else runButton(`,
+		`if (list[k] && (list[k].task_deleted || list[k].skill_missing)) buttonModal(list, k, tasks, skills, save); else runButton(`,
 		`e.preventDefault(); press(c); return;`,
-		`if (b.task_deleted) return '<button class="qb gone" data-color="'`,
+		`if (b.task_deleted || b.skill_missing) return '<button class="qb gone" data-color="'`,
 		`$$("[data-btn-gone]").forEach(function (b) { b.addEventListener("click", function () { location.hash = "#/buttons"; }); });`,
 		`'<option value="" selected disabled>' + esc(T("bt.task_deleted_opt"))`,
 	} {
