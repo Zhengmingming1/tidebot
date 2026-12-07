@@ -76,6 +76,7 @@
   "notify.cls.authentication_failed": "认证失败",
   "notify.cls.billing_error": "账户额度或计费问题",
   "notify.cls.budget": "预算不足",
+  "notify.cls.context_too_large": "技能说明超出上下文上限",
   "notify.cls.danger_blocked": "危险操作被拦截",
   "notify.cls.invalid_request": "请求无效",
   "notify.cls.network": "网络或超时",

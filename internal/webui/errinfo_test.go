@@ -233,6 +233,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"invalid api key", "run_authentication_failed"},
 		{"billing: credit balance too low", "run_billing_error"},
 		{"daily budget exceeded", "run_budget"},
+		{"skill instructions exceed the 256 KiB context budget (300000 bytes); shorten SKILL.md or split the workflow; instructions were not truncated", "run_context_too_large"},
+		{"plugin instructions exceed the 256 KiB context budget", "run_context_too_large"},
 		{"invalid_request: max tokens", "run_invalid_request"},
 		{"blocked by guard", "run_danger_blocked"},
 		{"acceptance checks failed", "run_acceptance_failed"},
@@ -252,33 +254,34 @@ func TestErrInfoRealErrors(t *testing.T) {
 // (except ok/unknown) has a display-layer code, and the list has no extras.
 func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 	fixtures := map[string]string{
-		"budget exceeded":       "budget",
-		"authentication_failed": "authentication_failed",
-		"401 unauthorized":      "authentication_failed",
-		"invalid api key":       "authentication_failed",
-		"billing error":         "billing_error",
-		"invalid_request":       "invalid_request",
-		"invalid request":       "invalid_request",
-		"blocked by guard":      "danger_blocked",
-		"dangerous command":     "danger_blocked",
-		"acceptance failed":     "acceptance_failed",
-		"rate_limit_error":      "rate_limit",
-		"rate limit":            "rate_limit",
-		"429":                   "rate_limit",
-		"API overloaded":        "overloaded",
-		"529":                   "overloaded",
-		"server_error":          "server_error",
-		"500":                   "server_error",
-		"502":                   "server_error",
-		"503":                   "server_error",
-		"connection refused":    "network",
-		"network unreachable":   "network",
-		"unexpected EOF":        "network",
-		"i/o timeout":           "network",
-		"exit status 1":         "process_exit",
-		"signal: killed":        "process_exit",
-		"":                      "ok",
-		"claude exited 1":       "unknown",
+		"budget exceeded":         "budget",
+		"context budget exceeded": "context_too_large",
+		"authentication_failed":   "authentication_failed",
+		"401 unauthorized":        "authentication_failed",
+		"invalid api key":         "authentication_failed",
+		"billing error":           "billing_error",
+		"invalid_request":         "invalid_request",
+		"invalid request":         "invalid_request",
+		"blocked by guard":        "danger_blocked",
+		"dangerous command":       "danger_blocked",
+		"acceptance failed":       "acceptance_failed",
+		"rate_limit_error":        "rate_limit",
+		"rate limit":              "rate_limit",
+		"429":                     "rate_limit",
+		"API overloaded":          "overloaded",
+		"529":                     "overloaded",
+		"server_error":            "server_error",
+		"500":                     "server_error",
+		"502":                     "server_error",
+		"503":                     "server_error",
+		"connection refused":      "network",
+		"network unreachable":     "network",
+		"unexpected EOF":          "network",
+		"i/o timeout":             "network",
+		"exit status 1":           "process_exit",
+		"signal: killed":          "process_exit",
+		"":                        "ok",
+		"claude exited 1":         "unknown",
 	}
 	want := map[string]bool{}
 	for msg, class := range fixtures {
@@ -429,6 +432,7 @@ function T(key, vars) { var s = state.dict[key]; if (s == null) s = key; if (var
 eval(SECTION);
 var bad = [];
 function eq(got, want) { if (got !== want) bad.push(JSON.stringify(got) + " != " + JSON.stringify(want)); }
+eq(errInfoText({ code: "run_context_too_large" }, "skill instructions exceed the 256 KiB context budget"), "技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。");
 eq(errInfoText({ code: "wf_not_started" }, "workflow stopped before this node started"), "工作流停止时这个步骤还没开始。");
 eq(errInfoText({ code: "wf_node_count", params: { max: "32" } }, "x"), "工作流需要 1–32 个步骤。");
 eq(errInfoText({ code: "wf_node", params: { node: "a", detail: "node run failed: boom" }, cause: { code: "wf_child_run", params: { status: "failed", detail: "boom" } } }, "raw"), "步骤 a：步骤运行失败：boom");

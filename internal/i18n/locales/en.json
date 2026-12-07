@@ -76,6 +76,7 @@
   "notify.cls.authentication_failed": "authentication failed",
   "notify.cls.billing_error": "billing or quota",
   "notify.cls.budget": "budget",
+  "notify.cls.context_too_large": "skill instructions too long for the context",
   "notify.cls.danger_blocked": "dangerous action blocked",
   "notify.cls.invalid_request": "invalid request",
   "notify.cls.network": "network or timeout",

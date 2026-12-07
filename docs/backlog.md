@@ -9870,3 +9870,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 熔断通知可带上最近一次失败的运行 id（params.run），铃铛点开直接到那次运行。
 - `run_failed` 通知正文仍是错误原文，可考虑前面加一句分类文案。
+
+## 2026-12-07 09:58 Pacific/Honolulu (HST)：技能说明超出上下文上限不再显示成「预算不足」；`dangerously…` 选项名不再算「危险操作被拦截」（BUG，报错误导）
+
+接 2026-12-06 那一轮的后续想法「`Classify` 里其余子串匹配可能误触，可同样审一遍」。
+
+- **问题**：`policy.Classify` 只要消息里有 `budget` 就归为 `budget`。tidebot 自己在技能 / 插件说明放不进模型上下文时拒绝运行，文案是 `skill instructions exceed the 256 KiB context budget …`（`skillstage.go`、`skillpkg`、`contextplan`），于是「立即运行」的 toast、运行 / 工作流节点的错误说明显示「预算不足。」，定时任务熔断暂停的原因也是「预算不足」，把人引去看花费设置——和「先不设限」的产品模型直接矛盾（明明没有设任何金额上限）。能力依赖解析的 `search budget` / `metadata budget` 同样被当成钱。另外 `danger_blocked` 用子串匹配 `dangerous`，Claude Code 的报错里出现 `--dangerously-skip-permissions`（例如 Docker 里以 root 运行时的拒绝）或 `dangerouslyDisableSandbox` 就显示「危险操作已被拦截」，真正原因被掩盖。
+- **改法**（不加任何限制，只改分类与文案）：新增类别 `context_too_large`（不重试），认 `context budget` / `instructions exceed`，排在 `budget` 之前；`budget` 只认花费类（忽略 `search budget`、`metadata budget` 这两个内部工作量上限）；`dangerous` 改用已有的整词匹配 `hasToken`。中英文案：`pz.cls.*` / `notify.cls.*`「技能说明超出上下文上限」，`wfe.run_context_too_large`「技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。」；`classifiedRunCodes` 补上新码。旧运行记录不用迁移，按新分类显示。
+- **前后对比**（测试里的 9 条真实文案）：
+
+| 消息 | 改前 | 改后 |
+|---|---|---|
+| 技能 / 插件说明超出 256 KiB 上下文（4 条）、旧版 Claude 上限（1 条） | budget「预算不足」×4、unknown ×1 | context_too_large（不重试） |
+| `search budget` / `metadata budget exceeded` | budget | unknown（原文） |
+| `--dangerously-skip-permissions …: exit status 1`、`dangerouslyDisableSandbox …` | danger_blocked | process_exit |
+| 花费预算（daily / workflow / cost / evaluation） | budget | budget（不变） |
+
+- **测试**：`internal/policy/classify_context_test.go`（`TestClassifyContextTooLarge`、`TestClassifyMoneyBudgetOnly`、`TestClassifyDangerousWord`，改前 9 个用例失败）；`errinfo_test.go` 补 `run_context_too_large` 的识别、覆盖表和页面中文文案；`TestBreakerClassWordsCoverClassify` 补样例。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **不是性能改动**；界面只换了错误文案，未截图。
+
+**心得**：分类关键字是英文普通词时（budget、signal、connection），要先问「tidebot 自己的消息里这个词还有什么意思」——这次的误判全部来自 tidebot 自己的文案，而不是供应商。
+
+**后续想法**：
+- `signal`、`connection`、`timeout` 仍是子串匹配，Claude 的 `is_error` 结果文本若含这些词会被判为可重试，可按同样方式收紧。
+- 上下文超限和技能缺失一样永远不会自愈，定时任务可以第一次就暂停并给「编辑技能」入口，而不是等熔断三次。

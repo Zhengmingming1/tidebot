@@ -117,7 +117,12 @@ func Classify(msg string) (class string, retryable bool) {
 	switch {
 	case m == "":
 		return "ok", false
-	case strings.Contains(m, "budget"):
+	case strings.Contains(m, "context budget") || strings.Contains(m, "instructions exceed"):
+		// skill / plugin instructions too large for the model context (skillstage,
+		// skillpkg, contextplan): not money, and the same next time. Before this
+		// class they read as "budget" ("预算不足"), sending the owner to spending.
+		return "context_too_large", false
+	case moneyBudget(m):
 		return "budget", false
 	case strings.Contains(m, "authentication") || hasToken(m, "401") || strings.Contains(m, "api key"):
 		return "authentication_failed", false
@@ -125,7 +130,7 @@ func Classify(msg string) (class string, retryable bool) {
 		return "billing_error", false
 	case strings.Contains(m, "invalid_request") || strings.Contains(m, "invalid request"):
 		return "invalid_request", false
-	case strings.Contains(m, "blocked by guard") || strings.Contains(m, "dangerous"):
+	case strings.Contains(m, "blocked by guard") || hasToken(m, "dangerous"):
 		return "danger_blocked", false
 	case strings.Contains(m, "acceptance"):
 		return "acceptance_failed", false
@@ -145,6 +150,16 @@ func Classify(msg string) (class string, retryable bool) {
 		return "skill_missing", false
 	}
 	return "unknown", false
+}
+
+// moneyBudget: "budget" in a message means spending (daily / task / workflow budget,
+// cost caps) unless it is one of tidebot's internal work budgets, which say nothing
+// about money.
+func moneyBudget(m string) bool {
+	for _, internal := range []string{"search budget", "metadata budget"} {
+		m = strings.ReplaceAll(m, internal, "")
+	}
+	return strings.Contains(m, "budget")
 }
 
 // hasToken reports whether tok occurs in m as a whole token: not inside a

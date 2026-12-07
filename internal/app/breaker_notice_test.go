@@ -39,7 +39,7 @@ func TestBreakerNoticeNamesClass(t *testing.T) {
 func TestBreakerClassWordsCoverClassify(t *testing.T) {
 	defer i18n.SetLang("en")
 	samples := []string{"budget", "authentication", "billing", "invalid_request", "blocked by guard", "acceptance",
-		"rate_limit", "overloaded", "server_error", "connection", "exit status 1", "skill not found", "???"}
+		"rate_limit", "overloaded", "server_error", "connection", "exit status 1", "skill not found", "context budget", "???"}
 	for _, lang := range i18n.Supported {
 		d, err := i18n.Load(lang)
 		if err != nil {

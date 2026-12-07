@@ -213,6 +213,7 @@ var classifiedRunCodes = []string{
 	"run_authentication_failed",
 	"run_billing_error",
 	"run_budget",
+	"run_context_too_large",
 	"run_danger_blocked",
 	"run_invalid_request",
 	"run_network",
