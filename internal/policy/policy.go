@@ -119,7 +119,7 @@ func Classify(msg string) (class string, retryable bool) {
 		return "ok", false
 	case strings.Contains(m, "budget"):
 		return "budget", false
-	case strings.Contains(m, "authentication") || strings.Contains(m, "401") || strings.Contains(m, "api key"):
+	case strings.Contains(m, "authentication") || hasToken(m, "401") || strings.Contains(m, "api key"):
 		return "authentication_failed", false
 	case strings.Contains(m, "billing"):
 		return "billing_error", false
@@ -129,19 +129,44 @@ func Classify(msg string) (class string, retryable bool) {
 		return "danger_blocked", false
 	case strings.Contains(m, "acceptance"):
 		return "acceptance_failed", false
-	case strings.Contains(m, "rate_limit") || strings.Contains(m, "rate limit") || strings.Contains(m, "429"):
+	case strings.Contains(m, "rate_limit") || strings.Contains(m, "rate limit") || hasToken(m, "429"):
 		return "rate_limit", true
-	case strings.Contains(m, "overloaded") || strings.Contains(m, "529"):
+	case strings.Contains(m, "overloaded") || hasToken(m, "529"):
 		return "overloaded", true
-	case strings.Contains(m, "server_error") || strings.Contains(m, "500") || strings.Contains(m, "502") || strings.Contains(m, "503"):
+	case strings.Contains(m, "server_error") || hasToken(m, "500") || hasToken(m, "502") || hasToken(m, "503"):
 		return "server_error", true
-	case strings.Contains(m, "connection") || strings.Contains(m, "network") || strings.Contains(m, "eof") || strings.Contains(m, "timeout"):
+	case strings.Contains(m, "connection") || strings.Contains(m, "network") || hasToken(m, "eof") || strings.Contains(m, "timeout"):
 		return "network", true
 	case strings.Contains(m, "exit status") || strings.Contains(m, "signal"):
 		return "process_exit", true
 	}
 	return "unknown", false
 }
+
+// hasToken reports whether tok occurs in m as a whole token: not inside a
+// longer word, hex id or number. Status codes and "EOF" are short enough to
+// show up by chance in ids (skill_18f3c500…), paths and amounts (1.500), which
+// used to turn e.g. a missing-skill error into a retried "server_error".
+func hasToken(m, tok string) bool {
+	for i := 0; ; {
+		j := strings.Index(m[i:], tok)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(tok)
+		if (start == 0 || !tokenByte(m[start-1]) && !(m[start-1] == '.' && start >= 2 && isDigit(m[start-2]))) &&
+			(end == len(m) || !tokenByte(m[end]) && !(m[end] == '.' && end+1 < len(m) && isDigit(m[end+1]))) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func tokenByte(c byte) bool {
+	return isDigit(c) || c >= 'a' && c <= 'z' || c == '_'
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // Backoff returns the wait before retry attempt n (1-based): 1m, 5m, then 5m, ±20% jitter.
 func Backoff(n int, r *rand.Rand) time.Duration {

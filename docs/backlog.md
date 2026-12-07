@@ -9799,3 +9799,26 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 任务页 / 任务列表能否像按钮页一样提前标出「绑定的技能已不存在」（`GET /api/tasks` 带 `skill_missing`），点「立即运行」前就提示去编辑重选技能。
 - 定时运行遇到技能缺失目前算作一次 unknown 失败、累计触发熔断后暂停，暂停原因显示为 unknown；可以加 `skill_missing` 分类，让暂停原因说清楚。
+
+## 2026-12-06 21:50 Pacific/Honolulu (HST)：失败分类不再把 id / 数字里碰巧出现的 500 / 401 / 429 / 529 当成状态码（BUG，误重试 / 误报暂停原因）
+
+接上一轮的后续想法「定时运行遇到技能缺失，暂停原因显示为 unknown」。查 `policy.Classify` 时发现它用子串匹配状态码：`500`、`502`、`503`、`401`、`429`、`529`、`eof` 出现在消息任意位置都算。
+
+- **问题**：tidebot 的 id 是十六进制（`skill_18f3c500ab…`），错误消息里常带 id、路径、数量。实测 10 万条随机技能 id 的「技能已不存在」错误：**2417 条（2.4%）被判为可重试**（server_error 1466、overloaded 478、rate_limit 473），另有 465 条判为 authentication_failed。后果：定时任务对一个永远不会成功的错误按 1 分钟 / 5 分钟退避重试；熔断暂停后暂停原因显示成「服务端错误 / 认证失败」，误导用户去查供应商或 API Key；工作流节点同样按 `Classify` 决定是否重试；运行错误的界面文案（`explainClassified`）也会贴错标签。普通文本也中招：「wrote 1500 lines」→ server_error，「exit status 1 after 4012 ms」→ authentication_failed（本应 process_exit），「thereof」→ network。
+- **改法**（不加任何限制，只改分类）：新增 `hasToken`，状态码和 `eof` 只在作为整词出现时才算：前后不能紧挨字母、数字或 `_`，也不能是小数的一部分（`1.500`、`2.503.1`）。`API Error: 500 {…}`、`HTTP 502`、`status 503.`、`(500)`、`429 Too Many Requests`、`unexpected EOF`、`io.EOF` 照旧识别。其余关键字（rate_limit、overloaded、connection…）不变。
+- **前后对比**（10 万条随机 id 的技能缺失错误）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 判为可重试 | 2417（2.4%） | 0 |
+| 判为非 unknown | 2882（2.9%） | 0 |
+| 真实状态码样例识别 | 10/10 | 10/10 |
+
+- **测试**：`internal/policy/classify_token_test.go`：`TestClassifyStatusCodeTokens`（真实状态码 / EOF 样例仍识别；id、数量、小数、版本号、`thereof` 不再误判；`exit status 1 after 4012 ms` 归 process_exit），`TestClassifyRandomIDsStayUnknown`（2 万条随机 id 全部 unknown、不重试）。改前两项均失败（9 个样例 + 随机 id）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是 UI 改动**，**不是性能改动**。
+
+**心得**：用子串匹配短数字做分类，在 id 是十六进制的系统里必然撞车，概率还不低（每个三位码约 0.7%）。凡是靠关键字识别错误的地方，短关键字都应按整词匹配；更好的是让源头带上结构化的类别（哨兵错误 / code），字符串匹配只兜底。
+
+**后续想法**：
+- 给 `Classify` 加 `skill_missing` 等由哨兵错误决定的类别（调用方传 `error` 而不只是字符串），让熔断暂停原因说清楚「技能已不存在」。
+- `strings.Contains(m, "signal")`、`"connection"`、`"timeout"` 仍是子串匹配，可能被提示词 / 输出原文误触，可同样审一遍。
