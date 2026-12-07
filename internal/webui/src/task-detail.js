@@ -379,6 +379,7 @@
       $("#t-run").parentNode.insertBefore(depButton,$("#t-run"));depButton.onclick=function(){dependencyCheck({kind:"task",id:id});};
       $("#t-run").addEventListener("click", saved(function () { return api(base + "/run", { method: "POST", body: {} }).then(function (res) { toast(startedText(res, "toast.run_started")); reload(); }).catch(startFail); }));
       $("#t-edit").addEventListener("click", saved(function () { taskFormModal(id); }));
+      if ($("#pz-edit")) $("#pz-edit").addEventListener("click", saved(function () { taskFormModal(id); }));
       $("#t-dup").addEventListener("click", saved(async function () {
         if (t.cost_control_mode === "bypass" && !await confirmDialog({title:T("costmode.confirm_title"),body:T("costmode.warning"),ok:T("costmode.confirm_ok"),danger:true})) return;
         var b = $("#t-dup"); b.disabled = true;

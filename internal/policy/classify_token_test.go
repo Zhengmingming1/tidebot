@@ -23,7 +23,7 @@ func TestClassifyStatusCodeTokens(t *testing.T) {
 		"read: io.EOF":                    "network",
 		"500":                             "server_error",
 		// ids, hex, numbers and words that merely contain the digits do not
-		"stage skills: skill skill_18f3c500ab or its selected version is unavailable: skill version not found": "unknown",
+		"stage skills: skill skill_18f3c500ab or its selected version is unavailable: skill version not found": "skill_missing",
 		"task task_19a401ff not found": "unknown",
 		"run run_18e429c0d failed":     "unknown",
 		"wrote 1500 lines":             "unknown",
@@ -42,12 +42,29 @@ func TestClassifyStatusCodeTokens(t *testing.T) {
 
 // Before the token match, about 2.4% of missing-skill errors (random hex skill
 // ids) were classified as a retryable server_error / rate_limit / overloaded or
-// as authentication_failed. Now none are.
+// as authentication_failed. Now all are skill_missing (not retried).
 func TestClassifyRandomIDsStayUnknown(t *testing.T) {
 	for i := 0; i < 20000; i++ {
 		msg := fmt.Sprintf("stage skills: skill %s or its selected version is unavailable: skill version not found", id.New("skill"))
-		if c, r := Classify(msg); c != "unknown" || r {
+		if c, r := Classify(msg); c != "skill_missing" || r {
 			t.Fatalf("Classify(%q) = %q retry=%v", msg, c, r)
+		}
+	}
+}
+
+// tidebot's own "skill is gone" sentinels classify as skill_missing (never retried), also
+// wrapped as a task run reports them; provider text in the same message still wins.
+func TestClassifySkillMissing(t *testing.T) {
+	cases := map[string]string{
+		"skill not found: stage skills: skill skill_ab or its selected version is unavailable: skill version not found": "skill_missing",
+		"skill: skill not found":             "skill_missing",
+		"Skill Version Not Found":            "skill_missing",
+		"overloaded_error (skill not found)": "overloaded",
+		"skills found: 3":                    "unknown",
+	}
+	for msg, want := range cases {
+		if got, r := Classify(msg); got != want || (want == "skill_missing" && r) {
+			t.Errorf("Classify(%q) = %q retry=%v, want %q", msg, got, r, want)
 		}
 	}
 }

@@ -9822,3 +9822,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 给 `Classify` 加 `skill_missing` 等由哨兵错误决定的类别（调用方传 `error` 而不只是字符串），让熔断暂停原因说清楚「技能已不存在」。
 - `strings.Contains(m, "signal")`、`"connection"`、`"timeout"` 仍是子串匹配，可能被提示词 / 输出原文误触，可同样审一遍。
+
+## 2026-12-07 02:30 Pacific/Honolulu (HST)：定时任务的技能已不存在时，第一次触发就暂停并说清原因（BUG，静默失败 / 暂停原因误导）
+
+接上一轮的后续想法「给 `Classify` 加 `skill_missing` 类别，让熔断暂停原因说清楚『技能已不存在』」。
+
+- **问题**：任务绑定的技能随扩展卸载（或固定版本不存在）后，定时运行在建运行行之前就被拒绝（上上轮改成 `ErrUnknownSkill`），所以「运行」页一条失败记录都没有。熔断按普通失败计数：前两次触发静默失败，第三次才暂停，原因显示「连续失败 3 次（其他错误）」，通知正文是英文类名 `unknown`；暂停提示里的「查看失败运行」链接打开的是空列表。这个错误永远不会自己好，等三次只是白白错过三次计划。
+- **改法**（不加任何限制）：`runWithPolicy` 遇到 `webui.ErrUnknownSkill` 不再重试、不等熔断，直接以新的暂停原因 `skill`（`tasksvc.PauseSkill`）暂停，仍记一次失败；「恢复」照旧清零计数，下次触发若技能仍缺失会再次暂停。复用 `breaker_tripped` 事件（通知分组、紧急程度不变），`Detail=skill_missing` 时消息键改为 `skill_paused`，标题 / 正文为中英文案。界面：状态胶囊「技能缺失暂停」、tooltip 说明时间、暂停提示条说明原因并带「编辑任务」按钮（直接打开编辑框改选技能，不再链到空的失败列表）。`policy.Classify` 新增 `skill_missing`（不重试），只认 tidebot 自己的哨兵文案 `skill not found` / `skill version not found`，放在最后，供应商文案优先。
+- **前后对比**（测试内实测：任务绑定的技能被删，逐次调用定时路径 `runWithPolicy`）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 暂停前的定时触发次数 | 3 | 1 |
+| 暂停原因 | breaker / `unknown`（「其他错误」） | `skill`（「技能缺失暂停」） |
+| 通知 | 「连续失败已暂停」+ 正文 `unknown` | 「技能已不存在，已暂停」+ 说明 |
+| 提示条的操作 | 查看失败运行（空列表） | 编辑任务（打开编辑框） |
+| 产生的运行行 | 0 | 0 |
+
+- **测试**：`internal/app/task_skill_pause_test.go` 的 `TestScheduledTaskMissingSkillPauses`（一次触发即以 `skill` 暂停、0 次运行、事件与 `skill_paused` 消息、恢复后再触发再次暂停），改前失败（触发后仍 active）。`internal/policy/classify_token_test.go` 新增 `TestClassifySkillMissing`，随机 id 用例改为期望 `skill_missing`。`TestPauseReasonUI` 补新暂停类型、按钮接线与中英文案。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` + `node --check` 通过。Playwright（系统 Chrome）1024×655 石墨 / 潮汐 / 午夜 zh-CN 与石墨 en：无横向滚动，「编辑任务」打开编辑框。截图：`/workspace/tidebot-shots/2026-12-07-task-skill-paused-{graphite,tide,midnight}-zh-CN-1024x655.png`、`…-graphite-en-1024x655.png`。
+- **不是性能改动**。
+
+**心得**：熔断的「连续 N 次」是给可能自愈的错误留余地；对确定不会自愈、而且不留运行记录的错误（配置缺失），等 N 次只会让失败更隐蔽。按哨兵错误（`errors.Is`）分流比字符串分类可靠，字符串分类只给历史数据和工作流节点兜底。
+
+**后续想法**：
+- 现有熔断通知正文直接是类名（`unknown`、`rate_limit`），通知中心 / 渠道应显示本地化的类别文案。
+- 工作流节点的技能缺失目前在节点上报错，工作流（或触发它的任务）是否也该同样提前暂停，待查。
+- 任务列表 / 任务页在未运行前就标出「绑定的技能已不存在」（`GET /api/tasks` 带标记），与按钮页一致。

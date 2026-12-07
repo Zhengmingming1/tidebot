@@ -20,7 +20,7 @@ var urgentEvents = map[string]bool{EventAgentConfigChanged: true, EventBudgetBre
 // The WebUI renders "ntf.<key>.t" / "ntf.<key>.b" from its own i18n files
 // (scripts/check-i18n.py checks every key here has both).
 var NotificationKeys = []string{"run_finished", "run_failed", "run_interrupted", "approval_needed", "budget_breached", "budget_warning",
-	"breaker_tripped", "confirm_needed", "agent_config_changed", "update_available", "update_rolled_back", "plugin_notify", "disk_low", "channel_down", "channel_up", "generic", "test"}
+	"breaker_tripped", "skill_paused", "confirm_needed", "agent_config_changed", "update_available", "update_rolled_back", "plugin_notify", "disk_low", "channel_down", "channel_up", "generic", "test"}
 
 // EventToMessage renders an event in the configured language (channels, tray) and
 // also carries the message key + params so the WebUI can render it in the viewer's language.
@@ -61,6 +61,11 @@ func (a *App) EventToMessage(e Event) (notify.Message, bool) {
 		m.Title, m.Body = i18n.T("desktop.n.budget_warn"), e.Detail
 	case EventBreakerTripped:
 		m.Title, m.Body = i18n.T("notify.breaker", shown), e.Detail
+		if e.Detail == SkillMissingDetail {
+			// paused on the first firing, not after repeated failures
+			m.Key, m.Params["detail"] = "skill_paused", ""
+			m.Title, m.Body = i18n.T("notify.skill_paused", shown), i18n.T("notify.skill_paused_body")
+		}
 	case EventAgentConfigChanged:
 		m.Params["run"] = e.RunID
 		m.Title, m.Body = i18n.T("notify.agent_config", shown), e.Detail

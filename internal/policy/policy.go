@@ -139,6 +139,10 @@ func Classify(msg string) (class string, retryable bool) {
 		return "network", true
 	case strings.Contains(m, "exit status") || strings.Contains(m, "signal"):
 		return "process_exit", true
+	case strings.Contains(m, "skill version not found") || strings.Contains(m, "skill not found"):
+		// tidebot's own sentinels (skillstore / webui): the bound skill is gone and
+		// retrying can't help. Checked last so provider text in the message wins.
+		return "skill_missing", false
 	}
 	return "unknown", false
 }

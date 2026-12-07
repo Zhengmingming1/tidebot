@@ -44,7 +44,7 @@
     return d;
   }
   // Why a paused task is paused: the pill says it in a word, the tooltip in a sentence.
-  var PAUSE_KINDS = ["user", "snooze", "breaker", "budget", "pack", "import", "copy", "plugin"];
+  var PAUSE_KINDS = ["user", "snooze", "breaker", "budget", "pack", "import", "copy", "plugin", "skill"];
   function pauseKind(t) { return t && t.status === "paused" && PAUSE_KINDS.indexOf(t.pause_kind) >= 0 ? t.pause_kind : ""; }
   function pauseClass(c) { return state.dict["pz.cls." + c] ? T("pz.cls." + c) : T("pz.cls.unknown"); }
   function pauseWhy(t) {
@@ -53,6 +53,7 @@
     if (k === "breaker") return T("pz.why_breaker", { n: t.breaker_at || 3, t: at, c: pauseClass(t.pause_detail) });
     if (k === "budget") return T("pz.why_budget", { t: at, r: budgetWhy(t.pause_detail || "") });
     if (k === "plugin") return T("pz.why_plugin", { t: at, p: t.pause_detail || "" });
+    if (k === "skill") return T("pz.why_skill", { t: at });
     if (k === "pack") return T("pz.why_pack");
     if (k === "copy") return T("pz.why_copy", { n: t.pause_detail || "", t: at });
     if (k === "import") return T("pz.why_import", { t: at });
@@ -81,8 +82,8 @@
   function pauseNotice(t) {
     var k = pauseKind(t);
     if (!k || k === "user" || k === "snooze") return "";
-    var body = k === "breaker" ? T("pz.note_breaker", { n: t.breaker_at || 3, c: pauseClass(t.pause_detail) }) : k === "budget" ? T("pz.note_budget") : k === "plugin" ? T("pz.note_plugin", { p: t.pause_detail || "" }) : k === "copy" ? T("pz.note_copy") : k === "import" ? T("pz.note_import") : T("pz.note_pack");
-    var link = k === "breaker" ? '<a class="link" href="#/runs?task=' + enc(t.id) + '&status=failed">' + esc(T("pz.see_failed")) + "</a>" : k === "budget" ? '<a class="link" href="#/spend">' + esc(T("pz.see_spend")) + "</a>" : "";
+    var body = k === "breaker" ? T("pz.note_breaker", { n: t.breaker_at || 3, c: pauseClass(t.pause_detail) }) : k === "budget" ? T("pz.note_budget") : k === "plugin" ? T("pz.note_plugin", { p: t.pause_detail || "" }) : k === "skill" ? T("pz.note_skill") : k === "copy" ? T("pz.note_copy") : k === "import" ? T("pz.note_import") : T("pz.note_pack");
+    var link = k === "breaker" ? '<a class="link" href="#/runs?task=' + enc(t.id) + '&status=failed">' + esc(T("pz.see_failed")) + "</a>" : k === "budget" ? '<a class="link" href="#/spend">' + esc(T("pz.see_spend")) + "</a>" : k === "skill" ? '<button type="button" class="link" id="pz-edit">' + esc(T("pz.edit_skill")) + "</button>" : "";
     var info = k === "pack" || k === "import" || k === "copy";
     return '<p class="notice ' + (info ? "" : "warn ") + 'pz-note" id="pz-note"' + (t.paused_at ? ' data-tip="' + esc(pauseWhy(t)) + '"' : "") + ">" + ic(info ? "info" : "pause", "sm") + "<span>" + esc(body) + "</span>" + link + "</p>";
   }

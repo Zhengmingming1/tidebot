@@ -351,6 +351,10 @@ const (
 	PausePlugin  = "plugin"  // its trigger plugin was uninstalled (detail: plugin id)
 	PauseCopy    = "copy"    // made by Duplicate, waiting for review (detail: the source task's name)
 	PauseImport  = "import"  // imported from a task file, waiting for review
+	// PauseSkill: a scheduled run found a bound skill (or its pinned version) gone, e.g.
+	// removed with its extension. Such a run can never succeed and leaves no run row, so
+	// the task pauses on the first firing instead of failing silently until the breaker.
+	PauseSkill = "skill"
 	// PauseSnooze: paused by hand until a time (detail: the end, RFC3339 UTC). It resumes by
 	// itself then (WakeSnoozed), and the fire times that fell inside it are skipped.
 	PauseSnooze = "snooze"

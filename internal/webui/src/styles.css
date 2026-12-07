@@ -2426,6 +2426,8 @@ td > .pill + .pw-pill { margin-inline-start: 8px; }
 .pz-note > svg { flex: none; }
 .pz-note > span { flex: 1; min-width: 0; }
 .pz-note > .link { flex: none; white-space: nowrap; }
+button.link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+button.link:hover { color: var(--accent-600); text-decoration: underline; }
 
 /* ---------- notification channels (Settings → Notifications) ---------- */
 .br-feishu { background: #0fa596; } .br-tg { background: #229ed9; }

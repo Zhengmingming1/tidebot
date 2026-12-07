@@ -118,7 +118,7 @@ func TestPauseReasonUI(t *testing.T) {
 	b := []byte(appJSSource(t))
 	src := strings.ReplaceAll(string(b), "\r\n", "\n")
 	for _, want := range []string{
-		`var PAUSE_KINDS = ["user", "snooze", "breaker", "budget", "pack", "import", "copy", "plugin"];`,
+		`var PAUSE_KINDS = ["user", "snooze", "breaker", "budget", "pack", "import", "copy", "plugin", "skill"];`,
 		`function taskPill(st, t, small) {`,
 		`function pauseNotice(t) {`,
 		`taskPill(t.status, t) + policyWaitPill(t) + idChip(T("td.task_id"), t.id)`,
@@ -127,6 +127,8 @@ func TestPauseReasonUI(t *testing.T) {
 		`"</td><td>" + taskPill(t.status, t) + policyWaitPill(t, true) + `,
 		`if (act === "resume" && k === "breaker") toast(T("pz.resumed_reset"));`,
 		`'&status=failed">'`,
+		`'<button type="button" class="link" id="pz-edit">'`,
+		`if ($("#pz-edit")) $("#pz-edit").addEventListener("click", saved(function () { taskFormModal(id); }));`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js lacks %q", want)
@@ -157,10 +159,11 @@ func TestPauseReasonUI(t *testing.T) {
 	}
 	keys := []string{"pz.pill_breaker", "pz.pill_budget", "pz.pill_pack", "pz.pill_plugin", "pz.why_user", "pz.why_breaker", "pz.why_budget",
 		"pz.why_plugin", "pz.why_pack", "pz.note_breaker", "pz.note_budget", "pz.note_plugin", "pz.note_pack", "pz.see_failed", "pz.see_spend",
-		"pz.resumed_reset", "pz.resumed_budget", "pz.cls.unknown", "pz.pill_copy", "pz.why_copy", "pz.note_copy", "pz.pill_import", "pz.why_import", "pz.note_import"}
+		"pz.resumed_reset", "pz.resumed_budget", "pz.cls.unknown", "pz.pill_copy", "pz.why_copy", "pz.note_copy", "pz.pill_import", "pz.why_import", "pz.note_import",
+		"pz.pill_skill", "pz.why_skill", "pz.note_skill", "pz.edit_skill"}
 	// every class policy.Classify can give a failing run
 	for _, c := range []string{"budget", "authentication_failed", "billing_error", "invalid_request", "danger_blocked", "acceptance_failed",
-		"rate_limit", "overloaded", "server_error", "network", "process_exit"} {
+		"rate_limit", "overloaded", "server_error", "network", "process_exit", "skill_missing"} {
 		keys = append(keys, "pz.cls."+c)
 	}
 	for _, lang := range []string{"zh-CN", "en"} {

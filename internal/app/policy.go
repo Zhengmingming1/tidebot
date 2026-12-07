@@ -12,6 +12,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/policy"
 	"github.com/Zhengmingming1/tidebot/internal/runner"
 	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
+	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
 
 // EventBreakerTripped: a task was paused after consecutive failures.
@@ -68,6 +69,10 @@ func (a *App) runWithPolicy(ctx context.Context, task db.Task, trigger, bucket s
 	if a.Policy == nil {
 		return
 	}
+	if errors.Is(err, webui.ErrUnknownSkill) {
+		a.pauseSkillMissing(ctx, task)
+		return
+	}
 	p := a.Policy.Get(ctx, task.ID)
 	errMsg := ""
 	if err != nil {
@@ -88,6 +93,23 @@ func (a *App) runWithPolicy(ctx context.Context, task db.Task, trigger, bucket s
 		a.Events.Emit(Event{Kind: EventBreakerTripped, TaskID: task.ID, TaskName: task.Name, Detail: class})
 	}
 }
+
+// pauseSkillMissing pauses a scheduled task whose bound skill (or pinned version) no
+// longer exists. Retrying or waiting for the breaker cannot help: the run is refused
+// before it has a run row, so nothing would show in the failed-runs list. The failure
+// still counts, and resuming starts over as with the breaker.
+func (a *App) pauseSkillMissing(ctx context.Context, task db.Task) {
+	a.Log.Warn("task paused: bound skill missing", "task_id", task.ID)
+	_, _, _ = a.Policy.RecordOutcome(ctx, task.ID, false)
+	if a.Tasks == nil || a.Tasks.Pause(ctx, task.ID, tasksvc.PauseSkill, "") != nil {
+		return
+	}
+	a.Events.Emit(Event{Kind: EventBreakerTripped, TaskID: task.ID, TaskName: task.Name, Detail: SkillMissingDetail})
+}
+
+// SkillMissingDetail is the breaker_tripped event detail for a task paused because its
+// skill is gone (notified as "skill_paused", routed with breaker notices).
+const SkillMissingDetail = "skill_missing"
 
 // PolicyWaitDirBusy and PolicyWaitAccountingPending are why a scheduled run
 // can wait before it has a run row. They are the values of the task API's

@@ -71,6 +71,8 @@
   "notify.channel_up": "通知渠道「%s」已恢复",
   "notify.channel_up_body": "之前没送达的通知不会补发，可以在通知中心查看。",
   "notify.breaker": "连续失败已暂停：%s",
+  "notify.skill_paused": "技能已不存在，已暂停：%s",
+  "notify.skill_paused_body": "这个任务使用的技能（或固定的版本）已不存在，定时运行没有开始。改用别的技能或重新安装扩展后再恢复。",
   "notify.agent_config": "检测到 agent 配置被改动：%s",
   "notify.test_body": "能看到这条，说明渠道可用。你在「设置 → 通知」里勾选的通知会发到这里。",
   "notify.test": "Tidebot 测试通知",
