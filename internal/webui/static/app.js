@@ -745,6 +745,7 @@ var p={},src=n.params||{};
 Object.keys(src).forEach(function(k){p[k]=src[k];});
 if(!p.name)p.name=T("ntf.quick_task");
 if(/^update_/.test(n.key)){var full=notesPlain(p.detail||"");p.detail=notesSummary(p.detail||"");}
+if(n.key==="breaker_tripped")p.c=pauseClass(p.detail);
 var bk="ntf."+n.key+".b",b=T(bk,p);
 return{t:T("ntf."+n.key+".t",p),b:b===bk?"":b.trim(),full:full||""};
 }

@@ -9848,3 +9848,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 现有熔断通知正文直接是类名（`unknown`、`rate_limit`），通知中心 / 渠道应显示本地化的类别文案。
 - 工作流节点的技能缺失目前在节点上报错，工作流（或触发它的任务）是否也该同样提前暂停，待查。
 - 任务列表 / 任务页在未运行前就标出「绑定的技能已不存在」（`GET /api/tasks` 带标记），与按钮页一致。
+
+## 2026-12-07 06:20 Pacific/Honolulu (HST)：熔断暂停通知正文不再是类名 `rate_limit` / `unknown`（BUG，通知不可读）
+
+接上一轮的后续想法「现有熔断通知正文直接是类名，通知中心 / 渠道应显示本地化的类别文案」。
+
+- **问题**：任务连续失败被熔断暂停时，`breaker_tripped` 通知的正文就是 `policy.Classify` 的类名：铃铛里写「连续失败已暂停：Sync Issues / rate_limit」，邮件、聊天机器人、托盘同样只收到 `rate_limit`、`unknown`、`authentication_failed`，中文界面也是英文类名，也没说怎么恢复。任务页的暂停提示早就用 `pz.cls.*` 显示「请求过于频繁」，同一件事两处说法不一致。
+- **改法**（不加任何限制，只改文案）：后端 `EventToMessage` 用新的 `notify.breaker_body` +`notify.cls.<类>`（中英，与 WebUI `pz.cls.*` 同一套词；未知类归「其他错误」）生成正文：「最近一次错误：请求过于频繁。修好后在任务页点「恢复」，失败计数会清零。」；`params.detail` 仍存原类名，WebUI 的 `notifText` 用已有的 `pauseClass` 按查看者语言渲染 `ntf.breaker_tripped.b`（`{c}`）。已存的旧通知（params 里只有类名）也会按新文案显示。
+
+| 场景 | 改前正文 | 改后正文 |
+|---|---|---|
+| 铃铛（zh-CN），rate_limit | `rate_limit` | 最近一次错误：请求过于频繁。修好后在任务页点「恢复」… |
+| 渠道 / 托盘（en），unknown | `unknown` | Last error: other error. Fix it, then click Resume… |
+| 未登记的类名 | 原样类名 | 「其他错误」 |
+
+- **测试**：`internal/app/breaker_notice_test.go`：`TestBreakerNoticeNamesClass`（中英各 4 个类，正文含类别文案、不含类名，改前 8 项全部失败）；`TestBreakerClassWordsCoverClassify`（`Classify` 能返回的每个类、WebUI 的每个 `pz.cls.*` 在两种语言都有 `notify.cls.*`，WebUI 正文用 `{c}`）。`internal/webui/pause_reason_test.go` 新增 `TestBreakerNoticeBellWords`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check`、`node --check` 通过。Playwright（系统 Chrome）1024×655 石墨 zh-CN / en：铃铛里显示新文案，无横向滚动。截图：`/workspace/tidebot-shots/2026-12-07-breaker-notice-graphite-{zh-CN,en}-1024x655.png`。
+- **不是性能改动**。
+
+**心得**：「把机器值放进 detail、界面再翻译」只在界面那一端成立；同一条消息还会走渠道、托盘这些没有前端翻译的出口，所以服务端生成的正文也必须是人话。两套词表（Go `notify.cls.*` 与 WebUI `pz.cls.*`）用测试锁住一致，比只靠人记更稳。
+
+**后续想法**：
+- 熔断通知可带上最近一次失败的运行 id（params.run），铃铛点开直接到那次运行。
+- `run_failed` 通知正文仍是错误原文，可考虑前面加一句分类文案。

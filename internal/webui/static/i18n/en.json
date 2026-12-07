@@ -1245,7 +1245,7 @@
   "ntf.disk_low.t": "Low disk space: {free} free",
   "ntf.disk_low.b": "Runs fail when the disk fills up. Click to clean up old logs.",
   "ntf.breaker_tripped.t": "Paused after repeated failures: {name}",
-  "ntf.breaker_tripped.b": "{detail}",
+  "ntf.breaker_tripped.b": "Last error: {c}. Fix it, then click Resume on the task page; the failure count starts over.",
   "ntf.skill_paused.t": "Skill missing, paused: {name}",
   "ntf.skill_paused.b": "The skill this task uses (or its pinned version) no longer exists, so the scheduled run did not start. Pick another skill or reinstall the extension, then resume.",
   "ntf.confirm_needed.t": "Confirmation needed: {name}",

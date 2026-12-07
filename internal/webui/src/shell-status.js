@@ -198,6 +198,8 @@
     // An update notice carries the start of the release notes (Markdown): the bell shows a
     // one-line plain summary, the whole text on hover, the full notes on the update card.
     if (/^update_/.test(n.key)) { var full = notesPlain(p.detail || ""); p.detail = notesSummary(p.detail || ""); }
+    // A breaker notice carries the failure class (rate_limit, unknown…): show its words.
+    if (n.key === "breaker_tripped") p.c = pauseClass(p.detail);
     var bk = "ntf." + n.key + ".b", b = T(bk, p);
     return { t: T("ntf." + n.key + ".t", p), b: b === bk ? "" : b.trim(), full: full || "" };
   }

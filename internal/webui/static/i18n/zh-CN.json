@@ -1245,7 +1245,7 @@
   "ntf.disk_low.t": "磁盘空间不足：仅剩 {free}",
   "ntf.disk_low.b": "磁盘写满后运行会失败，点击清理旧日志。",
   "ntf.breaker_tripped.t": "连续失败已暂停：{name}",
-  "ntf.breaker_tripped.b": "{detail}",
+  "ntf.breaker_tripped.b": "最近一次错误：{c}。修好后在任务页点「恢复」，失败计数会清零。",
   "ntf.skill_paused.t": "技能已不存在，已暂停：{name}",
   "ntf.skill_paused.b": "这个任务使用的技能（或固定的版本）已不存在，定时运行没有开始。改用别的技能或重新安装扩展后再恢复。",
   "ntf.confirm_needed.t": "危险操作待确认：{name}",

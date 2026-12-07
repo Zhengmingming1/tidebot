@@ -179,3 +179,14 @@ func TestPauseReasonUI(t *testing.T) {
 		}
 	}
 }
+
+// The bell words a breaker notice's failure class (params.detail) instead of showing it raw.
+func TestBreakerNoticeBellWords(t *testing.T) {
+	js, err := os.ReadFile("static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `if(n.key==="breaker_tripped")p.c=pauseClass(p.detail);`) {
+		t.Fatal("notifText does not word the breaker class")
+	}
+}

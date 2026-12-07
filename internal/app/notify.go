@@ -60,7 +60,9 @@ func (a *App) EventToMessage(e Event) (notify.Message, bool) {
 	case EventBudgetWarning:
 		m.Title, m.Body = i18n.T("desktop.n.budget_warn"), e.Detail
 	case EventBreakerTripped:
-		m.Title, m.Body = i18n.T("notify.breaker", shown), e.Detail
+		// The detail is a failure class (rate_limit, unknown…): chat channels, email and the
+		// tray get its words, not the class name; the WebUI renders it from params.
+		m.Title, m.Body = i18n.T("notify.breaker", shown), i18n.T("notify.breaker_body", failureClassText(e.Detail))
 		if e.Detail == SkillMissingDetail {
 			// paused on the first firing, not after repeated failures
 			m.Key, m.Params["detail"] = "skill_paused", ""
@@ -89,6 +91,15 @@ func (a *App) EventToMessage(e Event) (notify.Message, bool) {
 		m.Title, m.Body = e.Kind+": "+shown, e.Detail
 	}
 	return m, true
+}
+
+// failureClassText is the words for a policy.Classify class in the configured language;
+// a class without its own words reads as "other error".
+func failureClassText(class string) string {
+	if k := "notify.cls." + class; i18n.T(k) != k {
+		return i18n.T(k)
+	}
+	return i18n.T("notify.cls.unknown")
 }
 
 // answerMessage adds the start of the final answer to a success notice: chat robots and the
