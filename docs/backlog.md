@@ -9894,3 +9894,28 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - `signal`、`connection`、`timeout` 仍是子串匹配，Claude 的 `is_error` 结果文本若含这些词会被判为可重试，可按同样方式收紧。
 - 上下文超限和技能缺失一样永远不会自愈，定时任务可以第一次就暂停并给「编辑技能」入口，而不是等熔断三次。
+
+## 2026-12-07 13:52 Pacific/Honolulu (HST)：定时运行到了设定的最长时长不再被当成「网络或超时」自动重试（BUG，绕过用户设的时长上限、多花钱）
+
+接上一轮的后续想法「`signal`、`connection`、`timeout` 仍是子串匹配，可按同样方式收紧」——审 `timeout` 时发现 tidebot 自己的文案被误判。
+
+- **问题**：工作流任务设了「最长时长」（可选上限）后跑满，`runTaskWorkflow` 返回 `workflow run …: task timeout (30 min)`；工作流自己的 `timeout_minutes` 跑满时是 `workflow timeout`。两者都含 `timeout`，被 `policy.Classify` 归为 `network`（可重试），定时运行于是按 `RetryMax`（默认 2）再跑两遍：一次触发跑 3 × 30 分钟、花 3 倍的钱，用户设的上限形同虚设；界面错误说明也写「网络异常或超时，稍后重试」。普通技能任务超时（`context deadline exceeded`）反而不重试，两种任务行为不一致。另外 Claude Code 自己的 `API Error: Request timed out.` 不含 `timeout`，被归为「其他错误」、不重试，和「网络或超时」的说法相反。
+- **改法**（不加任何限制，只改分类与文案）：新增类别 `time_limit`（不重试），只认 tidebot 自己的文案：`…: task timeout (N min)`、`workflow timeout`（整条或 `: workflow timeout` 结尾）、整条 `context deadline exceeded` / `run timed out`；文案抽成 `policy.TaskTimeoutMsg` / `WorkflowTimeoutMsg`，`runTaskWorkflow`（新 `taskTimeoutError`）和工作流引擎共用。HTTP 客户端的 `… context deadline exceeded (Client.Timeout …)`、`i/o timeout`、供应商超时仍是 `network`；`request timed out` 补进 `network`（可重试）。中英文案：`pz.cls.*` / `notify.cls.*`「超出设定的最长运行时长」，`wfe.run_time_limit`「运行到了你设定的最长时长，已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。」；`classifiedRunCodes` 补新码。熔断仍照常计一次失败。
+- **前后对比**（`TestScheduledTimeLimitNotRetried`：定时路径 `runWithPolicy`，运行以 `task timeout (30 min)` 结束，默认 RetryMax=2）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 一次定时触发产生的运行 | 3 | 1 |
+| 设 30 分钟上限时实际最长占用 | 约 90 分钟（3 倍花费） | 30 分钟 |
+| 分类 / 说明 | network「网络异常或超时，稍后重试」 | time_limit「运行到了你设定的最长时长…」 |
+| `API Error: Request timed out.` | unknown，不重试 | network，重试 |
+
+- **测试**：`internal/policy/classify_timelimit_test.go`（`TestClassifyOwnTimeLimit`、`TestClassifyProviderTimeoutStillNetwork`，改前 6 个用例失败）；`internal/app/time_limit_retry_test.go`（改前 3 次运行）；`errinfo_test.go` 补 `run_time_limit` 识别、覆盖表与中文文案，`Request timed out` 归 `run_network`；`TestBreakerClassWordsCoverClassify` 补样例。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **不是性能改动**；界面只换了错误 / 暂停原因文案，未截图。
+
+**心得**：「可重试」类别里的关键词如果也出现在 tidebot 自己的限制文案里，重试就会把用户的上限乘以 (1+RetryMax)。凡是用户主动设的上限（时长、预算），触发后的错误都应有独立且不重试的类别。
+
+**后续想法**：
+- 熔断对 `time_limit` 是否也该第一次就提示「上限可能太小」（而不是连续 3 次才暂停），可观察真实使用再定。
+- `connection`、`signal` 仍是子串匹配（如 `signal: killed` 之外的普通词），可继续收紧为整词。
+- 工作流节点的子运行超时（全局 default_timeout）在节点上也归 `time_limit`，节点详情可显示上限分钟数。

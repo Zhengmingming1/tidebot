@@ -240,6 +240,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"acceptance checks failed", "run_acceptance_failed"},
 		{"API server_error 500", "run_server_error"},
 		{"dial tcp: connection refused", "run_network"},
+		{"API Error: Request timed out.", "run_network"},
+		{"workflow run wfr_1: task timeout (30 min)", "run_time_limit"},
 		{"claude: exit status 1", "run_process_exit"},
 		{"stopped: by user", "run_stopped"},
 	} {
@@ -254,34 +256,35 @@ func TestErrInfoRealErrors(t *testing.T) {
 // (except ok/unknown) has a display-layer code, and the list has no extras.
 func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 	fixtures := map[string]string{
-		"budget exceeded":         "budget",
-		"context budget exceeded": "context_too_large",
-		"authentication_failed":   "authentication_failed",
-		"401 unauthorized":        "authentication_failed",
-		"invalid api key":         "authentication_failed",
-		"billing error":           "billing_error",
-		"invalid_request":         "invalid_request",
-		"invalid request":         "invalid_request",
-		"blocked by guard":        "danger_blocked",
-		"dangerous command":       "danger_blocked",
-		"acceptance failed":       "acceptance_failed",
-		"rate_limit_error":        "rate_limit",
-		"rate limit":              "rate_limit",
-		"429":                     "rate_limit",
-		"API overloaded":          "overloaded",
-		"529":                     "overloaded",
-		"server_error":            "server_error",
-		"500":                     "server_error",
-		"502":                     "server_error",
-		"503":                     "server_error",
-		"connection refused":      "network",
-		"network unreachable":     "network",
-		"unexpected EOF":          "network",
-		"i/o timeout":             "network",
-		"exit status 1":           "process_exit",
-		"signal: killed":          "process_exit",
-		"":                        "ok",
-		"claude exited 1":         "unknown",
+		"budget exceeded":                  "budget",
+		"context budget exceeded":          "context_too_large",
+		"task run x: task timeout (5 min)": "time_limit",
+		"authentication_failed":            "authentication_failed",
+		"401 unauthorized":                 "authentication_failed",
+		"invalid api key":                  "authentication_failed",
+		"billing error":                    "billing_error",
+		"invalid_request":                  "invalid_request",
+		"invalid request":                  "invalid_request",
+		"blocked by guard":                 "danger_blocked",
+		"dangerous command":                "danger_blocked",
+		"acceptance failed":                "acceptance_failed",
+		"rate_limit_error":                 "rate_limit",
+		"rate limit":                       "rate_limit",
+		"429":                              "rate_limit",
+		"API overloaded":                   "overloaded",
+		"529":                              "overloaded",
+		"server_error":                     "server_error",
+		"500":                              "server_error",
+		"502":                              "server_error",
+		"503":                              "server_error",
+		"connection refused":               "network",
+		"network unreachable":              "network",
+		"unexpected EOF":                   "network",
+		"i/o timeout":                      "network",
+		"exit status 1":                    "process_exit",
+		"signal: killed":                   "process_exit",
+		"":                                 "ok",
+		"claude exited 1":                  "unknown",
 	}
 	want := map[string]bool{}
 	for msg, class := range fixtures {
@@ -433,6 +436,7 @@ eval(SECTION);
 var bad = [];
 function eq(got, want) { if (got !== want) bad.push(JSON.stringify(got) + " != " + JSON.stringify(want)); }
 eq(errInfoText({ code: "run_context_too_large" }, "skill instructions exceed the 256 KiB context budget"), "技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。");
+eq(errInfoText({ code: "run_time_limit" }, "workflow run wfr_1: task timeout (30 min)"), "运行到了你设定的最长时长，已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。");
 eq(errInfoText({ code: "wf_not_started" }, "workflow stopped before this node started"), "工作流停止时这个步骤还没开始。");
 eq(errInfoText({ code: "wf_node_count", params: { max: "32" } }, "x"), "工作流需要 1–32 个步骤。");
 eq(errInfoText({ code: "wf_node", params: { node: "a", detail: "node run failed: boom" }, cause: { code: "wf_child_run", params: { status: "failed", detail: "boom" } } }, "raw"), "步骤 a：步骤运行失败：boom");

@@ -221,6 +221,7 @@ var classifiedRunCodes = []string{
 	"run_process_exit",
 	"run_rate_limit",
 	"run_server_error",
+	"run_time_limit",
 }
 
 func explainClassified(msg string) *errInfo {

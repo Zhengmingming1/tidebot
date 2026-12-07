@@ -85,6 +85,7 @@
   "notify.cls.rate_limit": "rate limited",
   "notify.cls.server_error": "server error",
   "notify.cls.skill_missing": "skill no longer exists",
+  "notify.cls.time_limit": "reached the max run time you set",
   "notify.cls.unknown": "other error",
   "notify.skill_paused": "Skill missing, paused: %s",
   "notify.skill_paused_body": "The skill this task uses (or its pinned version) no longer exists, so the scheduled run did not start. Pick another skill or reinstall the extension, then resume.",

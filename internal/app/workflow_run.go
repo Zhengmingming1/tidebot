@@ -14,6 +14,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/cost"
 	"github.com/Zhengmingming1/tidebot/internal/db"
 	"github.com/Zhengmingming1/tidebot/internal/guard"
+	"github.com/Zhengmingming1/tidebot/internal/policy"
 	"github.com/Zhengmingming1/tidebot/internal/pricing"
 	"github.com/Zhengmingming1/tidebot/internal/runner"
 	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
@@ -296,7 +297,7 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 		_ = a.Workflows.WaitRun(c, rid)
 		done()
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("workflow run %s: task timeout (%d min)", rid, spec.TimeoutMinutes)
+			return taskTimeoutError(rid, spec.TimeoutMinutes)
 		}
 		return err
 	}
@@ -309,6 +310,13 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 	}
 	return nil
 }
+
+// taskTimeoutError: a workflow task's run was stopped at the task's max duration. It
+// classifies as policy "time_limit", so a scheduled run is not tried again.
+func taskTimeoutError(rid string, minutes int) error {
+	return fmt.Errorf("workflow run %s: %s (%d min)", rid, policy.TaskTimeoutMsg, minutes)
+}
+
 func (a *App) stopWorkflows() {
 	if a.Workflows != nil {
 		a.Workflows.BeginShutdown()

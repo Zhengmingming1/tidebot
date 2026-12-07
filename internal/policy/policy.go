@@ -122,6 +122,12 @@ func Classify(msg string) (class string, retryable bool) {
 		// skillpkg, contextplan): not money, and the same next time. Before this
 		// class they read as "budget" ("预算不足"), sending the owner to spending.
 		return "context_too_large", false
+	case ownTimeLimit(m):
+		// the owner's opt-in max duration (task / workflow timeout) was reached: the
+		// limit doing its job, not a flaky network. Before this class "task timeout" and
+		// "workflow timeout" read as "network" and a scheduled workflow task was run again
+		// (RetryMax, 2 by default): three times the time and money the owner capped.
+		return "time_limit", false
 	case moneyBudget(m):
 		return "budget", false
 	case strings.Contains(m, "authentication") || hasToken(m, "401") || strings.Contains(m, "api key"):
@@ -140,7 +146,8 @@ func Classify(msg string) (class string, retryable bool) {
 		return "overloaded", true
 	case strings.Contains(m, "server_error") || hasToken(m, "500") || hasToken(m, "502") || hasToken(m, "503"):
 		return "server_error", true
-	case strings.Contains(m, "connection") || strings.Contains(m, "network") || hasToken(m, "eof") || strings.Contains(m, "timeout"):
+	case strings.Contains(m, "connection") || strings.Contains(m, "network") || hasToken(m, "eof") || strings.Contains(m, "timeout") ||
+		strings.Contains(m, "request timed out"): // Claude Code's "API Error: Request timed out."
 		return "network", true
 	case strings.Contains(m, "exit status") || strings.Contains(m, "signal"):
 		return "process_exit", true
@@ -150,6 +157,26 @@ func Classify(msg string) (class string, retryable bool) {
 		return "skill_missing", false
 	}
 	return "unknown", false
+}
+
+// TaskTimeoutMsg and WorkflowTimeoutMsg are tidebot's own words for a run stopped at
+// the max duration its owner set (app runTaskWorkflow, workflow engine).
+const (
+	TaskTimeoutMsg     = "task timeout"
+	WorkflowTimeoutMsg = "workflow timeout"
+)
+
+// ownTimeLimit: the message is tidebot stopping a run at the owner's max duration.
+// Only tidebot's own wording counts; a provider's "Request timed out" or an HTTP
+// client's "Client.Timeout exceeded" stays "network". A bare "context deadline
+// exceeded" is what a skill run's own timeout returns; with more text around it
+// (an HTTP call's deadline) it is left to the other cases.
+func ownTimeLimit(m string) bool {
+	if m == "context deadline exceeded" || m == "run timed out" || m == WorkflowTimeoutMsg ||
+		strings.HasSuffix(m, ": "+WorkflowTimeoutMsg) {
+		return true
+	}
+	return strings.Contains(m, ": "+TaskTimeoutMsg+" (")
 }
 
 // moneyBudget: "budget" in a message means spending (daily / task / workflow budget,

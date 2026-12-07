@@ -207,7 +207,7 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	case failure != nil:
 		status, message = "failed", failure.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		status, message = "failed", "workflow timeout"
+		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
 		status, message = "canceled", context.Cause(ctx).Error()
 	}
