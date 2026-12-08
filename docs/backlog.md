@@ -9973,3 +9973,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 会话（草稿调优）里遇到 `prompt_too_long` 时可直接提示「开新会话」或缩短输入，而不是只显示原文。
 - `connection`、`signal` 仍是子串匹配，可继续收紧为整词（上一轮的想法仍未做）。
 - 熔断对 `prompt_too_long` / `time_limit` 这类「每次都会一样」的失败，可考虑第一次就提示而不是等三次。
+
+## 2026-12-08 01:58 Pacific/Honolulu (HST)：铃铛里的「连续失败已暂停」「技能缺失暂停」能点开任务页去恢复；暂停通知归入「失败」（BUG，通知让人去点「恢复」却没有入口）
+
+接 2026-12-07 熔断通知一轮的后续想法「铃铛点开直接到那次运行」。实际看下来更缺的是任务页：暂停通知的正文写「修好后在任务页点『恢复』」，可铃铛里这一行是死的，不能点。
+
+- **问题**：`renderNotifCenter` 只给 `run_*`（带 run id）、磁盘、渠道、更新这几种通知加链接。`breaker_tripped` / `skill_paused` / `budget_breached` / `approval_needed` 虽然 `notifications.ref` 里存着任务 id，`/api/notifications/center` 没有返回它，行只是 `<div>`，要自己去任务列表里找。暂停通知还被分在「其他」，和成功通知混在一起，网页图标上的失败数也不算它，可任务其实已经不会再按时运行了。
+- **改法**（不加任何限制）：
+  - 接口：带 msg_key 的任务通知（`breaker_tripped`、`skill_paused`、`budget_breached`、`approval_needed`、`run_*`）返回 `task_id`（即 ref，notify.Service 写入）。任务已删除（archived / 行不在）或 ref 不是正常 id 时不返回；每个任务只查一次。预算日志自己写的无 key 行（ref 为 `scope:id`）不变。`breaker_tripped` 事件归入 `failed` 组。
+  - WebUI：抽出 `notifHref(n)`：运行通知仍开运行页，`agent_config_changed` 也开它的运行；有 `task_id` 的暂停 / 预算通知开 `#/tasks/<id>`（恢复按钮和暂停原因就在那），需求待确认开 `#/tasks/<id>/thread`；没有可用 id 就保持不可点。id 用 `^[\w-]{1,64}$` 校验再 `encodeURIComponent`。
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 铃铛里点「连续失败已暂停：Sync Issues」 | 无反应（不是链接） | 打开任务页，「恢复」按钮和暂停原因在首屏 |
+| 「需要确认：…有 3 条新需求」 | 无反应 | 打开任务的需求补充页 |
+| 暂停通知所在分组 / 网页图标失败数 | 「其他」/ 不计 | 「失败」/ 计入 |
+| 任务已删除的暂停通知 | 不可点 | 仍不可点（不链到打不开的页） |
+
+- **测试**：新增 `internal/webui/notif_task_link_test.go`：`TestNotifCenterTaskLink`（活任务 / 已删除任务 / 注入式 ref / 不存在的 id / 无 key 的预算日志行 / 磁盘通知；暂停通知归 failed；改前 5 项失败）；`TestNotifHrefUI`（node 下跑真实 `notifHref`，14 种情况，含带引号尖括号的 id、`../x` 运行 id）。`TestNotifClearUI`、`TestNotifyAnswerUI`、`TestChannelDownUI` 的源码断言改成新写法。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check`、`node --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，石墨，1024×655，无横向滚动）：铃铛 `2026-12-08-bell-breaker-link-graphite-{zh-CN,en}-1024x655.png`，点开后的任务页 `2026-12-08-bell-breaker-task-page-graphite-{zh-CN,en}-1024x655.png`（在本机 `/workspace/tidebot-screenshots-out/`，不进仓库）。
+- **不是性能改动**（每次打开铃铛最多多查 50 次主键，实际按任务去重）。
+
+**心得**：通知文案里叫人「去某处做某事」，就该让这一条能直接带人过去；数据（ref）早就在表里，只是接口没吐出来。分组也要按「需不需要我处理」而不是事件来源分。
+
+**后续想法**：
+- 熔断通知仍可带最近一次失败的运行 id，任务页的暂停提示条里「失败的运行」已经能去，但通知里还没有。
+- 渠道（邮件 / 聊天机器人）里的暂停通知可附上任务页的 WebUI 地址（需要知道对外地址，服务器模式才有）。
+- 检查托盘 / 桌面系统通知点击后能否同样跳到任务页。

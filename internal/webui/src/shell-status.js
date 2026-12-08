@@ -203,6 +203,18 @@
     var bk = "ntf." + n.key + ".b", b = T(bk, p);
     return { t: T("ntf." + n.key + ".t", p), b: b === bk ? "" : b.trim(), full: full || "" };
   }
+  // Where a bell row leads: the run it is about, else the page to act on. Task notices
+  // (paused after failures / skill missing, budget, amendments to confirm) open the task,
+  // where Resume and the pause reason are; the server leaves task_id out for a deleted task.
+  function notifHref(n) {
+    var k = n.key || "", pr = n.params || {}, id = /^[\w-]{1,64}$/;
+    if (k === "disk_low") return "#/settings/data/storage";
+    if (k === "channel_down" || k === "channel_up") return "#/settings/notifications";
+    if (/^update_/.test(k)) return "#/settings/about/update";
+    if ((/^run_/.test(k) || k === "agent_config_changed") && id.test(pr.run || "")) return "#/runs/" + enc(pr.run);
+    if (!id.test(n.task_id || "")) return "";
+    return "#/tasks/" + enc(n.task_id) + (k === "approval_needed" ? "/thread" : "");
+  }
   // Release notes → plain lines: headings, list marks, emphasis, code ticks and link syntax
   // go, link text stays; blank lines dropped. CRLF and LF alike.
   function notesPlain(md) {
@@ -277,9 +289,7 @@
       // low disk space opens the storage card; a channel that stopped (or started) delivering
       // opens the channel list; a run notice opens its run; an update opens the update card.
       // Same stacked layout as the plain items, the whole row clickable.
-      var to = n.key === "disk_low" ? "#/settings/data/storage" : n.key === "channel_down" || n.key === "channel_up" ? "#/settings/notifications" :
-        /^update_/.test(n.key || "") ? "#/settings/about/update" :
-        /^run_/.test(n.key || "") && /^[\w-]{1,64}$/.test(pr.run || "") ? "#/runs/" + enc(pr.run) : "";
+      var to = notifHref(n);
       var row = to ? '<a class="item link-item note' + (unread(n) ? " unread" : "") + '" href="' + to + '">' + inner + "</a>" : '<div class="item' + (unread(n) ? " unread" : "") + '">' + inner + "</div>";
       // × beside the row (not inside the link): shows on hover / keyboard focus, always on touch
       return '<div class="nc-row">' + row + '<button type="button" class="nc-x" data-clear="' + esc(n.id) + '" title="' + esc(T("nc.clear_one")) + '" aria-label="' + esc(T("nc.clear_one") + " · " + nt.t) + '">' + ic("x", "sm") + "</button></div>";

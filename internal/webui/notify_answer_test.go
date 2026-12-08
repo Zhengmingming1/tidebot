@@ -63,7 +63,7 @@ func TestNotifyAnswerUI(t *testing.T) {
 		`notify_answer: f.notify_answer.checked`,
 		`T(p.notify_answer === false ? "tf.sum_notify" : "tf.sum_notify_ans")`,
 		`var ex = pr.excerpt ? '<p class="nc-ex" title="' + esc(pr.excerpt) + '">' + esc(pr.excerpt) + "</p>" : "";`,
-		`/^run_/.test(n.key || "") && /^[\w-]{1,64}$/.test(pr.run || "") ? "#/runs/" + enc(pr.run) : "";`,
+		`if ((/^run_/.test(k) || k === "agent_config_changed") && id.test(pr.run || "")) return "#/runs/" + enc(pr.run);`,
 	} {
 		if !strings.Contains(src, s) {
 			t.Errorf("app.js lacks %s", s)

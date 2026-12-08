@@ -44,7 +44,7 @@ func TestChannelDownUI(t *testing.T) {
 	js := []byte(appJSSource(t))
 	src := string(js)
 	for _, s := range []string{
-		`n.key === "channel_down" || n.key === "channel_up" ? "#/settings/notifications"`,
+		`if (k === "channel_down" || k === "channel_up") return "#/settings/notifications";`,
 		`'<a class="item link-item note'`,
 		`state.chFailing = d.channels_failing || 0;`,
 		`function paintChannelDot()`,

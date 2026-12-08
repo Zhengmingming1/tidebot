@@ -132,7 +132,7 @@ func TestNotifClearUI(t *testing.T) {
 	for _, s := range []string{
 		`id="nc-clear"`, `class="nc-x" data-clear="`, `clearNotifs(pop, { read_before: state.notifSeen })`,
 		`"/api/notifications/clear", { method: "POST", body: { undo: r.batch } }`, `toastUndo(T(body.ids ? "nc.cleared_one" : "nc.cleared"`,
-		`/^update_/.test(n.key || "") ? "#/settings/about/update"`, `'<div class="nc-row">' + row + '<button`,
+		`if (/^update_/.test(k)) return "#/settings/about/update";`, `'<div class="nc-row">' + row + '<button`,
 	} {
 		if !strings.Contains(src, s) {
 			t.Errorf("app.js missing %q", s)

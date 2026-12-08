@@ -21,6 +21,9 @@ func (s *Server) handleNotifCenter(w http.ResponseWriter, r *http.Request) {
 		Params    map[string]string `json:"params,omitempty"`
 		CreatedAt string            `json:"created_at"`
 		Group     string            `json:"group"`
+		// TaskID: the task a task notice is about (a structured notice's ref), so the bell
+		// can open the task page; omitted when the task is deleted or the row has none.
+		TaskID string `json:"task_id,omitempty"`
 	}
 	type pend struct {
 		TaskID   string `json:"task_id"`
@@ -29,20 +32,26 @@ func (s *Server) handleNotifCenter(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	items := []item{}
-	rows, err := s.deps.DB.QueryContext(ctx, `SELECT id, event, body, created_at, msg_key, msg_params FROM notifications WHERE cleared_at='' ORDER BY created_at DESC LIMIT 50`)
+	rows, err := s.deps.DB.QueryContext(ctx, `SELECT id, event, body, created_at, msg_key, msg_params, COALESCE(ref,'') FROM notifications WHERE cleared_at='' ORDER BY created_at DESC LIMIT 50`)
 	if err != nil {
 		writeErr(w, 500, "query failed")
 		return
 	}
 	for rows.Next() {
 		var x item
-		var params string
-		if rows.Scan(&x.ID, &x.Event, &x.Body, &x.CreatedAt, &x.Key, &params) == nil {
+		var params, ref string
+		if rows.Scan(&x.ID, &x.Event, &x.Body, &x.CreatedAt, &x.Key, &params, &ref) == nil {
 			if x.Key != "" && json.Unmarshal([]byte(params), &x.Params) != nil {
 				x.Key = "" // unreadable params: show the stored text instead
 			}
+			if x.Key != "" && taskNoticeKeys[x.Key] {
+				// structured notices store the task id as ref (notify.Service.log); the
+				// budget log's own rows use "scope:id" and have no key
+				x.TaskID = ref
+			}
 			switch x.Event {
-			case "run_failed", "budget_breached", "channel_down":
+			case "run_failed", "budget_breached", "channel_down", "breaker_tripped":
+				// a paused task (breaker / skill missing) no longer runs: as urgent as a failure
 				x.Group = "failed"
 			case "approval_needed":
 				x.Group = "confirm"
@@ -53,6 +62,21 @@ func (s *Server) handleNotifCenter(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
+	gone := map[string]bool{} // each task looked up once
+	for i := range items {
+		tid := items[i].TaskID
+		if tid == "" {
+			continue
+		}
+		g, ok := gone[tid]
+		if !ok {
+			g = !notifIDRe.MatchString(tid) || s.taskGone(ctx, tid)
+			gone[tid] = g
+		}
+		if g {
+			items[i].TaskID = ""
+		}
+	}
 	pending := []pend{}
 	prow, err := s.deps.DB.QueryContext(ctx, `
 SELECT r.task_id, COALESCE(t.name,''), COUNT(1) FROM requirement_items r LEFT JOIN tasks t ON t.id=r.task_id
@@ -70,6 +94,19 @@ WHERE r.status='pending' GROUP BY r.task_id ORDER BY MAX(r.created_at) DESC LIMI
 	failing := 0
 	_ = s.deps.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM notify_channels WHERE enabled=1 AND last_at IS NOT NULL AND last_ok=0`).Scan(&failing)
 	writeJSON(w, 200, map[string]any{"items": items, "pending": pending, "channels_failing": failing, "seen_at": s.notifSeenAt(ctx)})
+}
+
+// taskNoticeKeys: notice keys about one task whose page is the place to act (resume a
+// paused task, look at its budget, confirm its amendments).
+var taskNoticeKeys = map[string]bool{"breaker_tripped": true, "skill_paused": true, "budget_breached": true,
+	"approval_needed": true, "run_failed": true, "run_interrupted": true, "run_finished": true}
+
+// taskGone: the task is deleted (archived or its row gone), or the lookup failed. The
+// bell then doesn't link to a page that can't resume or edit anything.
+func (s *Server) taskGone(ctx context.Context, id string) bool {
+	var st string
+	err := s.deps.DB.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, id).Scan(&st)
+	return err != nil || st == "archived"
 }
 
 // notifSeenKey holds the "read up to" mark of the bell: one per tidebot, not per browser,
