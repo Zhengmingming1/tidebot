@@ -1,0 +1,60 @@
+package app
+
+import (
+	"context"
+	"strings"
+
+	"github.com/Zhengmingming1/tidebot/internal/db"
+	"github.com/Zhengmingming1/tidebot/internal/i18n"
+	"github.com/Zhengmingming1/tidebot/internal/notify"
+)
+
+// DesktopNotice is the system notification the desktop app shows for a bus event, in
+// the configured language; ok is false for events it stays quiet about. Kept here
+// (not in cmd/tidebot-desktop) so the main module's tests cover it on every platform.
+//
+// A task paused by the breaker or for a missing skill is the one event that stops a
+// schedule; before it was listed here the desktop said nothing and the task just
+// stopped running until the owner opened the bell.
+func (a *App) DesktopNotice(e Event) (title, body string, ok bool) {
+	a.syncLang(context.Background())
+	name := e.TaskName
+	if name == "" {
+		name = i18n.T("desktop.quick_task")
+	}
+	switch e.Kind {
+	case EventRunFinished:
+		if e.Unchanged { // same answer as last time, the task only wants news
+			return "", "", false
+		}
+		body = i18n.T("desktop.n.finished_body", e.CostUSD)
+		if ex, _ := notify.AnswerExcerpt(e.Answer); ex != "" { // the answer's opening line(s)
+			body += "\n" + truncateRunes(strings.Join(strings.Fields(ex), " "), 120)
+		}
+		return i18n.T("desktop.n.finished", name), body, true
+	case EventRunFailed:
+		if strings.HasPrefix(e.Detail, db.RunInterruptedMsg) {
+			// tidebot quit mid-run: "didn't finish, rerun it", not the internal marker text
+			return i18n.T("desktop.n.interrupted", name), i18n.T("desktop.n.interrupted_body"), true
+		}
+		return i18n.T("desktop.n.failed", name), truncateRunes(e.Detail, 160), true
+	case EventApprovalNeeded:
+		return i18n.T("desktop.n.approval", name), i18n.T("desktop.n.approval_body", e.Count), true
+	case EventBudgetBreached:
+		detail := e.Detail
+		if e.TaskID != "" {
+			detail = strings.ReplaceAll(detail, "task/"+e.TaskID, name)
+		}
+		return i18n.T("desktop.n.budget", name), truncateRunes(detail, 160), true
+	case EventBreakerTripped:
+		// same words as the bell, chat channels and email: why it paused, how to resume
+		if m, ok := a.EventToMessage(e); ok {
+			return m.Title, m.Body, true // our own words, already bounded
+		}
+	case EventChannelDown:
+		return i18n.T("notify.channel_down", e.TaskName, e.Count), truncateRunes(e.Detail, 160), true
+	case EventChannelUp:
+		return i18n.T("notify.channel_up", e.TaskName), i18n.T("notify.channel_up_body"), true
+	}
+	return "", "", false
+}

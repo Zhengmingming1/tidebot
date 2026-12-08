@@ -10000,3 +10000,26 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 熔断通知仍可带最近一次失败的运行 id，任务页的暂停提示条里「失败的运行」已经能去，但通知里还没有。
 - 渠道（邮件 / 聊天机器人）里的暂停通知可附上任务页的 WebUI 地址（需要知道对外地址，服务器模式才有）。
 - 检查托盘 / 桌面系统通知点击后能否同样跳到任务页。
+
+## 2026-12-08 05:51 Pacific/Honolulu (HST)：桌面应用在任务「连续失败已暂停」「技能缺失暂停」时弹系统通知；运行中断不再显示成「运行失败」加内部标记（BUG，定时任务静默停止）
+
+接上一轮的后续想法「检查托盘 / 桌面系统通知」。读 `cmd/tidebot-desktop/main.go` 的 `watchEvents` 发现：它自己写了一份事件 → 通知的 switch，只认运行完成 / 失败、需求待确认、预算超限、渠道断开 / 恢复，**没有 `breaker_tripped`**。
+
+- **问题**：桌面版用户（多数人不配邮件 / 机器人渠道）在任务被熔断或因技能缺失暂停时收不到任何系统通知，定时任务从此不再运行，只有打开窗口看铃铛才知道。另外 tidebot 退出导致的中断运行在桌面通知里是「运行失败：X」+ `interrupted: tidebot stopped before this run finished`，而铃铛 / 渠道早已是「运行中断」+「重跑一次」的说法。
+- **改法**（不加任何限制，不改通知规则）：把桌面的事件 → 标题 / 正文搬进 `internal/app/desktop_notice.go` 的 `App.DesktopNotice`（主模块测试在三平台 CI 都跑，桌面模块只在 full-matrix 的 desktop 任务里编译），桌面 `watchEvents` 只调用它。新增 `breaker_tripped`：直接用 `EventToMessage` 的标题 / 正文，与铃铛、渠道同一套中英文案（「连续失败已暂停：X / 最近一次错误：请求过于频繁…点『恢复』」，技能缺失为「技能已不存在，已暂停」），不截断（自家文案）；中断运行用 `desktop.n.interrupted*`；先按设置同步语言（以前非熔断类事件依赖托盘轮询改语言）；失败原文按字符截 160（CJK 不截半个字）。预算预警、磁盘不足、插件通知仍不弹（与改前一致，磁盘在托盘「问题」里）。
+
+| 事件（桌面应用） | 改前 | 改后 |
+|---|---|---|
+| 连续失败熔断暂停 | 无系统通知 | 「连续失败已暂停：X」+ 原因与恢复方法 |
+| 技能缺失暂停 | 无系统通知 | 「技能已不存在，已暂停：X」+ 说明 |
+| tidebot 退出造成的中断运行 | 「运行失败：X」/ `interrupted: tidebot stopped…` | 「运行中断：X」/ 中断说明 |
+
+- **测试**：`internal/app/desktop_notice_test.go`：`TestDesktopNoticePaused`（中英两种语言，熔断正文是类别文案不是 `rate_limit`，技能缺失正文完整不截断；改前桌面对这两种事件 0 条通知）；`TestDesktopNoticeKinds`（完成 / 答案摘录、答案未变不弹、失败、中断、300 个汉字按字符截断、预算里 `task/<id>` 换成任务名、需求待确认、预算预警 / 磁盘 / 插件 / 未知事件不弹）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、桌面模块 `go vet` / `go test` / `go build -tags gtk3` 及 GOOS=windows `go vet` 通过。
+- **不是 UI 布局改动**（系统通知由操作系统绘制），未截图；**不是性能改动**。
+
+**心得**：同一个事件有几条出口（铃铛、渠道、桌面）时，各自维护一份 switch 很容易漏掉新事件；桌面这份是 2026-10 初版后就没跟上的。把渲染收到一处并在主模块里测，新事件只需加一处。
+
+**后续想法**：
+- 点系统通知打开对应的任务 / 运行页（Wails v3 `NotificationService.OnNotificationResponse` + `Data` 带路径；Windows toast 激活需验证）。
+- 桌面通知尚不遵守渠道的静默时段 / 每任务「成功也通知」设置（桌面一律弹成功通知），可考虑统一。
+- 预算预警（`budget_warning`）是否也该在桌面弹，待观察。

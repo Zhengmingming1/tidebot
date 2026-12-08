@@ -26,7 +26,6 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/desktophelper"
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
 	"github.com/Zhengmingming1/tidebot/internal/ipc"
-	"github.com/Zhengmingming1/tidebot/internal/notify"
 	"github.com/Zhengmingming1/tidebot/internal/osopen"
 	"github.com/Zhengmingming1/tidebot/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -548,43 +547,15 @@ func (s *shell) notify(id, title, body string) {
 	}
 }
 
+// watchEvents shows a system notification for each bus event the desktop speaks
+// about (app.DesktopNotice: run finished / failed / interrupted, approval, budget,
+// task paused, channel down / up).
 func (s *shell) watchEvents(ch <-chan app.Event) {
 	for e := range ch {
-		name := e.TaskName
-		if name == "" {
-			name = i18n.T("desktop.quick_task")
-		}
-		switch e.Kind {
-		case app.EventRunFinished:
-			if e.Unchanged { // same answer as last time, the task only wants news
-				continue
-			}
-			body := i18n.T("desktop.n.finished_body", e.CostUSD)
-			if ex, _ := notify.AnswerExcerpt(e.Answer); ex != "" { // the answer's opening line(s)
-				body += "\n" + truncate(strings.Join(strings.Fields(ex), " "), 120)
-			}
-			s.notify(e.Kind, i18n.T("desktop.n.finished", name), body)
-		case app.EventRunFailed:
-			s.notify(e.Kind, i18n.T("desktop.n.failed", name), truncate(e.Detail, 160))
-		case app.EventApprovalNeeded:
-			s.notify(e.Kind, i18n.T("desktop.n.approval", name), i18n.T("desktop.n.approval_body", e.Count))
-		case app.EventBudgetBreached:
-			detail := strings.ReplaceAll(e.Detail, "task/"+e.TaskID, name)
-			s.notify(e.Kind, i18n.T("desktop.n.budget", name), truncate(detail, 160))
-		case app.EventChannelDown:
-			s.notify(e.Kind, i18n.T("notify.channel_down", e.TaskName, e.Count), truncate(e.Detail, 160))
-		case app.EventChannelUp:
-			s.notify(e.Kind, i18n.T("notify.channel_up", e.TaskName), i18n.T("notify.channel_up_body"))
+		if title, body, ok := s.core.DesktopNotice(e); ok {
+			s.notify(e.Kind, title, body)
 		}
 	}
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 // downloadsDir is where the save dialog starts: ~/Downloads when it exists, else home.
