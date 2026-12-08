@@ -1844,7 +1844,7 @@
   "tf.grace_h": "{n} h",
   "tf.grace_d": "{n} d",
   "tf.notify_ok": "Notify on success too",
-  "tf.notify_ok_tip": "By default you're only notified about failures, approvals and budget limits.",
+  "tf.notify_ok_tip": "By default you're only notified about failures, approvals and budget limits (bell, channels and desktop alike). Runs you start yourself with Run now or a button still get a desktop notice when they finish.",
   "tf.notify_ans": "Include the start of the answer",
   "tf.notify_ans_tip": "Success notices carry the first lines of the final answer (Feishu, DingTalk, WeCom, Telegram, the bell and desktop notifications); email gets the whole answer. Turn this off if answers may hold anything sensitive.",
   "tf.notify_changed": "Only when the answer changed",

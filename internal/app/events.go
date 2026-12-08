@@ -34,6 +34,9 @@ type Event struct {
 	// id); Unchanged: the task asked to skip the success notice in that case.
 	AnswerSameAs string
 	Unchanged    bool
+	// Trigger: the run's trigger kind (cron, retry, manual, button, quick…) for run_*
+	// events, so the desktop can tell runs the owner started from scheduled ones.
+	Trigger string
 }
 
 // Bus is a tiny non-blocking fan-out. A nil *Bus is valid and drops everything.

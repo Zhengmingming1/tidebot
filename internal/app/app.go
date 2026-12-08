@@ -495,7 +495,7 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		return res, err
 	}
 	ev := Event{Kind: EventRunFinished, TaskID: opts.TaskID, TaskName: a.taskName(opts.TaskID), RunID: res.RunID,
-		CostUSD: a.RunCostUSD(res)}
+		CostUSD: a.RunCostUSD(res), Trigger: opts.TriggerKind}
 	if err != nil {
 		ev.Kind, ev.Detail = EventRunFailed, err.Error()
 	} else if res.Status != "" && res.Status != "succeeded" {

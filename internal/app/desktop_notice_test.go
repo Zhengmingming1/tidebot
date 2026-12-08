@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Zhengmingming1/tidebot/internal/db"
@@ -76,5 +77,96 @@ func TestDesktopNoticeKinds(t *testing.T) {
 		if _, _, ok := a.DesktopNotice(Event{Kind: k, TaskName: "备份"}); ok {
 			t.Fatalf("%s should stay quiet on the desktop", k)
 		}
+	}
+}
+
+// TestDesktopNoticeSuccessFollowsTask: a scheduled / triggered run's success pops a
+// desktop notice only when its task has "Notify on success too" (before: every cron
+// run did, against the task form's "only failures, approvals and budget limits").
+// Runs started by hand still notify; failures always do.
+func TestDesktopNoticeSuccessFollowsTask(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	defer i18n.SetLang("en")
+	task, err := a.EnsureTask(ctx, "备份", "p", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := func(kind, trigger string) Event {
+		return Event{Kind: kind, TaskID: task.ID, TaskName: "备份", Trigger: trigger, Detail: "exit status 1"}
+	}
+	auto := []string{"cron", "retry", "catchup", "webhook", "trigger", "dependency", "email", "optimization", "amend_structure"}
+	for _, tr := range auto {
+		if _, _, ok := a.DesktopNotice(ev(EventRunFinished, tr)); ok {
+			t.Fatalf("%s success should be quiet by default", tr)
+		}
+		if _, _, ok := a.DesktopNotice(ev(EventRunFailed, tr)); !ok {
+			t.Fatalf("%s failure must still notify", tr)
+		}
+	}
+	for _, tr := range []string{"", "manual", "button", "quick", "session", "dry_run"} {
+		if _, _, ok := a.DesktopNotice(ev(EventRunFinished, tr)); !ok {
+			t.Fatalf("hand-started %q success should notify", tr)
+		}
+	}
+	if _, _, ok := a.DesktopNotice(Event{Kind: EventRunFinished, Trigger: "cron"}); !ok {
+		t.Fatal("a run without a task has no setting to follow: notify")
+	}
+	p := a.Policy.Get(ctx, task.ID)
+	p.NotifySuccess = true
+	if err := a.Policy.Put(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range auto {
+		if _, _, ok := a.DesktopNotice(ev(EventRunFinished, tr)); !ok {
+			t.Fatalf("%s success should notify once the task asks for it", tr)
+		}
+		// the bell / channels agree
+		if _, ok := a.EventToMessage(ev(EventRunFinished, tr)); !ok {
+			t.Fatalf("%s: channels disagree", tr)
+		}
+	}
+}
+
+// TestRunEventCarriesTrigger: a real scheduled run (mock claude) emits run_finished with
+// its trigger, and the desktop stays quiet for it by default; Run now still notifies.
+func TestRunEventCarriesTrigger(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	task, err := a.EnsureTask(ctx, "daily", "do it", "", "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := a.Events.Subscribe(16)
+	next := func() Event {
+		t.Helper()
+		for {
+			select {
+			case e := <-ch:
+				if e.Kind == EventRunFinished || e.Kind == EventRunFailed {
+					return e
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("no run event")
+			}
+		}
+	}
+	a.runWithPolicy(ctx, task, "cron", "production", 0)
+	e := next()
+	if e.Kind != EventRunFinished || e.Trigger != "cron" {
+		t.Fatalf("event %s trigger %q", e.Kind, e.Trigger)
+	}
+	if _, _, ok := a.DesktopNotice(e); ok {
+		t.Fatal("scheduled success popped a desktop notice by default")
+	}
+	if err := a.runTaskTrigger(ctx, task, "manual", "production"); err != nil {
+		t.Fatal(err)
+	}
+	e = next()
+	if e.Trigger != "manual" {
+		t.Fatalf("run now trigger %q", e.Trigger)
+	}
+	if _, _, ok := a.DesktopNotice(e); !ok {
+		t.Fatal("run now success should notify")
 	}
 }

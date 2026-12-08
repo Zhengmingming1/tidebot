@@ -10023,3 +10023,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 点系统通知打开对应的任务 / 运行页（Wails v3 `NotificationService.OnNotificationResponse` + `Data` 带路径；Windows toast 激活需验证）。
 - 桌面通知尚不遵守渠道的静默时段 / 每任务「成功也通知」设置（桌面一律弹成功通知），可考虑统一。
 - 预算预警（`budget_warning`）是否也该在桌面弹，待观察。
+
+## 2026-12-08 09:56 Pacific/Honolulu (HST)：桌面应用不再为每次定时运行成功弹「运行完成」，跟随任务的「成功时也通知」（BUG，设置与行为矛盾 / 打扰）
+
+接上一轮的后续想法「桌面通知尚不遵守每任务『成功也通知』设置」。任务表单「成功时也通知」的提示写着「默认只在失败、需要确认和超预算时通知」，铃铛和渠道也确实如此（`EventToMessage` 看 `NotifySuccess`），可桌面 `App.DesktopNotice` 对 `run_finished` 只看「回答未变」，于是每 5 分钟跑一次的定时任务每 5 分钟弹一次横幅。
+
+- **改法**（不加任何限制，不改默认策略）：`Event` 新增 `Trigger`（运行的触发方式），`RunPromptEx` 发事件时带上 `opts.TriggerKind`。桌面对成功运行：
+  - 你自己发起、多半在等结果的运行照常弹：`manual`（立即运行 / 再跑一次 / 绑定任务的按钮 / `agentctl tasks run`）、`button`、`quick`、长会话轮次 `session`（短的本来就不发事件）、`dry_run`；没有任务的运行（没有设置可依）也照常弹。
+  - 其余（`cron`、`retry`、`catchup`、`webhook`、扩展触发器、`dependency`、优化器等后台运行）跟随任务的「成功时也通知」，和铃铛 / 渠道一致。
+  - 失败、中断、熔断暂停、预算超限、需求待确认不受影响，照常弹。
+  - 「成功时也通知」提示补一句：铃铛、渠道和桌面一样；自己点「立即运行」或按钮的运行桌面照常提醒（中英）。
+
+| 场景（桌面应用，任务未勾「成功时也通知」） | 改前 | 改后 |
+|---|---|---|
+| 每 5 分钟的定时任务跑 1 小时（全部成功） | 12 条「运行完成」横幅 | 0 条 |
+| 同上，勾上「成功时也通知」 | 12 条 | 12 条（与铃铛 / 渠道一致） |
+| 自己点「立即运行」成功 | 1 条 | 1 条 |
+| 定时运行失败 | 1 条 | 1 条 |
+
+- **测试**：`internal/app/desktop_notice_test.go`：`TestDesktopNoticeSuccessFollowsTask`（9 种自动触发默认不弹、失败照弹；6 种手动触发照弹；无任务照弹；勾上后自动触发弹且与 `EventToMessage` 一致）；`TestRunEventCarriesTrigger`（mock claude 真跑一次 `cron` 和一次 `manual`，事件带触发方式，前者桌面不弹、后者弹）。`go test ./...`、`go vet ./...`（含 GOOS=windows/darwin 的 `internal/app`）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，石墨，1024×655，无横向滚动）：编辑任务 › 失败与补跑 › 「成功时也通知」提示，`/workspace/tidebot-shots/2026-12-08-task-notify-success-tip-graphite-{zh-CN,en}-1024x655.png`（不进仓库）。
+- **不是性能改动**（每次成功运行桌面多一次按主键读策略，仅限自动触发）。
+
+**心得**：同一个设置有几条出口时，「默认」要在每条出口都成立；桌面这条出口当初按「运行完成都提醒」写，后来加的每任务开关只接到了铃铛和渠道。事件里带上触发方式，出口就能区分「我在等」和「后台在跑」。
+
+**后续想法**：
+- 桌面通知仍不遵守渠道的静默时段（`notify.quiet`）；可让非紧急的桌面通知在静默时段内不弹（系统自带的勿扰也能挡，但 Linux 上不一定有）。
+- 运行记录可显示由哪个触发器 / 任务触发（工作流运行仍不记录触发任务，见已知候选）。
+- 点系统通知打开对应运行页（上一轮想法仍未做）。
