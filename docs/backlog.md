@@ -9919,3 +9919,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 熔断对 `time_limit` 是否也该第一次就提示「上限可能太小」（而不是连续 3 次才暂停），可观察真实使用再定。
 - `connection`、`signal` 仍是子串匹配（如 `signal: killed` 之外的普通词），可继续收紧为整词。
 - 工作流节点的子运行超时（全局 default_timeout）在节点上也归 `time_limit`，节点详情可显示上限分钟数。
+
+## 2026-12-07 11:56 Pacific/Honolulu (HST)：订阅用量用完 / 账户余额不足的定时运行不再当成「进程异常退出」重试（BUG，资源浪费 / 暂停原因误导）
+
+接上一轮的后续想法「`signal`、`connection` 等仍是子串匹配，可继续审」。审 `policy.Classify` 的输入时发现更直接的问题：失败运行交给分类的是 `<Claude 的结果文本>: exit status 1`（`runTaskTriggerOn` 把 `ErrorMessage` 拼在退出码前面）。Claude Code 自己的几类「账户 / 额度」报错都没有对应关键字，于是一路落到最后的 `exit status` → `process_exit`（可重试）。
+
+- **问题**：
+  - 订阅时段 / 每周额度用完（Claude Code 2.1.301 的原文：`You've hit your limit · resets 5pm (…)`、`Usage limit reached · limit resets …`、旧版 `Claude AI usage limit reached|<epoch>`）：定时任务按 1 分钟 / 5 分钟退避重试 2 次，额度要几小时后才重置，必然再失败；连续三次触发后熔断暂停，原因写「进程异常退出」。运行页 / 工作流节点的错误说明同样是「进程异常退出。」，看不出是额度问题。
+  - 账户没钱（`Credit balance is too low`、`You've hit your monthly spend limit`、`You're out of extra usage`）：同样被重试、归为进程退出；`You've hit your team's shared budget` 因含 `budget` 被归为 tidebot 自己的「预算不足」，把人引去看花费设置——而用户根本没设预算（与「先不设限」矛盾）。
+- **改法**（只改分类，不加任何限制）：
+  - 新增 `usage_limit` 类别（不重试），只认 Claude Code 的固定说法（`usage limit reached`、`weekly / session limit reached`、`you've hit your limit / session / weekly / fast / opus / sonnet limit`，兼容弯引号），不碰单独的 `limit`（上下文、输出、tidebot 自己的上限）。
+  - `providerBilling` 在 `moneyBudget` 之前判断服务商账户余额类说法，归 `billing_error`（不重试）。真正的 429 / `rate_limit_error` 仍是 `rate_limit` 可重试；tidebot 自己的预算文案仍是 `budget`。
+  - 文案：`notify.cls.usage_limit` / `pz.cls.usage_limit`「服务商用量已达上限」，`wfe.run_usage_limit` 说明不会自动重试、额度重置后再运行，并附「服务商原文」（`explainClassified` 对该类带 `detail`：第一行、去掉 `: exit status N`、最多 200 字），保留重置时间。
+- **前后对比**（mock Claude 以真实原文 exit 1，默认 RetryMax=2）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 一次定时触发启动的运行（用量用完） | 3 | 1 |
+| 一次定时触发启动的运行（余额不足） | 3 | 1 |
+| 暂停原因 / 错误说明（用量用完） | 进程异常退出 | 服务商用量已达上限 + 原文（含重置时间） |
+| `team's shared budget` | 预算不足（tidebot 预算） | 账户额度或计费问题 |
+
+- **测试**：`internal/policy/classify_usage_test.go`（7 条用量原文、4 条余额原文；429 / tidebot 预算 / 普通 exit / `context limit reached` 不受影响，改前 11 条失败）；`internal/app/usage_limit_retry_test.go`（改前两种原文都跑 3 次，改后 1 次、失败计数 1）；`errinfo_test.go` 补 `run_usage_limit` 覆盖、原文保留与截断、中文渲染；`TestBreakerClassWordsCoverClassify` 补样例。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **不是 UI 布局改动**（只加了错误 / 暂停原因文案），未截图；**不是性能改动**。
+
+**心得**：tidebot 把结果文本和退出码拼在一起再分类，最末尾的 `exit status` 兜底会吞掉所有「没认出来」的服务商报错，而且兜底类别是可重试的。新增服务商说法时要从真实二进制里取原文（`strings` 查 Claude Code 可执行文件），而不是凭印象。
+
+**后续想法**：
+- 用量用完时熔断仍会在连续三次触发后暂停任务；更贴合「先不设限」的做法可能是不计入熔断、等到原文里的重置时间后自动恢复（需解析各种重置时间格式，先观察）。
+- `Prompt is too long`（对话超出上下文）目前仍归 `process_exit` 并重试，可考虑单独类别（与技能说明过长的 `context_too_large` 文案不同）。
+- Kimi Coding Plan 等其它服务商的额度用完说法可收集后补进 `usageLimit`。

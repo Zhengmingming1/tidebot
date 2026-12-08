@@ -222,6 +222,7 @@ var classifiedRunCodes = []string{
 	"run_rate_limit",
 	"run_server_error",
 	"run_time_limit",
+	"run_usage_limit",
 }
 
 func explainClassified(msg string) *errInfo {
@@ -232,10 +233,31 @@ func explainClassified(msg string) *errInfo {
 	code := "run_" + class
 	for _, known := range classifiedRunCodes {
 		if known == code {
-			return &errInfo{Code: code}
+			info := &errInfo{Code: code}
+			if class == "usage_limit" {
+				// keep the provider's own line: it says when the limit resets
+				if d := providerLine(msg); d != "" {
+					info.Params = map[string]string{"detail": d}
+				}
+			}
+			return info
 		}
 	}
 	return nil
+}
+
+// exitSuffix is the process status tidebot appends to a failed run's own text.
+var exitSuffix = regexp.MustCompile(`(?::\s*)?exit status -?\d+$`)
+
+// providerLine is the first line of msg without tidebot's ": exit status N" tail,
+// at most 200 characters.
+func providerLine(msg string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(msg), "\n")
+	line = strings.TrimSpace(exitSuffix.ReplaceAllString(strings.TrimSpace(line), ""))
+	if r := []rune(line); len(r) > 200 {
+		line = string(r[:200]) + "…"
+	}
+	return line
 }
 
 // writeErrInfo writes {"error": msg} plus "error_info" when the message is known.

@@ -46,6 +46,7 @@ func TestErrInfoCatalogTranslated(t *testing.T) {
 		}
 		codes[code] = map[string]bool{}
 	}
+	codes["run_usage_limit"]["detail"] = true // explainClassified keeps the provider's line
 	ph := regexp.MustCompile(`\{(\w+)\}`)
 	for _, lang := range []string{"zh-CN", "en"} {
 		raw, err := os.ReadFile("static/i18n/" + lang + ".json")
@@ -241,6 +242,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"API server_error 500", "run_server_error"},
 		{"dial tcp: connection refused", "run_network"},
 		{"API Error: Request timed out.", "run_network"},
+		{"You've hit your limit · resets 5pm (Asia/Shanghai): exit status 1", "run_usage_limit"},
+		{"Credit balance is too low: exit status 1", "run_billing_error"},
 		{"workflow run wfr_1: task timeout (30 min)", "run_time_limit"},
 		{"claude: exit status 1", "run_process_exit"},
 		{"stopped: by user", "run_stopped"},
@@ -259,6 +262,7 @@ func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 		"budget exceeded":                  "budget",
 		"context budget exceeded":          "context_too_large",
 		"task run x: task timeout (5 min)": "time_limit",
+		"usage limit reached":              "usage_limit",
 		"authentication_failed":            "authentication_failed",
 		"401 unauthorized":                 "authentication_failed",
 		"invalid api key":                  "authentication_failed",
@@ -436,6 +440,7 @@ eval(SECTION);
 var bad = [];
 function eq(got, want) { if (got !== want) bad.push(JSON.stringify(got) + " != " + JSON.stringify(want)); }
 eq(errInfoText({ code: "run_context_too_large" }, "skill instructions exceed the 256 KiB context budget"), "技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。");
+eq(errInfoText({ code: "run_usage_limit", params: { detail: "You've hit your limit · resets 5pm" } }, "x"), "服务商的用量额度（订阅时段或每周额度）已用完，不会自动重试；额度重置后再运行。服务商原文：You've hit your limit · resets 5pm");
 eq(errInfoText({ code: "run_time_limit" }, "workflow run wfr_1: task timeout (30 min)"), "运行到了你设定的最长时长，已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。");
 eq(errInfoText({ code: "wf_not_started" }, "workflow stopped before this node started"), "工作流停止时这个步骤还没开始。");
 eq(errInfoText({ code: "wf_node_count", params: { max: "32" } }, "x"), "工作流需要 1–32 个步骤。");
@@ -566,5 +571,24 @@ func TestRunAPIErrorInfo(t *testing.T) {
 	info, _ = out["error_info"].(map[string]any)
 	if code != 200 || out["error"] != "API Error: 429 rate_limit_error" || info["code"] != "run_rate_limit" {
 		t.Fatalf("classified run error_info %d %v", code, out)
+	}
+}
+
+// A used-up usage window keeps the provider's own line (it says when it resets),
+// without tidebot's exit status tail.
+func TestErrInfoUsageLimitKeepsProviderLine(t *testing.T) {
+	for msg, want := range map[string]string{
+		"You've hit your limit · resets 5pm (Asia/Shanghai): exit status 1": "You've hit your limit · resets 5pm (Asia/Shanghai)",
+		"Usage limit reached · limit resets 9pm\nmore":                      "Usage limit reached · limit resets 9pm",
+		"Claude AI usage limit reached|1765195200":                          "Claude AI usage limit reached|1765195200",
+	} {
+		info := explainError(msg)
+		if info == nil || info.Code != "run_usage_limit" || info.Params["detail"] != want {
+			t.Errorf("explainError(%q) = %+v, want run_usage_limit detail %q", msg, info, want)
+		}
+	}
+	long := "usage limit reached " + strings.Repeat("x", 400)
+	if d := explainError(long).Params["detail"]; len([]rune(d)) != 201 {
+		t.Errorf("detail not capped: %d runes", len([]rune(d)))
 	}
 }

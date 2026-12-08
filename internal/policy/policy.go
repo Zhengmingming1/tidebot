@@ -128,12 +128,22 @@ func Classify(msg string) (class string, retryable bool) {
 		// "workflow timeout" read as "network" and a scheduled workflow task was run again
 		// (RetryMax, 2 by default): three times the time and money the owner capped.
 		return "time_limit", false
+	case providerBilling(m):
+		// the provider account is out of money (Claude Code: "Credit balance is too
+		// low", "monthly spend limit", "team's shared budget"): not tidebot's own
+		// budget, and before this case the fast "…: exit status 1" was retried as a crash.
+		return "billing_error", false
 	case moneyBudget(m):
 		return "budget", false
 	case strings.Contains(m, "authentication") || hasToken(m, "401") || strings.Contains(m, "api key"):
 		return "authentication_failed", false
 	case strings.Contains(m, "billing"):
 		return "billing_error", false
+	case usageLimit(m):
+		// the subscription / plan usage window is used up ("You've hit your limit ·
+		// resets 5pm"); it resets in hours, so a retry 1 or 5 minutes later only fails
+		// again. Before this class the "…: exit status 1" read as process_exit (retried).
+		return "usage_limit", false
 	case strings.Contains(m, "invalid_request") || strings.Contains(m, "invalid request"):
 		return "invalid_request", false
 	case strings.Contains(m, "blocked by guard") || hasToken(m, "dangerous"):
@@ -187,6 +197,35 @@ func moneyBudget(m string) bool {
 		m = strings.ReplaceAll(m, internal, "")
 	}
 	return strings.Contains(m, "budget")
+}
+
+// providerBilling: Claude Code's words for a provider account without money left.
+func providerBilling(m string) bool {
+	for _, k := range []string{"credit balance is too low", "credit balance too low", "monthly spend limit",
+		"shared budget", "out of extra usage", "requires usage credits"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// usageLimit: Claude Code's words for a used-up subscription usage window (5-hour,
+// weekly, per-model). Only these phrases count; a bare "limit" (context, output,
+// tidebot's own caps) is left to the other cases.
+func usageLimit(m string) bool {
+	m = strings.ReplaceAll(m, "\u2019", "'")
+	if strings.Contains(m, "usage limit reached") || strings.Contains(m, "weekly limit reached") ||
+		strings.Contains(m, "session limit reached") {
+		return true
+	}
+	for _, k := range []string{"you've hit your limit", "you've hit your session limit", "you've hit your weekly limit",
+		"you've hit your fast limit", "you've hit your opus limit", "you've hit your sonnet limit"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasToken reports whether tok occurs in m as a whole token: not inside a
