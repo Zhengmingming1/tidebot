@@ -82,6 +82,7 @@
   "notify.cls.network": "network or timeout",
   "notify.cls.overloaded": "service overloaded",
   "notify.cls.process_exit": "process exited abnormally",
+  "notify.cls.prompt_too_long": "conversation too long for the model context",
   "notify.cls.rate_limit": "rate limited",
   "notify.cls.server_error": "server error",
   "notify.cls.skill_missing": "skill no longer exists",

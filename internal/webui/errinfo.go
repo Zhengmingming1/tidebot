@@ -219,6 +219,7 @@ var classifiedRunCodes = []string{
 	"run_network",
 	"run_overloaded",
 	"run_process_exit",
+	"run_prompt_too_long",
 	"run_rate_limit",
 	"run_server_error",
 	"run_time_limit",
@@ -234,9 +235,14 @@ func explainClassified(msg string) *errInfo {
 	for _, known := range classifiedRunCodes {
 		if known == code {
 			info := &errInfo{Code: code}
-			if class == "usage_limit" {
-				// keep the provider's own line: it says when the limit resets
-				if d := providerLine(msg); d != "" {
+			if class == "usage_limit" || class == "prompt_too_long" {
+				// keep the provider's own line: it says when the limit resets, or how
+				// many tokens the conversation had against the maximum
+				d := providerLine(msg)
+				if t := tokenCount.FindString(msg); class == "prompt_too_long" && t != "" {
+					d = t // the useful part of a long API error JSON
+				}
+				if d != "" {
 					info.Params = map[string]string{"detail": d}
 				}
 			}
@@ -248,6 +254,9 @@ func explainClassified(msg string) *errInfo {
 
 // exitSuffix is the process status tidebot appends to a failed run's own text.
 var exitSuffix = regexp.MustCompile(`(?::\s*)?exit status -?\d+$`)
+
+// tokenCount is the Anthropic API's "prompt is too long: N tokens > M maximum".
+var tokenCount = regexp.MustCompile(`(?i)prompt is too long: \d+ tokens > \d+ maximum`)
 
 // providerLine is the first line of msg without tidebot's ": exit status N" tail,
 // at most 200 characters.

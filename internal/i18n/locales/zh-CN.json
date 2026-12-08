@@ -82,6 +82,7 @@
   "notify.cls.network": "网络或超时",
   "notify.cls.overloaded": "服务繁忙",
   "notify.cls.process_exit": "进程异常退出",
+  "notify.cls.prompt_too_long": "对话超出模型上下文上限",
   "notify.cls.rate_limit": "请求过于频繁",
   "notify.cls.server_error": "服务端错误",
   "notify.cls.skill_missing": "技能已不存在",

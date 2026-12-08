@@ -122,6 +122,12 @@ func Classify(msg string) (class string, retryable bool) {
 		// skillpkg, contextplan): not money, and the same next time. Before this
 		// class they read as "budget" ("预算不足"), sending the owner to spending.
 		return "context_too_large", false
+	case promptTooLong(m):
+		// the conversation outgrew the model context ("Prompt is too long", after Claude
+		// Code's own compaction failed): a fresh run from the same prompt fills it again.
+		// Before this class the "…: exit status 1" read as process_exit and was retried
+		// twice, each attempt near a full context of input tokens.
+		return "prompt_too_long", false
 	case ownTimeLimit(m):
 		// the owner's opt-in max duration (task / workflow timeout) was reached: the
 		// limit doing its job, not a flaky network. Before this class "task timeout" and
@@ -187,6 +193,19 @@ func ownTimeLimit(m string) bool {
 		return true
 	}
 	return strings.Contains(m, ": "+TaskTimeoutMsg+" (")
+}
+
+// promptTooLong: provider words for a conversation larger than the model context
+// (Claude Code / Anthropic, Bedrock, OpenAI-compatible, Moonshot). Not tidebot's own
+// "context budget" (skill instructions), which is context_too_large.
+func promptTooLong(m string) bool {
+	for _, k := range []string{"prompt is too long", "input is too long for requested model",
+		"context_length_exceeded", "exceeded model token limit"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // moneyBudget: "budget" in a message means spending (daily / task / workflow budget,

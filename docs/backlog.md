@@ -9949,3 +9949,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 用量用完时熔断仍会在连续三次触发后暂停任务；更贴合「先不设限」的做法可能是不计入熔断、等到原文里的重置时间后自动恢复（需解析各种重置时间格式，先观察）。
 - `Prompt is too long`（对话超出上下文）目前仍归 `process_exit` 并重试，可考虑单独类别（与技能说明过长的 `context_too_large` 文案不同）。
 - Kimi Coding Plan 等其它服务商的额度用完说法可收集后补进 `usageLimit`。
+
+## 2026-12-07 21:54 Pacific/Honolulu (HST)：对话超出模型上下文（Prompt is too long）的定时运行不再当成「进程异常退出」重试（BUG，资源浪费 / 暂停原因误导）
+
+接上一轮的后续想法「`Prompt is too long` 仍归 `process_exit` 并重试」。从本机 Claude Code 可执行文件里取原文（`strings` 可见 `Prompt is too long`、`Prompt is too long · automatic compaction failed`、API 的 `prompt is too long: N tokens > M maximum`）。
+
+- **问题**：运行中对话超过模型上下文、Claude Code 自动压缩也失败时，结果文本是 `Prompt is too long`，tidebot 拼上退出码成 `Prompt is too long: exit status 1`，被 `policy.Classify` 兜底归为 `process_exit`（可重试）。定时任务于是在 1 分钟 / 5 分钟后从同样的提示词再跑两遍，几乎必然再次撑满上下文；而这类运行恰恰是最贵的（每次都接近整窗输入 token）。连续三次后熔断暂停，原因写「进程异常退出」，运行页说明也只有「进程异常退出。」。API 原样报错（`invalid_request_error … prompt is too long`）虽不重试，但说明是笼统的「请求无效」。
+- **改法**（只改分类与文案，不加任何限制）：新增 `prompt_too_long` 类别（不重试），只认服务商说法：`prompt is too long`、Bedrock 的 `input is too long for requested model`、OpenAI 兼容的 `context_length_exceeded`、Moonshot 的 `exceeded model token limit`；排在 `invalid_request` 之前。tidebot 自己的技能说明超限仍是 `context_too_large`。文案 `notify.cls.*` / `pz.cls.*`「对话超出模型上下文上限」；`wfe.run_prompt_too_long` 说明不会自动重试、建议分步处理 / 少读大文件 / 换大上下文模型，并附「服务商原文」（API JSON 报错只取 `prompt is too long: N tokens > M maximum` 一段）。
+- **前后对比**（`TestScheduledPromptTooLongNotRetried`：mock Claude 以 `Prompt is too long` exit 1，定时路径，默认 RetryMax=2）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 一次定时触发启动的运行 | 3 | 1 |
+| 暂停原因 / 错误说明 | 进程异常退出 | 对话超出模型上下文上限 + 原文 |
+| API `invalid_request_error … prompt is too long` 的说明 | 请求无效。 | 同上（附 token 数） |
+
+- **测试**：`internal/policy/classify_prompt_test.go`（6 条原文；`context budget`、`max_tokens: … > …`、普通 exit 不受影响）；`internal/app/prompt_too_long_retry_test.go`（改前 3 次运行，改后 1 次、失败计数 1）；`errinfo_test.go` 补覆盖表、`TestErrInfoPromptTooLongDetail`、中文渲染；`TestBreakerClassWordsCoverClassify` 补样例。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **不是 UI 布局改动**（只加错误 / 暂停原因文案），未截图；**不是性能改动**。
+
+**心得**：`exit status` 兜底是可重试的，所以每一种「同样输入必然再失败」的服务商报错都要有自己的不重试类别；取原文要从真实二进制里查，各家服务商对「上下文超限」的说法差别很大。
+
+**后续想法**：
+- 会话（草稿调优）里遇到 `prompt_too_long` 时可直接提示「开新会话」或缩短输入，而不是只显示原文。
+- `connection`、`signal` 仍是子串匹配，可继续收紧为整词（上一轮的想法仍未做）。
+- 熔断对 `prompt_too_long` / `time_limit` 这类「每次都会一样」的失败，可考虑第一次就提示而不是等三次。

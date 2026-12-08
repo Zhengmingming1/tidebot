@@ -47,6 +47,7 @@ func TestErrInfoCatalogTranslated(t *testing.T) {
 		codes[code] = map[string]bool{}
 	}
 	codes["run_usage_limit"]["detail"] = true // explainClassified keeps the provider's line
+	codes["run_prompt_too_long"]["detail"] = true
 	ph := regexp.MustCompile(`\{(\w+)\}`)
 	for _, lang := range []string{"zh-CN", "en"} {
 		raw, err := os.ReadFile("static/i18n/" + lang + ".json")
@@ -244,6 +245,7 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"API Error: Request timed out.", "run_network"},
 		{"You've hit your limit · resets 5pm (Asia/Shanghai): exit status 1", "run_usage_limit"},
 		{"Credit balance is too low: exit status 1", "run_billing_error"},
+		{"Prompt is too long: exit status 1", "run_prompt_too_long"},
 		{"workflow run wfr_1: task timeout (30 min)", "run_time_limit"},
 		{"claude: exit status 1", "run_process_exit"},
 		{"stopped: by user", "run_stopped"},
@@ -263,6 +265,7 @@ func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 		"context budget exceeded":          "context_too_large",
 		"task run x: task timeout (5 min)": "time_limit",
 		"usage limit reached":              "usage_limit",
+		"prompt is too long":               "prompt_too_long",
 		"authentication_failed":            "authentication_failed",
 		"401 unauthorized":                 "authentication_failed",
 		"invalid api key":                  "authentication_failed",
@@ -440,6 +443,7 @@ eval(SECTION);
 var bad = [];
 function eq(got, want) { if (got !== want) bad.push(JSON.stringify(got) + " != " + JSON.stringify(want)); }
 eq(errInfoText({ code: "run_context_too_large" }, "skill instructions exceed the 256 KiB context budget"), "技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。");
+eq(errInfoText({ code: "run_prompt_too_long", params: { detail: "Prompt is too long" } }, "x"), "这次运行的对话超出了模型的上下文上限（自动压缩也没能解决），不会自动重试：从同样的提示词重跑通常还会超出。可让技能分步处理、少读大文件或大段输出，或改用上下文更大的模型。服务商原文：Prompt is too long");
 eq(errInfoText({ code: "run_usage_limit", params: { detail: "You've hit your limit · resets 5pm" } }, "x"), "服务商的用量额度（订阅时段或每周额度）已用完，不会自动重试；额度重置后再运行。服务商原文：You've hit your limit · resets 5pm");
 eq(errInfoText({ code: "run_time_limit" }, "workflow run wfr_1: task timeout (30 min)"), "运行到了你设定的最长时长，已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。");
 eq(errInfoText({ code: "wf_not_started" }, "workflow stopped before this node started"), "工作流停止时这个步骤还没开始。");
@@ -590,5 +594,20 @@ func TestErrInfoUsageLimitKeepsProviderLine(t *testing.T) {
 	long := "usage limit reached " + strings.Repeat("x", 400)
 	if d := explainError(long).Params["detail"]; len([]rune(d)) != 201 {
 		t.Errorf("detail not capped: %d runes", len([]rune(d)))
+	}
+}
+
+// A conversation past the model context keeps the provider's words; from a long API
+// error JSON only the token count part.
+func TestErrInfoPromptTooLongDetail(t *testing.T) {
+	for msg, want := range map[string]string{
+		"Prompt is too long: exit status 1":                               "Prompt is too long",
+		"Prompt is too long · automatic compaction failed: exit status 1": "Prompt is too long · automatic compaction failed",
+		`API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}: exit status 1`: "prompt is too long: 210000 tokens > 200000 maximum",
+	} {
+		info := explainError(msg)
+		if info == nil || info.Code != "run_prompt_too_long" || info.Params["detail"] != want {
+			t.Errorf("explainError(%q) = %+v, want run_prompt_too_long detail %q", msg, info, want)
+		}
 	}
 }
