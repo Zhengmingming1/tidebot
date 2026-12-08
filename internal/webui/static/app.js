@@ -9977,7 +9977,7 @@ body='<section class="card">'+head+'<div id="nt-box"><p class="muted pad-x">…<
 after=function(){
 rpc("notify.overview",{}).then(function(o){
 noteChannels(o.channels);
-var hours='<select id="nt-digest" aria-label="'+esc(T("set.digest"))+'"><option value="">'+esc(T("set.off"))+"</option>"+Array.from({length:24},function(_,h){return '<option value="'+h+'"'+(String(h)===o.digest_hour?" selected":"")+">"+(h<10?"0":"")+h+":00</option>";}).join("")+"</select>";
+var hours='<select id="nt-digest" aria-label="'+esc(T("set.digest"))+'">'+Array.from({length:24},function(_,h){return '<option value="'+h+'"'+(String(h)===o.digest_hour?" selected":"")+">"+(h<10?"0":"")+h+":00</option>";}).join("")+"</select>";
 $("#nt-box").innerHTML=
 row("quiet",T("set.quiet"),T("set.quiet_sub"),'<input id="nt-quiet" maxlength="11" placeholder="22:00-08:00" value="'+esc(o.quiet||"")+'">')+
 row("digest",T("set.digest"),T("set.digest_sub"),hours)+
@@ -9993,7 +9993,6 @@ if(v&&!/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(v)){toast(T("set.quiet_bad"),true);retur
 rpc("notify.settings",{quiet:v}).then(function(){savedMark(e.target);}).catch(fail);
 });
 $("#nt-digest").addEventListener("change",function(e){
-if(e.target.value==="")return;
 rpc("notify.settings",{digest_hour:+e.target.value}).then(function(){savedMark(e.target);}).catch(fail);
 });
 jumpTo(item);

@@ -10051,3 +10051,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 桌面通知仍不遵守渠道的静默时段（`notify.quiet`）；可让非紧急的桌面通知在静默时段内不弹（系统自带的勿扰也能挡，但 Linux 上不一定有）。
 - 运行记录可显示由哪个触发器 / 任务触发（工作流运行仍不记录触发任务，见已知候选）。
 - 点系统通知打开对应运行页（上一轮想法仍未做）。
+
+## 2026-12-08 13:55 Pacific/Honolulu (HST)：免打扰时段攒下的通知在时段结束时发出，不再等到每日摘要；每日摘要不再显示「关闭」却照发（BUG，设置说明与行为矛盾）
+
+接上一轮的后续想法「桌面通知仍不遵守静默时段」。先读渠道这边的 `notify.Dispatch` / `runNotifier`，发现渠道本身的免打扰就和说明不一致。
+
+- **问题**：
+  - 设置 › 通知 ›「免打扰时段」写着「这段时间里的通知先攒着，结束后再发」。实际被攒下的通知和「运行成功」一起标成 `queued`，只在**每日摘要的整点**（默认 20:00）才发。22:00-08:00 免打扰时 23:00 的失败通知要到第二天 20:00 才到手机（晚 21 小时），08:00 窗口结束时什么也不发。
+  - 「每日摘要」下拉第一项是「关闭」：没设过时显示「关闭」，后台照样每天 20:00 发摘要；选「关闭」时 change 处理直接 `return`，根本存不下。
+- **改法**（不加任何限制，不改哪些通知算紧急、不改摘要默认时间）：
+  - `Dispatch`：低优先级（无单独规则的 `run_finished`）照旧 `queued` 进每日摘要；非紧急通知落在免打扰时段里改记 `held`。紧急的（超预算、连续失败 / 技能缺失暂停、Agent 配置变更）照旧立即发。
+  - 新增 `Service.FlushHeld(ctx, quiet, title)`：不在时段内且有 `held` 就按渠道合成一条发出（标题中英：「Tidebot 免打扰时段攒下的 N 条通知」），标为 `digested`。`runNotifier` 每分钟调一次，所以 tidebot 在窗口结束时没开着、或用户中途清空了免打扰，下一分钟也会补发。`FlushDigest` 与它共用 `flush`，摘要只发 `queued`。
+  - 每分钟的检查不该每次扫通知表（表里没有 status 索引）：`Service.noneHeld`（atomic）在查到没有攒下的通知后置位，`Dispatch` 写入 `held` 行之后清掉；置位放在查询之前，并发写入的新行不会被跳过。
+  - 行清理（`rowprune`）同样保留还没发出的 `held` 行。
+  - 摘要时间：`App.digestHour` 统一读设置（没设过 = `DefaultDigestHour` 20），`notify.overview` / `notify.settings` 返回实际生效的整点，下拉选中 20:00；去掉存不下的「关闭」项。两条说明改为实际行为：免打扰「时段内的通知先攒着，结束时汇总发出；超预算、连续失败暂停等紧急通知照常立即发送」，摘要「没有单独设规则的『运行成功』通知，每天这个时间汇总发一次」（中英）。
+
+| 场景（免打扰 22:00-08:00，摘要默认） | 改前 | 改后 |
+|---|---|---|
+| 23:00 定时任务失败，通知送达 | 次日 20:00（+21 h，混在摘要里） | 次日 08:00 单独一条「免打扰时段攒下的 1 条通知」 |
+| 08:00 窗口结束时发出的消息 | 0 条 | 1 条（每渠道） |
+| 窗口中清空免打扰设置后攒着的通知 | 等到 20:00 | 下一分钟发出 |
+| 设置页「每日摘要」没设过时显示 | 「关闭」（实际 20:00 照发） | 20:00 |
+| 选「关闭」 | 不保存，刷新后仍显示「关闭」 | 不再提供（没有这个模式） |
+| 每分钟检查耗时（2 万条通知、无 `held`） | — | 首次 2.0 ms，之后平均 28 µs/次（`noneHeld` 跳过查询，200 次基准） |
+
+- **测试**：`internal/notify/held_test.go` `TestQuietHeldSentWhenWindowEnds`（时段内两条非紧急 → held、紧急立即发、成功通知仍进摘要；07:59 不发、08:00 合成一条且不含成功通知、只发一次；摘要只剩成功通知；窗口中清空设置后补发——也覆盖 `noneHeld` 置位后新写入仍会发；改前 `held` 状态不存在，用例失败）；`internal/app/notify_held_test.go`：`TestNotifyDigestHourShown`（没设过返回 "20"，设 0 返回 "0"）、`TestNotifyHeldFlushedAfterQuiet`（走 `EventToMessage` → `Dispatch` → `flushHeld`，中文标题，行标为 digested）；`internal/webui/notify_digest_ui_test.go`（下拉无空选项、change 不再丢弃、中英说明写明「结束时 / 紧急」）；`TestDispatchRulesDigestQuiet`、`TestPruneRows`、`TestPruneQueriesUseIndexes` 按新状态更新。`go test ./...`、`go test -race ./internal/notify`、`go vet ./...`（`internal/app`、`internal/notify` 另跑 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check`、`node --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，石墨，1024×655，无横向滚动）：`/workspace/tidebot-shots/2026-12-08-notify-quiet-digest-graphite-{zh-CN,en}-1024x655.png`（不进仓库）。
+
+**心得**：「先攒着、之后再发」有两种不同的「之后」（窗口结束 / 每日固定时刻），共用一个 `queued` 状态就把前者悄悄变成了后者。下拉里的「关闭」也是同类问题：界面上的默认值要从后端拿「实际生效」的值，而不是「存了什么」。
+
+**后续想法**：
+- 桌面系统通知仍不看免打扰时段（本轮只修了渠道）；可让非紧急桌面通知在时段内不弹，结束时弹一条汇总。
+- 若确实需要「不要每日摘要」，应做成真正的模式（成功通知只进铃铛），而不是一个存不下的选项。
+- 设置页免打扰的格式校验只在前端；`notify.settings` 可在后端也校验 `HH:MM-HH:MM`，不合法的值现在会被 `inQuiet` 当成「不在时段内」静默忽略。
+- 通知设置卡第一行与卡头间距偏紧（改前就如此），可顺手看 `.set-row:first-child` 的上内边距。

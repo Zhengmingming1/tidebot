@@ -93,6 +93,7 @@
   "notify.skill_paused_body": "The skill this task uses (or its pinned version) no longer exists, so the scheduled run did not start. Pick another skill or reinstall the extension, then resume.",
   "notify.agent_config": "Agent config changed: %s",
   "notify.test_body": "If you can read this, this channel works. Notices you picked in Settings → Notifications will arrive here.",
+  "notify.held_title": "Tidebot: %d notices held during quiet hours",
   "notify.test": "Tidebot test notification",
   "update.n.available": "tidebot %s is available",
   "update.n.rolled_back": "Update to %s failed and was rolled back",

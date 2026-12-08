@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
@@ -79,8 +80,7 @@ func (a *App) extRPC() map[string]rpcFunc {
 				groups = append(groups, g.ID)
 			}
 			q, _ := a.settingString(ctx, "notify.quiet")
-			h, _ := a.settingString(ctx, "notify.digest_hour")
-			return map[string]any{"channels": list, "quiet": q, "digest_hour": h, "groups": groups, "defaults": notify.DefaultGroups}, nil
+			return map[string]any{"channels": list, "quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx)), "groups": groups, "defaults": notify.DefaultGroups}, nil
 		},
 		// Add / edit a channel from the WebUI; URL and secret are write-only (blank keeps).
 		"notify.channel_save": func(ctx context.Context, raw json.RawMessage) (any, error) {

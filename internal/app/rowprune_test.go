@@ -31,6 +31,7 @@ func TestPruneRowsKeepsRecentAndQueued(t *testing.T) {
 	note("n_shown_mid", "logged", "", 40)       // shown, under 180 days: stays
 	note("n_shown_old", "sent", "", 200)        // shown, past 180 days: goes
 	note("n_queued_old", "queued", "nc_2", 400) // still waiting for the digest: stays
+	note("n_held_old", "held", "", 400)         // held by quiet hours, not sent yet: stays
 	exec(`INSERT INTO budget_events(id, at, scope, kind, detail) VALUES('b_old', ?, 'global', 'exceeded', 'x')`, ago(400))
 	exec(`INSERT INTO budget_events(id, at, scope, kind, detail) VALUES('b_new', ?, 'global', 'exceeded', 'x')`, ago(100))
 	exec(`INSERT INTO runs(id, status, created_at) VALUES('r_ancient','success',?)`, ago(2000))
@@ -69,7 +70,7 @@ func TestPruneRowsKeepsRecentAndQueued(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := ids(`SELECT id FROM notifications ORDER BY id`); got != "n_cleared_new,n_queued_old,n_shown_mid" {
+	if got := ids(`SELECT id FROM notifications ORDER BY id`); got != "n_cleared_new,n_held_old,n_queued_old,n_shown_mid" {
 		t.Fatalf("notifications left: %s", got)
 	}
 	if got := ids(`SELECT ip FROM login_attempts`); got != "10.0.0.2" {
@@ -141,7 +142,7 @@ func TestPruneQueriesUseIndexes(t *testing.T) {
 	plans := map[string]string{
 		`SELECT id FROM login_attempts WHERE at < '2026' LIMIT 1`:                                               "idx_login_attempts_at",
 		`SELECT COUNT(1), MIN(at) FROM login_attempts WHERE ip='x' AND ok=0 AND at>='2026'`:                     "idx_login_attempts_ip_at",
-		`SELECT id FROM notifications WHERE status <> 'queued' AND created_at < '2026' LIMIT 1`:                 "idx_notifications_created",
+		`SELECT id FROM notifications WHERE status NOT IN ('queued','held') AND created_at < '2026' LIMIT 1`:    "idx_notifications_created",
 		`SELECT id FROM budget_events WHERE at < '2026' LIMIT 1`:                                                "idx_budget_events_at",
 		`SELECT id FROM workflow_runs WHERE created_at < '2026' AND status NOT IN ('queued','running') LIMIT 1`: "idx_workflow_runs_created",
 	}

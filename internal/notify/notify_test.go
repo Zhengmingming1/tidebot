@@ -59,15 +59,15 @@ func TestDispatchRulesDigestQuiet(t *testing.T) {
 	if st, _ := s.Dispatch(ctx, Message{Event: "run_finished", Title: "ok"}, ""); st != "queued" {
 		t.Fatal("low priority should queue", st)
 	}
-	if st, _ := s.Dispatch(ctx, Message{Event: "budget_breached", Title: "b"}, "11:00-13:00"); st != "queued" {
-		t.Fatal("quiet hours should queue", st)
+	if st, _ := s.Dispatch(ctx, Message{Event: "budget_breached", Title: "b"}, "11:00-13:00"); st != "held" {
+		t.Fatal("quiet hours should hold", st)
 	}
 	if st, _ := s.Dispatch(ctx, Message{Event: "budget_breached", Title: "b", Urgent: true}, "11:00-13:00"); st != "delivered" {
 		t.Fatal("urgent bypasses quiet", st)
 	}
 	got = nil
 	n, err := s.FlushDigest(ctx)
-	if err != nil || n != 2 || len(got) != 1 || !strings.Contains(got[0], "digest (2)") {
+	if err != nil || n != 1 || len(got) != 1 || !strings.Contains(got[0], "digest (1)") {
 		t.Fatalf("digest n=%d err=%v got=%v", n, err, got)
 	}
 	if !inQuiet("22:00-08:00", time.Date(1, 1, 1, 23, 0, 0, 0, time.UTC)) || inQuiet("22:00-08:00", time.Date(1, 1, 1, 12, 0, 0, 0, time.UTC)) {

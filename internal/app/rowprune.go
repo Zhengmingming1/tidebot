@@ -34,12 +34,12 @@ var rowRules = []rowRule{
 		match: `SELECT id FROM login_attempts WHERE at < ?`},
 	// Notifications cleared from the bell: hidden already, kept a month for reference.
 	{name: "notifications_cleared", table: "notifications", keep: 30 * 24 * time.Hour,
-		query: `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE cleared_at <> '' AND status <> 'queued' AND created_at < ? LIMIT ?)`,
-		match: `SELECT id FROM notifications WHERE cleared_at <> '' AND status <> 'queued' AND created_at < ?`},
-	// Any other notification: the bell lists the newest 50. Queued ones still wait for the digest.
+		query: `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE cleared_at <> '' AND status NOT IN ('queued','held') AND created_at < ? LIMIT ?)`,
+		match: `SELECT id FROM notifications WHERE cleared_at <> '' AND status NOT IN ('queued','held') AND created_at < ?`},
+	// Any other notification: the bell lists the newest 50. Queued / held ones still wait for the digest / end of quiet hours.
 	{name: "notifications", table: "notifications", keep: 180 * 24 * time.Hour,
-		query: `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE status <> 'queued' AND created_at < ? LIMIT ?)`,
-		match: `SELECT id FROM notifications WHERE status <> 'queued' AND created_at < ?`},
+		query: `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE status NOT IN ('queued','held') AND created_at < ? LIMIT ?)`,
+		match: `SELECT id FROM notifications WHERE status NOT IN ('queued','held') AND created_at < ?`},
 	// Budget breaches: the spend page shows the newest 10.
 	{name: "budget_events", table: "budget_events", keep: 365 * 24 * time.Hour,
 		query: `DELETE FROM budget_events WHERE id IN (SELECT id FROM budget_events WHERE at < ? LIMIT ?)`,

@@ -196,12 +196,8 @@ func (a *App) runNotifier(ctx context.Context) {
 				}
 			}
 		case now := <-tick.C:
-			h := 20
-			if v, _ := a.settingString(ctx, "notify.digest_hour"); v != "" {
-				if n, err := strconv.Atoi(v); err == nil && n >= 0 && n < 24 {
-					h = n
-				}
-			}
+			a.flushHeld(ctx)
+			h := a.digestHour(ctx)
 			local := now.In(a.Loc())
 			day := local.Format("2006-01-02")
 			if local.Hour() == h && lastDigest != day {
@@ -302,6 +298,33 @@ func (a *App) rpcNotifySettings(ctx context.Context, raw json.RawMessage) (any, 
 		_ = a.Auth.SetSetting(ctx, "notify.digest_hour", string(b))
 	}
 	q, _ := a.settingString(ctx, "notify.quiet")
-	h, _ := a.settingString(ctx, "notify.digest_hour")
-	return map[string]string{"quiet": q, "digest_hour": h}, nil
+	return map[string]string{"quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx))}, nil
+}
+
+// DefaultDigestHour is when the daily digest goes out before the owner picks an hour.
+const DefaultDigestHour = 20
+
+// digestHour is the hour the daily digest is sent. An unset setting is the default
+// hour, reported as such so the settings page shows 20:00 (it showed "Off" while the
+// digest still went out at 20:00).
+func (a *App) digestHour(ctx context.Context) int {
+	if v, _ := a.settingString(ctx, "notify.digest_hour"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n < 24 {
+			return n
+		}
+	}
+	return DefaultDigestHour
+}
+
+// flushHeld sends what quiet hours held back, once the window is over (checked every
+// minute by runNotifier, so also after a restart that missed the window's end).
+func (a *App) flushHeld(ctx context.Context) {
+	if a.Notify == nil {
+		return
+	}
+	quiet, _ := a.settingString(ctx, "notify.quiet")
+	a.syncLang(ctx)
+	if _, err := a.Notify.FlushHeld(ctx, quiet, func(n int) string { return i18n.T("notify.held_title", n) }); err != nil {
+		a.Log.Warn("notify held", "error", err)
+	}
 }

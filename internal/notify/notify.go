@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/netproxy"
@@ -74,6 +75,9 @@ type Service struct {
 	// Called on the sending goroutine: keep it quick and non-blocking.
 	OnHealth func(Health)
 	mu       sync.Mutex
+	// noneHeld: no quiet-hours notice waits to be sent (known after a FlushHeld found
+	// none, until Dispatch holds one), so the per-minute check skips the query.
+	noneHeld atomic.Bool
 }
 
 func (s *Service) loc() *time.Location {
@@ -218,8 +222,12 @@ func inQuiet(spec string, t time.Time) bool {
 	return m >= am || m < bm
 }
 
-// Dispatch records the message and delivers it now, or queues it for the digest when it is
-// low priority (without an explicit rule) or quiet hours are on and it is not urgent.
+// Dispatch records the message and delivers it now, queues it for the daily digest when it
+// is low priority (without an explicit rule), or holds it while quiet hours are on and it
+// is not urgent. Held notices go out together when the window ends (FlushHeld); before,
+// they waited for the daily digest hour (20:00 by default), so a failure at 23:00 inside
+// a 22:00-08:00 window reached the phone the next evening while the setting said
+// "sent afterwards".
 func (s *Service) Dispatch(ctx context.Context, m Message, quiet string) (status string, err error) {
 	chs, explicit, err := s.targets(ctx, m)
 	if err != nil {
@@ -228,8 +236,11 @@ func (s *Service) Dispatch(ctx context.Context, m Message, quiet string) (status
 	status = "logged"
 	switch {
 	case len(chs) == 0:
-	case (LowPriority[m.Event] && !explicit) || (!m.Urgent && inQuiet(quiet, s.Now().In(s.loc()))):
+	case LowPriority[m.Event] && !explicit:
 		status = "queued"
+	case !m.Urgent && inQuiet(quiet, s.Now().In(s.loc())):
+		status = "held"
+		defer s.noneHeld.Store(false) // after the row is written
 	default:
 		status = "delivered"
 		var errs []string
@@ -263,7 +274,29 @@ func (s *Service) Dispatch(ctx context.Context, m Message, quiet string) (status
 
 // FlushDigest sends all queued notifications as one message per channel-set and marks them.
 func (s *Service) FlushDigest(ctx context.Context) (int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, event, COALESCE(ref,''), body FROM notifications WHERE status='queued' ORDER BY created_at`)
+	return s.flush(ctx, "queued", func(n int) string { return fmt.Sprintf("Tidebot digest (%d)", n) })
+}
+
+// FlushHeld sends the notices held during quiet hours once the window is over, one
+// message per channel-set titled title(n). Nothing happens while still inside the
+// window or when nothing is held; it is cheap enough to call every minute, and it also
+// catches up after tidebot was not running when the window ended.
+func (s *Service) FlushHeld(ctx context.Context, quiet string, title func(n int) string) (int, error) {
+	if s.noneHeld.Load() || inQuiet(quiet, s.Now().In(s.loc())) {
+		return 0, nil
+	}
+	// Mark first: a notice held while this flush runs clears the mark again after its
+	// row is written, so it is not skipped by the next check.
+	s.noneHeld.Store(true)
+	n, err := s.flush(ctx, "held", title)
+	if err != nil && n == 0 { // the query failed: look again next time
+		s.noneHeld.Store(false)
+	}
+	return n, err
+}
+
+func (s *Service) flush(ctx context.Context, status string, title func(n int) string) (int, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, event, COALESCE(ref,''), body FROM notifications WHERE status=? ORDER BY created_at`, status)
 	if err != nil {
 		return 0, err
 	}
@@ -290,7 +323,7 @@ func (s *Service) FlushDigest(ctx context.Context) (int, error) {
 	}
 	var errs []string
 	for cid, lines := range byCh {
-		m := Message{Event: "digest", Title: fmt.Sprintf("Tidebot digest (%d)", len(lines)), Body: strings.Join(lines, "\n")}
+		m := Message{Event: "digest", Title: title(len(lines)), Body: strings.Join(lines, "\n")}
 		if err := s.Send(ctx, chByID[cid], m); err != nil {
 			errs = append(errs, err.Error())
 		}
