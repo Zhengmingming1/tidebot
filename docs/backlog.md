@@ -10110,3 +10110,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 改前存下的非法值仍原样显示（仍不生效）；可在 `notify.overview` 返回 `quiet_valid`，在行下提示「该时段无效，未生效」。
 - 通知免打扰与调度免打扰（`scheduler.Quiet`，带星期）是两套设置、两套解析；可考虑通知也用 from/to 两个时间选择器，与调度一致。
 - 桌面系统通知仍不看免打扰时段（上一轮遗留）。
+
+## 2026-12-08 22:30 Pacific/Honolulu (HST)：桌面系统通知遵守免打扰时段，结束时弹一条汇总（BUG，设置说明与行为矛盾）
+
+接前两轮遗留的后续想法「桌面系统通知仍不看免打扰时段」。
+
+- **问题**：设置 › 通知 ›「免打扰时段」写着「时段内的通知先攒着，结束时汇总发出」，但只对渠道（邮件 / 飞书 / 钉钉…）生效。桌面应用的 `watchEvents` 直接调用 `DesktopNotice`，22:00-08:00 免打扰时夜里每次定时运行失败、待确认、渠道掉线仍弹系统横幅（带系统提示音）；Linux 上系统自带勿扰不一定有。
+- **改法**（不加任何限制，只让设置在桌面这条出口也成立）：
+  - `app.DesktopDeliver`：在 `DesktopNotice` 之后，若免打扰时段生效（`notify.InQuiet`，与渠道同一个解析器）且通知可攒（`desktopHoldable`）就记下不弹。紧急事件（`urgentEvents`：超预算、连续失败 / 技能缺失暂停、Agent 配置变更）照常立即弹；自己点的运行（`handTriggers`：立即运行、按钮、快速运行、会话、试运行）的成功 / 失败也照常弹——人就在电脑前等着。
+  - `app.DesktopHeldDue`：时段结束（或中途清空设置）后返回一条汇总：标题复用渠道的「Tidebot 免打扰时段攒下的 N 条通知」，正文列前 3 条标题，多出的写「另有 N 条，在通知铃铛里查看」（中英，`desktop.n.held_more`）。只弹一次；铃铛里每条都完整保留。
+  - `app.WatchDesktop(ctx, ch, tick, show)`：桌面壳原来的事件循环移入主模块（三个 OS 的 CI 都能测），加每分钟一次的检查；`cmd/tidebot-desktop` 的 `watchEvents` 改为一行调用。没有攒着的通知时检查不读设置。
+  - 设置说明补「（含桌面系统通知）」/「(desktop notifications too)」。
+
+| 场景（桌面应用，免打扰 22:00-08:00） | 改前 | 改后 |
+|---|---|---|
+| 23:00–07:00 定时任务失败 5 次 | 5 条横幅（夜里亮屏 + 提示音） | 0 条，08:00 弹 1 条汇总（列 3 条 + 「另有 2 条」） |
+| 夜里连续失败熔断暂停 / 超预算 | 立即弹 | 立即弹（不变） |
+| 23:00 自己点「立即运行」 | 弹 | 弹（不变） |
+| 时段中清空免打扰 | — | 下一分钟弹汇总 |
+| 没设免打扰 | 照常弹 | 照常弹（不变） |
+
+- **测试**：`internal/app/desktop_quiet_test.go`：`TestDesktopQuietHeld`（5 种非紧急被攒、5 种紧急 / 手动照弹；07:59 不汇总、08:00 汇总标题与正文、只一次、时段外不攒、清空设置后补发且英文单条无「另有」）；`TestDesktopQuietOff`；`TestWatchDesktop`（真跑循环：紧急的立即出、时段内若干 tick 无输出、结束后出汇总、无多余通知）。`go test ./...`、`go test -race`（上述用例）、`go vet ./...`（`internal/app`、`internal/notify` 另跑 GOOS=windows/darwin；`cmd/tidebot-desktop` 跑 GOOS=windows vet）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-shots/2026-12-08-desktop-quiet-sub-{graphite-zh-CN,graphite-en,tide-zh-CN,midnight-zh-CN}-1024x655.png`（不进仓库）。
+- **不是性能改动**。
+
+**心得**：同一个设置有几条出口时，规则（时段解析、哪些算紧急、哪些是自己点的）要从一处取；这次桌面直接复用 `notify.InQuiet`、`urgentEvents`、`handTriggers`，没有再写一份。把桌面壳里的循环挪进主模块后，原本只有 full-matrix 才编译的代码也有了单元测试。
+
+**后续想法**：
+- 桌面攒着的计数只在内存里：时段内退出桌面应用会丢掉汇总（铃铛仍有每条）；可改为启动时从通知表查时段内未读的条数。
+- 点系统通知打开对应运行 / 铃铛（多轮遗留）。
+- 改前存下的非法免打扰值仍原样显示（仍不生效），可在 `notify.overview` 返回 `quiet_valid` 提示。

@@ -39,6 +39,7 @@
   "desktop.n.budget_warn": "预算快用完了",
   "desktop.n.disk_low": "磁盘空间不足：仅剩 %s",
   "desktop.n.disk_low_body": "tidebot 的数据库、运行日志和产物都在这块磁盘上，写满后运行会失败。请腾出一些空间，或在 设置 › 数据 里清理旧日志。",
+  "desktop.n.held_more": "另有 %d 条，在通知铃铛里查看",
   "desktop.n.failed": "运行失败：%s",
   "desktop.n.finished": "运行完成：%s",
   "desktop.n.finished_body": "花费 $%.4f",

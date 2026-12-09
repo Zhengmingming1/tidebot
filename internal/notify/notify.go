@@ -216,6 +216,10 @@ func inQuiet(spec string, t time.Time) bool {
 	return m >= am || m < bm
 }
 
+// InQuiet reports whether t falls inside the quiet-hours setting spec ("22:00-08:00";
+// empty or invalid = never). The desktop app holds its system notices by the same rule.
+func InQuiet(spec string, t time.Time) bool { return inQuiet(spec, t) }
+
 // Quiet-hours setting errors (the settings page shows each in the reader's language).
 var (
 	ErrQuietFormat = errors.New("quiet hours: use HH:MM-HH:MM, e.g. 22:00-08:00")

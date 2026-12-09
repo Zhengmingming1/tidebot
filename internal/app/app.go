@@ -77,10 +77,11 @@ type App struct {
 	PluginHost        *plugin.Host
 	freePool          freePoolState
 
-	trig  *triggerState
-	disk  diskWatch
-	power powerWatch
-	loc   atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
+	trig     *triggerState
+	disk     diskWatch
+	power    powerWatch
+	loc      atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
+	deskHeld desktopHeld                   // desktop notices held during quiet hours (desktop_quiet.go)
 
 	capState   capabilityState
 	skillEvals skillEvalState

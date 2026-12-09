@@ -39,6 +39,7 @@
   "desktop.n.budget_warn": "Budget almost used up",
   "desktop.n.disk_low": "Low disk space: %s free",
   "desktop.n.disk_low_body": "tidebot keeps its database, run logs and artifacts on this disk. When it fills up, runs fail. Free some space or clean up old logs in Settings › Data.",
+  "desktop.n.held_more": "%d more in the bell",
   "desktop.n.failed": "Run failed: %s",
   "desktop.n.finished": "Run finished: %s",
   "desktop.n.finished_body": "Cost $%.4f",

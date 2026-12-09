@@ -549,13 +549,10 @@ func (s *shell) notify(id, title, body string) {
 
 // watchEvents shows a system notification for each bus event the desktop speaks
 // about (app.DesktopNotice: run finished / failed / interrupted, approval, budget,
-// task paused, channel down / up).
+// task paused, channel down / up). Non-urgent ones wait out quiet hours and come as
+// one summary when the window ends (app.WatchDesktop).
 func (s *shell) watchEvents(ch <-chan app.Event) {
-	for e := range ch {
-		if title, body, ok := s.core.DesktopNotice(e); ok {
-			s.notify(e.Kind, title, body)
-		}
-	}
+	s.core.WatchDesktop(context.Background(), ch, time.Minute, s.notify)
 }
 
 // downloadsDir is where the save dialog starts: ~/Downloads when it exists, else home.
