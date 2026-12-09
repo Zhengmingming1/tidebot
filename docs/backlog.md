@@ -10229,3 +10229,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停原因可带上是哪个节点（`pause_detail` 存节点 id），提示条点名「步骤 collect」。
 - 工作流列表 / 编辑器可提前标出技能已不存在的节点（像按钮页的 `skill_missing`）。
 - 截图脚本切主题（`PUT /api/settings/appearance`）在演示实例里仍未生效（午夜 / 潮汐截图看起来仍是石墨），需查接口参数或改用 localStorage。
+
+## 2026-12-09 13:55 Pacific/Honolulu (HST)：工作流的技能步骤用的技能已不存在时，工作流卡片、画布、运行对话框提前标出（BUG，必败控件没有提示）
+
+接 09:48 那轮的后续想法「工作流列表 / 编辑器可提前标出技能已不存在的节点（像按钮页的 `skill_missing`）」。
+
+- **问题**：技能随扩展卸载被删（或固定的版本不存在）后，用到它的工作流在工作流页看起来一切正常：卡片没有标记，画布上的步骤和其他步骤一样，「运行」对话框照常可填。第一次知道出问题，是点「运行」被拒（404 `skill_missing`），或定时任务第一次触发就「技能缺失暂停」。只有点开那个步骤的设置才看得到「技能已缺失」。
+- **改法**（只加提示，不加任何限制，运行按钮照常可点）：
+  - `GET /api/workflows` 与 `GET /api/workflows/{id}` 每项新增 `skill_missing`：当前定义里技能 / 固定版本已不存在的技能步骤 id（与运行时 `ResolveBindings` 同一判断：跟随＝当前版本，固定＝该版本）；每次读取时算，不入库；条件步骤、绑定本身不合法的不算（交给运行报错）。查询抽成 `skillGone`，与按钮页的 `skill_missing` 共用，一次请求内按「技能@版本」缓存。
+  - 工作流卡片：红色小标签「技能已不存在」（多个步骤时「N 个步骤技能已不存在」），tooltip 列出步骤名并说明后果与修法，点开进编辑器。
+  - 编辑器画布：该步骤红色虚线边框，第三行红字「技能已不存在」，tooltip 说明，`aria-label` 带上状态。在步骤设置里移除 / 换掉技能后立即消失（绑定变化时重画画布）；判断＝绑定的技能不在技能库里，或服务端标了且该步骤的绑定仍与保存时相同（固定版本缺失）。运行记录页的流程图不受影响（运行状态优先）。
+  - 运行对话框：打开时就显示红色说明（复用 `wf.run_skill_missing`），不必等提交被拒。
+  - 中英文案；8px 网格不变；石墨 / 潮汐 / 午夜都用 `--danger`。
+- **前后对比**（`TestWorkflowListSkillMissing`：7 个步骤，其中 4 个的技能 / 固定版本不存在）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 接口标出的失效步骤 | 0 / 4（无字段） | 4 / 4，正常步骤与条件步骤 0 误报 |
+| 工作流卡片 | 无提示 | 红标签 + tooltip 列步骤 + 进编辑器 |
+| 画布 | 与正常步骤相同 | 红色虚线框 + 「技能已不存在」，改掉后立即消失 |
+| 运行对话框 | 提交后才报错 | 打开即提示 |
+
+- **测试**：`internal/webui/workflow_skill_gone_test.go`（API：跟随已删技能、辅助技能已删、固定版本不存在、不存在的 id 都标出，跟随 / 固定正常版本和条件步骤不标，全部正常的工作流不带字段，列表与单个 GET 一致，定义不被改写；UI：node 下 `wfSkillPill` 空时不出、转义、链接编码、计数文案，`wfScene` 只标传入的步骤、运行状态优先、长名称 tooltip 合并；接线、CSS、中英文案）；`workflow_canvas_test.go`、`workflow_ws_problem_test.go` 跟随新签名 / 卡片顺序；`TestButtonOfMissingSkill` 覆盖抽出的 `skillGone`。`go test ./...`、`go vet ./...`（`internal/webui` 另跑 GOOS=windows/darwin）、`gofmt -l`、`node --check`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，库里删掉一个技能，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-shots/2026-12-09-wf-skill-gone-library-graphite-{zh-CN,en}-1024x655.png`（悬停标签）、`…-editor-graphite-{zh-CN,en}-1024x655.png`（悬停步骤）、`…-run-graphite-zh-CN-1024x655.png`、`…-library-{tide,midnight}-zh-CN-…`、`…-editor-midnight-zh-CN-…`（不进仓库）。主题用直接设 `<html data-theme>` 切换，绕开上轮记下的接口问题。
+- **不是性能改动**：列表每个不同的「技能@版本」多一条按主键的查询（一次请求内缓存）。
+
+**心得**：截图时发现第一版把「失效步骤」集合传到了 `wfScene` 的第三个参数（运行状态），画布上出现了 `class="wf-node true"`；单元测试只验了函数本身，没验调用处的参数位置。可选参数一多，调用处的接线也要测。
+
+**后续想法**：
+- 任务页里目标是工作流的任务，也可在列表上带出同一个标记（现在要等暂停后才看到）。
+- 编辑器里固定版本缺失的判断依赖「绑定与保存时相同」，换了别的辅助技能后标记会提前消失；可改为前端按 `skillVersions` 判断。

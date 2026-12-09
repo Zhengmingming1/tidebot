@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Zhengmingming1/tidebot/internal/guard"
+	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
 	"github.com/Zhengmingming1/tidebot/internal/workflow"
 )
 
@@ -56,6 +57,11 @@ type workflowItem struct {
 	// same check a run makes before it starts. Empty when the folder is fine
 	// or the workflow has none (each run then gets its own scratch folder).
 	WorkspaceProblem string `json:"workspace_problem,omitempty"`
+	// SkillMissing lists the skill steps of the current definition that use a skill
+	// (or a pinned version) that no longer exists, e.g. removed with its extension:
+	// a run is refused (404 skill_missing) and a scheduled task pauses on its first
+	// firing. Computed on every read, never stored.
+	SkillMissing []string `json:"skill_missing,omitempty"`
 }
 
 type workflowTaskRef struct {
@@ -79,12 +85,39 @@ func (s *Server) workflowItems(ctx context.Context, list []workflow.Workflow) []
 		}
 	}
 	out := make([]workflowItem, 0, len(list))
+	seen := map[string]bool{}
 	for _, w := range list {
 		refs := byWF[w.ID]
 		if refs == nil {
 			refs = []workflowTaskRef{}
 		}
-		out = append(out, workflowItem{Workflow: w, Tasks: refs, WorkspaceProblem: s.workflowWorkspaceProblem(w.Definition.WorkspaceDir)})
+		out = append(out, workflowItem{Workflow: w, Tasks: refs, WorkspaceProblem: s.workflowWorkspaceProblem(w.Definition.WorkspaceDir), SkillMissing: s.workflowSkillMissing(ctx, w.Definition, seen)})
+	}
+	return out
+}
+
+// workflowSkillMissing returns the ids of d's skill steps that bind a skill (or a
+// pinned version) that is gone — the bindings a run's Prepare would fail to resolve.
+// Bindings that do not validate are left to the run's own error.
+func (s *Server) workflowSkillMissing(ctx context.Context, d workflow.Definition, seen map[string]bool) []string {
+	if s.deps.DB == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range d.Nodes {
+		if n.Kind != "skill" {
+			continue
+		}
+		bs, err := tasksvc.NormalizeBindings(n.SkillBindings)
+		if err != nil {
+			continue
+		}
+		for _, b := range bs {
+			if s.skillGone(ctx, seen, b.SkillID, b.VersionID) { // follow → "" = current
+				out = append(out, n.ID)
+				break
+			}
+		}
 	}
 	return out
 }

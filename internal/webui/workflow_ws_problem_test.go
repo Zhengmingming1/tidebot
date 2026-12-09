@@ -111,7 +111,7 @@ func TestWorkflowCardWorkspacePill(t *testing.T) {
 	if fn == "" {
 		t.Fatal("wfWsPill not found")
 	}
-	if !strings.Contains(src, `<span class="grow"></span>'+wfWsPill(w)+wfTasksPill(w)+`) {
+	if !strings.Contains(src, `<span class="grow"></span>'+wfSkillPill(w)+wfWsPill(w)+wfTasksPill(w)+`) {
 		t.Error("library card does not render wfWsPill")
 	}
 	if regexpNative.MatchString(fn) {

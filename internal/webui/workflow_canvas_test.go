@@ -19,7 +19,7 @@ func TestWorkflowCanvasTopologyAndSafeSVG(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	src := liveSrc(t)
-	script := regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfLevels(nodes) {") + regexpFunc(t, src, "  function wfArrange(def) {") + regexpFunc(t, src, "  function wfClip(text, units) {") + regexpFunc(t, src, "  function wfScene(def, selected, states) {") + `
+	script := regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfLevels(nodes) {") + regexpFunc(t, src, "  function wfArrange(def) {") + regexpFunc(t, src, "  function wfClip(text, units) {") + regexpFunc(t, src, "  function wfScene(def, selected, states, gone) {") + `
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const copy=x=>JSON.parse(JSON.stringify(x));
 const graph=[

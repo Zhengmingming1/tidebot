@@ -3610,6 +3610,10 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale { min-width: 0; }
 .wf-node.failed .wf-node-bg { stroke: var(--danger); }
 .wf-node.running .wf-node-bg { stroke: var(--accent); stroke-width: 3; }
 .wf-node.skipped { opacity: .5; }
+/* a step whose skill (or pinned version) is gone: dashed red frame, red third line */
+.wf-node.skill-gone .wf-node-bg { stroke: var(--danger); stroke-dasharray: 6 4; }
+.wf-node.skill-gone.selected .wf-node-bg, .wf-node.skill-gone:focus .wf-node-bg { stroke-width: 3; }
+.wf-node-sub.wf-node-bad { fill: var(--danger); font-weight: 600; }
 .wf-node-title { fill: var(--text); font-size: 13px; font-weight: 600; pointer-events: none; }
 .wf-node-sub { fill: var(--text-2); font-size: 10px; pointer-events: none; }
 .wf-port { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; cursor: crosshair; }

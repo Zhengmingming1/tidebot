@@ -101,22 +101,28 @@ func (s *Server) buttonViews(ctx context.Context, list []buttonDTO) []buttonView
 		if b.SkillID == "" {
 			continue
 		}
-		key := "s:" + b.SkillID + "@" + b.SkillVerID
-		gone, ok := seen[key]
-		if !ok {
-			// the version the run would resolve: the pinned one, or the skill's current
-			// one (as skillstore.ResolveBindings does)
-			var one int
-			err := s.deps.DB.QueryRowContext(ctx, `SELECT 1 FROM skills s
-JOIN versions v ON v.entity_type='skill' AND v.entity_id=s.id AND v.id=CASE WHEN ?='' THEN
- (SELECT p.version_id FROM pointers p WHERE p.entity_type='skill' AND p.entity_id=s.id AND p.name='current') ELSE ? END
-WHERE s.id=?`, b.SkillVerID, b.SkillVerID, b.SkillID).Scan(&one)
-			gone = errors.Is(err, sql.ErrNoRows)
-			seen[key] = gone
-		}
-		out[i].SkillMissing = gone
+		out[i].SkillMissing = s.skillGone(ctx, seen, b.SkillID, b.SkillVerID)
 	}
 	return out
+}
+
+// skillGone reports whether a run of skill skillID at verID ("" = its current version)
+// would be refused because the skill or that version no longer exists, e.g. removed with
+// the extension that shipped it — the version skillstore.ResolveBindings would pick. A
+// failed lookup is not "gone" (the run itself still refuses). seen caches answers.
+func (s *Server) skillGone(ctx context.Context, seen map[string]bool, skillID, verID string) bool {
+	key := "s:" + skillID + "@" + verID
+	if gone, ok := seen[key]; ok {
+		return gone
+	}
+	var one int
+	err := s.deps.DB.QueryRowContext(ctx, `SELECT 1 FROM skills s
+JOIN versions v ON v.entity_type='skill' AND v.entity_id=s.id AND v.id=CASE WHEN ?='' THEN
+ (SELECT p.version_id FROM pointers p WHERE p.entity_type='skill' AND p.entity_id=s.id AND p.name='current') ELSE ? END
+WHERE s.id=?`, verID, verID, skillID).Scan(&one)
+	gone := errors.Is(err, sql.ErrNoRows)
+	seen[key] = gone
+	return gone
 }
 
 func (s *Server) handleButtons(w http.ResponseWriter, r *http.Request) {
