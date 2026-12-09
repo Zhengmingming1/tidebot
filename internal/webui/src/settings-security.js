@@ -398,7 +398,7 @@
             noteChannels(o.channels);
             var hours = '<select id="nt-digest" aria-label="' + esc(T("set.digest")) + '">' + Array.from({ length: 24 }, function (_, h) { return '<option value="' + h + '"' + (String(h) === o.digest_hour ? " selected" : "") + ">" + (h < 10 ? "0" : "") + h + ":00</option>"; }).join("") + "</select>";
             $("#nt-box").innerHTML =
-              row("quiet", T("set.quiet"), T("set.quiet_sub"), '<input id="nt-quiet" maxlength="11" placeholder="22:00-08:00" value="' + esc(o.quiet || "") + '">') +
+              row("quiet", T("set.quiet"), T("set.quiet_sub"), '<input id="nt-quiet" maxlength="24" placeholder="22:00-08:00" value="' + esc(o.quiet || "") + '">') +
               row("digest", T("set.digest"), T("set.digest_sub"), hours) +
               row("channels", T("set.channels"), T("set.channels_sub"), '<button class="btn sm" id="nt-add">' + ic("plus", "sm") + esc(T("nt.add")) + "</button>") +
               '<div id="nt-chs">' + ntListHtml(o) + "</div>";
@@ -407,9 +407,21 @@
             ntWire(chBox, o, reload);
             $("#nt-add").addEventListener("click", function () { ntModal(o, null, reload); });
             $("#nt-quiet").addEventListener("change", function (e) {
-              var v = e.target.value.trim();
-              if (v && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(v)) { toast(T("set.quiet_bad"), true); return; }
-              rpc("notify.settings", { quiet: v }).then(function () { savedMark(e.target); }).catch(fail);
+              // The server checks and tidies the window (9:00–17:00, 22：00~08：00 → 09:00-17:00,
+              // 22:00-08:00) and shows it back as saved; a bad one stays in the box to fix.
+              var inp = e.target;
+              rpc("notify.settings", { quiet: inp.value }).then(function (r) {
+                if (r && r.quiet != null && inp.value !== r.quiet) inp.value = r.quiet;
+                inp.removeAttribute("aria-invalid");
+                savedMark(inp);
+              }).catch(function (err) {
+                var code = err && err.data && err.data.code, row = inp.closest(".set-row"), m = row && $(".saved-mark", row);
+                // not saved: no lingering "Saved ✓" from the last change next to the refused value
+                if (m) m.remove();
+                inp.setAttribute("aria-invalid", "true");
+                if (code === "quiet_format" || code === "quiet_same") { toast(T("set." + code), true); return; }
+                fail(err);
+              });
             });
             $("#nt-digest").addEventListener("change", function (e) {
               rpc("notify.settings", { digest_hour: +e.target.value }).then(function () { savedMark(e.target); }).catch(fail);

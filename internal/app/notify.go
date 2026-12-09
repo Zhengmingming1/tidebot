@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/db"
 	"github.com/Zhengmingming1/tidebot/internal/i18n"
 	"github.com/Zhengmingming1/tidebot/internal/notify"
+	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
 
 var urgentEvents = map[string]bool{EventAgentConfigChanged: true, EventBudgetBreached: true, EventBreakerTripped: true}
@@ -280,22 +282,40 @@ func (a *App) rpcNotifyTest(ctx context.Context, raw json.RawMessage) (any, erro
 }
 
 func (a *App) rpcNotifySettings(ctx context.Context, raw json.RawMessage) (any, error) {
-	p, _ := decode[struct {
+	p, err := decode[struct {
 		Quiet      *string `json:"quiet"`
 		DigestHour *int    `json:"digest_hour"`
 	}](raw)
+	if err != nil {
+		return nil, err
+	}
+	// Check everything before saving anything, so a bad hour doesn't leave the quiet
+	// hours half-applied. An invalid window used to be stored as typed and then silently
+	// ignored (quiet hours never applied while the page showed them set).
+	var quiet string
 	if p.Quiet != nil {
-		b, _ := json.Marshal(*p.Quiet)
+		if quiet, err = notify.NormalizeQuiet(*p.Quiet); err != nil {
+			code := "quiet_format"
+			if errors.Is(err, notify.ErrQuietSame) {
+				code = "quiet_same"
+			}
+			return nil, &webui.CapabilityError{Status: http.StatusBadRequest, Code: code, Message: err.Error()}
+		}
+	}
+	if p.DigestHour != nil && (*p.DigestHour < 0 || *p.DigestHour > 23) {
+		return nil, &webui.CapabilityError{Status: http.StatusBadRequest, Code: "digest_hour_range", Message: "digest_hour 0..23"}
+	}
+	if p.Quiet != nil {
+		b, _ := json.Marshal(quiet)
 		if err := a.Auth.SetSetting(ctx, "notify.quiet", string(b)); err != nil {
 			return nil, err
 		}
 	}
 	if p.DigestHour != nil {
-		if *p.DigestHour < 0 || *p.DigestHour > 23 {
-			return nil, errors.New("digest_hour 0..23")
-		}
 		b, _ := json.Marshal(strconv.Itoa(*p.DigestHour))
-		_ = a.Auth.SetSetting(ctx, "notify.digest_hour", string(b))
+		if err := a.Auth.SetSetting(ctx, "notify.digest_hour", string(b)); err != nil {
+			return nil, err
+		}
 	}
 	q, _ := a.settingString(ctx, "notify.quiet")
 	return map[string]string{"quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx))}, nil

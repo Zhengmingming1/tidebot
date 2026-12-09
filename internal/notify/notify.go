@@ -205,21 +205,79 @@ WHERE c.enabled=1 AND (r.event=? OR r.event='*') AND (r.task_id='' OR r.task_id=
 
 // Quiet hours: setting value "22:00-08:00" in Service.Quiet (empty = none).
 func inQuiet(spec string, t time.Time) bool {
-	parts := strings.Split(spec, "-")
-	if len(parts) != 2 {
-		return false
-	}
-	a, e1 := time.Parse("15:04", strings.TrimSpace(parts[0]))
-	b, e2 := time.Parse("15:04", strings.TrimSpace(parts[1]))
-	if e1 != nil || e2 != nil {
+	am, bm, ok := parseQuiet(spec)
+	if !ok {
 		return false
 	}
 	m := t.Hour()*60 + t.Minute()
-	am, bm := a.Hour()*60+a.Minute(), b.Hour()*60+b.Minute()
 	if am <= bm {
 		return m >= am && m < bm
 	}
 	return m >= am || m < bm
+}
+
+// Quiet-hours setting errors (the settings page shows each in the reader's language).
+var (
+	ErrQuietFormat = errors.New("quiet hours: use HH:MM-HH:MM, e.g. 22:00-08:00")
+	ErrQuietSame   = errors.New("quiet hours: start and end must differ")
+)
+
+// quietDash and quietColon are what people type for "-" and ":" besides ASCII: en / em
+// dashes, tildes and the full-width forms a Chinese input method gives.
+var (
+	quietDash  = strings.NewReplacer("–", "-", "—", "-", "~", "-", "～", "-", "－", "-", " to ", "-")
+	quietColon = strings.NewReplacer("：", ":")
+)
+
+// parseQuiet reads "H:MM-HH:MM" (00:00–23:59 each side, start ≠ end) into minutes after
+// midnight. Before, inQuiet's time.Parse took "24:00" as invalid and "22:00-22:00" as an
+// empty window and both were saved anyway, so quiet hours silently never applied.
+func parseQuiet(spec string) (from, to int, ok bool) {
+	f, t, err := quietParts(spec)
+	return f, t, err == nil
+}
+
+func quietParts(spec string) (from, to int, err error) {
+	s := quietColon.Replace(quietDash.Replace(strings.TrimSpace(spec)))
+	a, b, cut := strings.Cut(s, "-")
+	if !cut {
+		return 0, 0, ErrQuietFormat
+	}
+	from, e1 := hhmm(a)
+	to, e2 := hhmm(b)
+	if e1 != nil || e2 != nil {
+		return 0, 0, ErrQuietFormat
+	}
+	if from == to {
+		return 0, 0, ErrQuietSame
+	}
+	return from, to, nil
+}
+
+func hhmm(s string) (int, error) {
+	h, m, ok := strings.Cut(strings.TrimSpace(s), ":")
+	if !ok || len(h) < 1 || len(h) > 2 || len(m) != 2 {
+		return 0, ErrQuietFormat
+	}
+	hh, e1 := strconv.Atoi(h)
+	mm, e2 := strconv.Atoi(m)
+	if e1 != nil || e2 != nil || h[0] == '+' || h[0] == '-' || m[0] == '+' || m[0] == '-' || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		return 0, ErrQuietFormat
+	}
+	return hh*60 + mm, nil
+}
+
+// NormalizeQuiet checks a quiet-hours setting and returns it as "HH:MM-HH:MM"; empty
+// (after trimming) means off and is returned as "".
+func NormalizeQuiet(spec string) (string, error) {
+	if strings.TrimSpace(spec) == "" {
+		return "", nil
+	}
+	f, t, err := quietParts(spec)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%02d:%02d-%02d:%02d", f/60, f%60, t/60, t%60), nil
 }
 
 // Dispatch records the message and delivers it now, queues it for the daily digest when it
