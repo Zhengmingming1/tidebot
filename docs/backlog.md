@@ -10197,3 +10197,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 首页或铃铛可在免打扰时段无效时给一次提示（现在只有进设置页才看得到）。
 - 通知设置卡第一行与卡头间距偏紧（截图里仍可见），可看 `.set-row:first-child` 的上内边距。
 - 截图脚本切主题用的 `PUT /api/settings/appearance` 在演示实例里看起来没有换成午夜主题，下次截图前先核对接口参数。
+
+## 2026-12-09 09:48 Pacific/Honolulu (HST)：工作流节点的技能已不存在时，定时工作流任务第一次触发就暂停并说清原因；手动运行回 404 skill_missing（BUG，静默失败 / 暂停原因误导）
+
+接 12-07 02:30 那轮的后续想法「工作流节点的技能缺失目前在节点上报错，工作流（或触发它的任务）是否也该同样提前暂停，待查」。查下来不是「节点上报错」：`prepareWorkflow` 在建 `workflow_runs` 行之前就 `ResolveBindings` 失败，所以连工作流运行记录都没有。
+
+- **问题**：工作流里某个技能步骤用的技能随扩展卸载被删（或固定的版本不存在）后：
+  - 定时的工作流任务每次触发都静默失败、0 条运行记录、0 条工作流运行记录；错误文本被 `Classify` 归为 `skill_missing`（不重试），但不走技能任务那条「第一次就暂停」的路径，而是每次记一次熔断失败，第 3 次触发才以「连续失败已暂停 · 技能已不存在」暂停——提示条让人去看「失败的运行」（空列表），按钮是「查看失败运行」而不是去改技能。
+  - 任务「立即运行」回 500 英文原文；工作流页「运行」对话框显示英文 `node a: skill … or its selected version is unavailable: skill version not found`（400）。
+- **改法**（不加任何限制）：
+  - `prepareWorkflow` 解析节点技能失败时经过已有的 `unknownSkill` 包一层（`webui.ErrUnknownSkill`），工作流任务于是和技能任务同一套：定时运行 `pauseSkillMissing`（第一次触发即暂停为「技能缺失暂停」、发通知），任务「立即运行」经 `writeStartErr` 回 404 `skill_missing`（中英 toast）。
+  - `POST /api/workflows/{id}/run` 遇到 `ErrUnknownSkill` 回 404 `code=skill_missing`（保留 `error_info`）；保存工作流仍回 400（编辑器显示节点错误，不变）。运行对话框显示「有节点使用的技能（或固定的版本）已不存在，不能运行……」。
+  - 任务页暂停提示条：工作流任务的「技能缺失暂停」改说「工作流里有节点使用的技能已不存在」，链接「编辑工作流」直达 `#/workflows/{id}`（技能在工作流节点里选，任务表单里没有可改的技能）；技能任务仍是「编辑任务」。中英文案。
+- **前后对比**（`TestWorkflowMissingSkillPausesTask`；改前用同样场景另跑计数）：
+
+| 场景（工作流节点的技能已删） | 改前 | 改后 |
+|---|---|---|
+| 定时触发到暂停 | 3 次静默触发后，以「连续失败已暂停」暂停 | 第 1 次触发即「技能缺失暂停」 |
+| 暂停提示条的入口 | 「查看失败运行」（列表为空） | 「编辑工作流」→ 该工作流 |
+| 任务「立即运行」 | 500，英文原文 | 404 `skill_missing`，中英文案 |
+| 工作流页「运行」 | 400，英文原文 | 404 `skill_missing`，中英文案 |
+| 运行记录 / 工作流运行记录 | 0 / 0 | 0 / 0（不变） |
+
+- **测试**：`internal/app/workflow_skill_missing_test.go`（工作流 Start、任务手动运行都是 `ErrUnknownSkill`；定时一次即 `PauseSkill`、事件 `skill_missing`、0 运行；未知工作流不算技能缺失；改前第一条断言即失败）；`internal/webui/workflow_skill_missing_test.go`（API：404 `skill_missing`、保存仍 400、技能恢复后 202、未知工作流不是 `skill_missing`；UI：node 下 `pauseNotice` 工作流任务链到工作流（id 编码）、技能任务仍「编辑任务」、无 id 时退回、熔断提示不变；运行对话框接线、中英文案）。`go test ./...`、`go vet ./...`（`internal/app`、`internal/webui` 另跑 GOOS=windows/darwin）、`gofmt -l`、`node --check`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据，库里删技能并置为技能缺失暂停，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-shots/2026-12-09-wf-skill-missing-task-graphite-{zh-CN,en}-1024x655.png`、`…-run-graphite-{zh-CN,en}-1024x655.png`（运行对话框）、`…-task-{tide,midnight}-zh-CN-…`（不进仓库）。
+- **不是性能改动**。
+
+**心得**：同一个哨兵错误（`ErrUnknownSkill`）要在每个「解析技能」的入口翻译；工作流的入口在 `Prepare` 钩子里，比任务入口藏得深，但一处改动就同时修好了定时、任务手动、工作流页三条路径。
+
+**后续想法**：
+- 暂停原因可带上是哪个节点（`pause_detail` 存节点 id），提示条点名「步骤 collect」。
+- 工作流列表 / 编辑器可提前标出技能已不存在的节点（像按钮页的 `skill_missing`）。
+- 截图脚本切主题（`PUT /api/settings/appearance`）在演示实例里仍未生效（午夜 / 潮汐截图看起来仍是石墨），需查接口参数或改用 localStorage。

@@ -77,13 +77,15 @@
     var label = T("td.wait_" + w), tip = T("td.wait_" + w + "_tip");
     return '<span class="pill info' + (small ? " sm" : "") + ' pw-pill" tabindex="0" data-tip="' + esc(tip) + '" aria-label="' + esc(label) + '">' + esc(label) + "</span>";
   }
+  // a workflow task's skills live in the workflow's nodes: a missing one is fixed there
+  function wfOf(t) { return (t && t.workflow && t.workflow.id) || ""; }
   // Task page: an automatic pause (failures, budget, plugin) gets one line saying what
   // happened and what resuming does; a pause by hand needs no explanation.
   function pauseNotice(t) {
     var k = pauseKind(t);
     if (!k || k === "user" || k === "snooze") return "";
-    var body = k === "breaker" ? T("pz.note_breaker", { n: t.breaker_at || 3, c: pauseClass(t.pause_detail) }) : k === "budget" ? T("pz.note_budget") : k === "plugin" ? T("pz.note_plugin", { p: t.pause_detail || "" }) : k === "skill" ? T("pz.note_skill") : k === "copy" ? T("pz.note_copy") : k === "import" ? T("pz.note_import") : T("pz.note_pack");
-    var link = k === "breaker" ? '<a class="link" href="#/runs?task=' + enc(t.id) + '&status=failed">' + esc(T("pz.see_failed")) + "</a>" : k === "budget" ? '<a class="link" href="#/spend">' + esc(T("pz.see_spend")) + "</a>" : k === "skill" ? '<button type="button" class="link" id="pz-edit">' + esc(T("pz.edit_skill")) + "</button>" : "";
+    var body = k === "breaker" ? T("pz.note_breaker", { n: t.breaker_at || 3, c: pauseClass(t.pause_detail) }) : k === "budget" ? T("pz.note_budget") : k === "plugin" ? T("pz.note_plugin", { p: t.pause_detail || "" }) : k === "skill" ? T(wfOf(t) ? "pz.note_skill_wf" : "pz.note_skill") : k === "copy" ? T("pz.note_copy") : k === "import" ? T("pz.note_import") : T("pz.note_pack");
+    var link = k === "breaker" ? '<a class="link" href="#/runs?task=' + enc(t.id) + '&status=failed">' + esc(T("pz.see_failed")) + "</a>" : k === "budget" ? '<a class="link" href="#/spend">' + esc(T("pz.see_spend")) + "</a>" : k === "skill" ? (wfOf(t) ? '<a class="link" href="#/workflows/' + enc(wfOf(t)) + '">' + esc(T("pz.edit_wf")) + "</a>" : '<button type="button" class="link" id="pz-edit">' + esc(T("pz.edit_skill")) + "</button>") : "";
     var info = k === "pack" || k === "import" || k === "copy";
     return '<p class="notice ' + (info ? "" : "warn ") + 'pz-note" id="pz-note"' + (t.paused_at ? ' data-tip="' + esc(pauseWhy(t)) + '"' : "") + ">" + ic(info ? "info" : "pause", "sm") + "<span>" + esc(body) + "</span>" + link + "</p>";
   }

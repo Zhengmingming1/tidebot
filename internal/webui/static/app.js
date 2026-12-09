@@ -639,11 +639,12 @@ if(!w)return "";
 var label=T("td.wait_"+w),tip=T("td.wait_"+w+"_tip");
 return '<span class="pill info'+(small?" sm":"")+' pw-pill" tabindex="0" data-tip="'+esc(tip)+'" aria-label="'+esc(label)+'">'+esc(label)+"</span>";
 }
+function wfOf(t){return(t&&t.workflow&&t.workflow.id)||"";}
 function pauseNotice(t){
 var k=pauseKind(t);
 if(!k||k==="user"||k==="snooze")return "";
-var body=k==="breaker"?T("pz.note_breaker",{n:t.breaker_at||3,c:pauseClass(t.pause_detail)}):k==="budget"?T("pz.note_budget"):k==="plugin"?T("pz.note_plugin",{p:t.pause_detail||""}):k==="skill"?T("pz.note_skill"):k==="copy"?T("pz.note_copy"):k==="import"?T("pz.note_import"):T("pz.note_pack");
-var link=k==="breaker"?'<a class="link" href="#/runs?task='+enc(t.id)+'&status=failed">'+esc(T("pz.see_failed"))+"</a>":k==="budget"?'<a class="link" href="#/spend">'+esc(T("pz.see_spend"))+"</a>":k==="skill"?'<button type="button" class="link" id="pz-edit">'+esc(T("pz.edit_skill"))+"</button>":"";
+var body=k==="breaker"?T("pz.note_breaker",{n:t.breaker_at||3,c:pauseClass(t.pause_detail)}):k==="budget"?T("pz.note_budget"):k==="plugin"?T("pz.note_plugin",{p:t.pause_detail||""}):k==="skill"?T(wfOf(t)?"pz.note_skill_wf":"pz.note_skill"):k==="copy"?T("pz.note_copy"):k==="import"?T("pz.note_import"):T("pz.note_pack");
+var link=k==="breaker"?'<a class="link" href="#/runs?task='+enc(t.id)+'&status=failed">'+esc(T("pz.see_failed"))+"</a>":k==="budget"?'<a class="link" href="#/spend">'+esc(T("pz.see_spend"))+"</a>":k==="skill"?(wfOf(t)?'<a class="link" href="#/workflows/'+enc(wfOf(t))+'">'+esc(T("pz.edit_wf"))+"</a>":'<button type="button" class="link" id="pz-edit">'+esc(T("pz.edit_skill"))+"</button>"):"";
 var info=k==="pack"||k==="import"||k==="copy";
 return '<p class="notice '+(info?"":"warn ")+'pz-note" id="pz-note"'+(t.paused_at?' data-tip="'+esc(pauseWhy(t))+'"':"")+">"+ic(info?"info":"pause","sm")+"<span>"+esc(body)+"</span>"+link+"</p>";
 }
@@ -3683,7 +3684,7 @@ Promise.all([api('/api/workflows/'+enc(id)),api('/api/settings')]).then(function
 modal('<div class="card-head"><h2>'+esc(w.name)+'</h2><span class="tag">v'+esc(w.version)+'</span></div><form id="wf-run-form">'+fieldHtml(T('wf.input'),'<textarea name="input" rows="5" maxlength="32000" placeholder="'+esc(T('wf.input_hint'))+'"></textarea>')+fieldHtml(T('f.provider'),'<select name="provider">'+providerOptions(st,smartProvider(st),false,false)+'</select>')+'<p class="notice">'+esc(wfModeNotice(w.definition))+'</p><p class="field-err" id="wf-run-error"></p><div class="actions"><button type="button" class="btn ghost" data-close>'+esc(T('btn.cancel'))+'</button><button type="submit" class="btn primary">'+ic('play','sm')+esc(T('btn.run'))+'</button></div></form>',function(root,close){
 var f=$('#wf-run-form',root);f.onsubmit=function(e){e.preventDefault();if(!readyProviders(st).some(function(p){return p.name===f.provider.value;})){$('#wf-run-error',root).textContent=T('cc.no_provider');return;}var b=f.querySelector('[type=submit]');b.disabled=true;
 (wfMode(w.definition)==='exec'?execFirstUse(st.sandbox,f):Promise.resolve(true)).then(function(ok){if(!ok){b.disabled=false;return;}
-api('/api/workflows/'+enc(id)+'/run',{method:'POST',body:{input:f.input.value,provider:f.provider.value}}).then(function(x){close();location.hash='#/workflow-runs/'+enc(x.run_id);}).catch(function(e){b.disabled=false;var pr=e.data&&e.data.problem;$('#wf-run-error',root).textContent=pr?T('rn.ws_'+pr+'_tip'):e.message;});});};
+api('/api/workflows/'+enc(id)+'/run',{method:'POST',body:{input:f.input.value,provider:f.provider.value}}).then(function(x){close();location.hash='#/workflow-runs/'+enc(x.run_id);}).catch(function(e){b.disabled=false;var pr=e.data&&e.data.problem,sk=e.status===404&&e.data&&e.data.code==='skill_missing';$('#wf-run-error',root).textContent=pr?T('rn.ws_'+pr+'_tip'):sk?T('wf.run_skill_missing'):e.message;});});};
 });
 }).catch(fail);
 }

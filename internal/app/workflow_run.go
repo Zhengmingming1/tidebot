@@ -64,7 +64,10 @@ func (a *App) prepareWorkflow(ctx context.Context, d workflow.Definition) (workf
 			if !ok {
 				one, err := a.Skills.ResolveBindings(ctx, []tasksvc.SkillBinding{{SkillID: b.SkillID, Mode: b.Mode, VersionID: b.VersionID}})
 				if err != nil {
-					return d, fmt.Errorf("node %s: %w", n.ID, err)
+					// a node's skill (or pinned version) is gone: ErrUnknownSkill, as for a
+					// skill task, so a scheduled workflow task pauses on the first firing
+					// and a run by hand answers 404 skill_missing
+					return d, fmt.Errorf("node %s: %w", n.ID, unknownSkill(err))
 				}
 				frozen = one[0]
 				resolved[key] = frozen

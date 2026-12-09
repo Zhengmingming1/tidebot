@@ -170,6 +170,13 @@ func (s *Server) handleWorkflowSub(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rid, err := s.deps.Workflows.Start(r.Context(), wid, in.Input, in.Provider)
+		if errors.Is(err, ErrUnknownSkill) {
+			// a node's skill (or pinned version) is gone, e.g. removed with its extension:
+			// the same 404 skill_missing as a task's or a button's run (saving such a
+			// workflow keeps its 400)
+			writeJSON(w, 404, withErrInfo(map[string]any{"error": err.Error(), "code": "skill_missing"}))
+			return
+		}
 		if err != nil {
 			workflowError(w, err)
 			return
