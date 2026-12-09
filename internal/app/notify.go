@@ -321,6 +321,23 @@ func (a *App) rpcNotifySettings(ctx context.Context, raw json.RawMessage) (any, 
 	return map[string]string{"quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx))}, nil
 }
 
+// notifyQuietShown is the stored quiet-hours setting as the settings page shows it:
+// tidied ("9:00-17:00" → "09:00-17:00") when it applies, else as stored with the
+// reason it never applied ("quiet_format" / "quiet_same"). Windows like "24:00-08:00"
+// or "22:00-22:00" saved before the server checked them still showed as set while
+// quiet hours were off every day; now the box is marked and says so.
+func notifyQuietShown(stored string) (shown, bad string) {
+	n, err := notify.NormalizeQuiet(stored)
+	switch {
+	case err == nil:
+		return n, ""
+	case errors.Is(err, notify.ErrQuietSame):
+		return stored, "quiet_same"
+	default:
+		return stored, "quiet_format"
+	}
+}
+
 // DefaultDigestHour is when the daily digest goes out before the owner picks an hour.
 const DefaultDigestHour = 20
 

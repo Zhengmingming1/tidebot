@@ -80,7 +80,12 @@ func (a *App) extRPC() map[string]rpcFunc {
 				groups = append(groups, g.ID)
 			}
 			q, _ := a.settingString(ctx, "notify.quiet")
-			return map[string]any{"channels": list, "quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx)), "groups": groups, "defaults": notify.DefaultGroups}, nil
+			q, bad := notifyQuietShown(q)
+			out := map[string]any{"channels": list, "quiet": q, "digest_hour": strconv.Itoa(a.digestHour(ctx)), "groups": groups, "defaults": notify.DefaultGroups}
+			if bad != "" {
+				out["quiet_error"] = bad
+			}
+			return out, nil
 		},
 		// Add / edit a channel from the WebUI; URL and secret are write-only (blank keeps).
 		"notify.channel_save": func(ctx context.Context, raw json.RawMessage) (any, error) {

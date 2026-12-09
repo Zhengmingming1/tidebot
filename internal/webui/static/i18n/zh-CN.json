@@ -795,6 +795,8 @@
   "set.quiet": "免打扰时段",
   "set.quiet_format": "格式应为 22:00-08:00（时 00–23，分 00–59）",
   "set.quiet_same": "开始和结束时间不能相同",
+  "set.quiet_stored_bad": "存下的时段无效，一直没有生效。",
+  "set.quiet_stored_bad_tip": "存下的时段无效，一直没有生效。{why}",
   "set.quiet_sub": "时段内的通知（含桌面系统通知）先攒着，结束时汇总发出；超预算、连续失败暂停等紧急通知照常立即发送。格式 22:00-08:00，留空关闭。",
   "set.reset": "重置",
   "set.reset_done": "界面偏好已重置",

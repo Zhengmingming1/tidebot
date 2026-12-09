@@ -9900,6 +9900,9 @@ close();toast(T(edit?"nt.saved":"nt.added",{n:p.name}));return done&&done();
 function renderSettings(section,item){
 section=SET_SECTIONS.indexOf(section)>=0?section:"general";
 return api("/api/settings").then(function(st){
+var ntQuietBadAttrs=function(code){
+return code==="quiet_format"||code==="quiet_same"?' aria-invalid="true" title="'+esc(T("set.quiet_stored_bad_tip",{why:T("set."+code)}))+'"':"";
+};
 var row=function(key,title,sub,right,cmd){return '<div class="set-row" id="set-'+key+'"><div class="lbl"><strong>'+esc(title)+"</strong><small>"+esc(sub).replace("{cmd}",cmd?"<code>"+esc(cmd)+"</code>":"")+"</small></div>"+right+"</div>";};
 var nav='<nav class="set-nav" aria-label="'+esc(T("nav.settings"))+'">'+SET_SECTIONS.map(function(k){
 var dot=k==="notifications"&&state.chFailing?' data-tip="'+esc(T("nt.failing_tip",{n:state.chFailing}))+'"':"";
@@ -10009,10 +10012,11 @@ rpc("notify.overview",{}).then(function(o){
 noteChannels(o.channels);
 var hours='<select id="nt-digest" aria-label="'+esc(T("set.digest"))+'">'+Array.from({length:24},function(_,h){return '<option value="'+h+'"'+(String(h)===o.digest_hour?" selected":"")+">"+(h<10?"0":"")+h+":00</option>";}).join("")+"</select>";
 $("#nt-box").innerHTML=
-row("quiet",T("set.quiet"),T("set.quiet_sub"),'<input id="nt-quiet" maxlength="24" placeholder="22:00-08:00" value="'+esc(o.quiet||"")+'">')+
+row("quiet",T("set.quiet"),T("set.quiet_sub"),'<input id="nt-quiet" maxlength="24" placeholder="22:00-08:00" value="'+esc(o.quiet||"")+'"'+ntQuietBadAttrs(o.quiet_error)+">")+
 row("digest",T("set.digest"),T("set.digest_sub"),hours)+
 row("channels",T("set.channels"),T("set.channels_sub"),'<button class="btn sm" id="nt-add">'+ic("plus","sm")+esc(T("nt.add"))+"</button>")+
 '<div id="nt-chs">'+ntListHtml(o)+"</div>";
+if(ntQuietBadAttrs(o.quiet_error))$("#set-quiet small").insertAdjacentHTML("beforeend",'<span class="nt-quiet-bad">'+esc(T("set.quiet_stored_bad"))+"</span>");
 var chBox=$("#nt-chs");
 var reload=function(){return rpc("notify.overview",{}).then(function(o2){o.channels=o2.channels;chBox.innerHTML=ntListHtml(o);noteChannels(o.channels);}).catch(fail);};
 ntWire(chBox,o,reload);
@@ -10022,12 +10026,15 @@ var inp=e.target;
 rpc("notify.settings",{quiet:inp.value}).then(function(r){
 if(r&&r.quiet!=null&&inp.value!==r.quiet)inp.value=r.quiet;
 inp.removeAttribute("aria-invalid");
+inp.removeAttribute("title");
+var bad=$(".nt-quiet-bad",inp.closest(".set-row"));
+if(bad)bad.remove();
 savedMark(inp);
 }).catch(function(err){
 var code=err&&err.data&&err.data.code,row=inp.closest(".set-row"),m=row&&$(".saved-mark",row);
 if(m)m.remove();
 inp.setAttribute("aria-invalid","true");
-if(code==="quiet_format"||code==="quiet_same"){toast(T("set."+code),true);return;}
+if(code==="quiet_format"||code==="quiet_same"){inp.title=T("set."+code);toast(T("set."+code),true);return;}
 fail(err);
 });
 });

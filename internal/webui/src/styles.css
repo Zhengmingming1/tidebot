@@ -994,6 +994,7 @@ code { font-family: var(--mono); font-size: 12px; background: var(--bg-sunk); pa
 .cap-in input:focus-visible { box-shadow: none; }
 .cap-in input[aria-invalid="true"] { color: var(--danger); }
 #nt-quiet[aria-invalid="true"] { color: var(--danger); border-color: var(--danger); }
+.nt-quiet-bad { display: block; color: var(--danger); }
 .cap-in.bad { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 .sp-events .table td { vertical-align: top; }
 @media (max-width: 800px) {
