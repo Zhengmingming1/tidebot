@@ -3715,6 +3715,8 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale { min-width: 0; }
 .cs-gone-txt { display: flex; flex-direction: column; }
 .cs-gone-txt > .ell { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-gone .btn { flex: none; }
+/* the context-full bar keeps its height when 开新上下文 goes away (no jump above the box) */
+#rc-ctx { min-height: 46px; }
 .cs-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 .cs-head { display: flex; align-items: center; gap: 8px; min-height: 32px; flex: none; }
 .cs-head h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 24px; }

@@ -33,8 +33,11 @@ type ChatSession struct {
 	CostUSD          float64 `json:"cost_usd"`  // display currency, like runs' cost_usd
 	WebAccess        bool    `json:"web_access"`
 	Status           string  `json:"status"` // idle | running | closed
-	CreatedAt        string  `json:"created_at"`
-	UpdatedAt        string  `json:"updated_at"`
+	// ContextReset: turns were sent but the next one starts a new Claude Code
+	// conversation (the owner set an overflowing one aside).
+	ContextReset bool   `json:"context_reset,omitempty"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
 	// Bindings are the skills and capabilities bound to the session: part of
 	// every later turn (read-only like the rest of the session).
 	Bindings []ChatBinding `json:"bindings"`
@@ -115,6 +118,12 @@ type chatModeSetter interface {
 // --effort (PUT /api/chat-sessions/{id}/effort).
 type chatEffortSetter interface {
 	SetChatEffort(ctx context.Context, id, effort string) (ChatSession, error)
+}
+
+// chatContextResetter is optional: an app that can set a session's model
+// conversation aside (POST /api/chat-sessions/{id}/fresh-context).
+type chatContextResetter interface {
+	ResetChatContext(ctx context.Context, id string) (ChatSession, error)
 }
 
 // chatSessionSummaryLister is optional: an app that can list sessions without
@@ -390,7 +399,7 @@ func (s *Server) handleChatSessions(w http.ResponseWriter, r *http.Request) {
 
 // handleChatSessionSub: GET/DELETE /api/chat-sessions/{id}, POST /api/chat-sessions/{id}/turns,
 // PUT /api/chat-sessions/{id}/bindings, PUT /api/chat-sessions/{id}/mode,
-// PUT /api/chat-sessions/{id}/effort.
+// PUT /api/chat-sessions/{id}/effort, POST /api/chat-sessions/{id}/fresh-context.
 func (s *Server) handleChatSessionSub(w http.ResponseWriter, r *http.Request) {
 	api := s.deps.ChatSessions
 	if api == nil {
@@ -511,6 +520,18 @@ func (s *Server) handleChatSessionSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ses, err := es.SetChatEffort(r.Context(), id, *body.Effort)
+		if err != nil {
+			chatErr(w, err)
+			return
+		}
+		writeJSON(w, 200, ses)
+	case sub == "fresh-context" && r.Method == http.MethodPost:
+		cr, ok := api.(chatContextResetter)
+		if !ok {
+			writeErr(w, 404, "not available")
+			return
+		}
+		ses, err := cr.ResetChatContext(r.Context(), id)
 		if err != nil {
 			chatErr(w, err)
 			return

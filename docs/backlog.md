@@ -10140,3 +10140,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 桌面攒着的计数只在内存里：时段内退出桌面应用会丢掉汇总（铃铛仍有每条）；可改为启动时从通知表查时段内未读的条数。
 - 点系统通知打开对应运行 / 铃铛（多轮遗留）。
 - 改前存下的非法免打扰值仍原样显示（仍不生效），可在 `notify.overview` 返回 `quiet_valid` 提示。
+
+## 2026-12-09 02:10 Pacific/Honolulu (HST)：会话超出模型上下文后可「开新上下文」继续，不再每条消息都失败、只能连草稿一起删会话（BUG，不可用）
+
+接 12-07 那轮的后续想法「会话（草稿调优）里遇到 `prompt_too_long` 时可提示开新会话」。读 `SendChatTurn` 时发现比「提示」更严重：会话每一轮都 `--resume` 同一个 Claude Code 会话，一旦对话撑满上下文、自动压缩也失败（`Prompt is too long`），之后每条消息都恢复同一段对话，必然再次失败。
+
+- **问题**：会话是「上传技能 → 在会话草稿里调优 → 采用 → 存为任务」主路径的中间一步。对话一溢出，会话就永久不可用：再发什么都失败（每次还要启动一次 Claude Code、带上整窗历史）。唯一出路是删掉会话——而技能草稿、绑定都挂在会话上，删会话等于丢掉还没采用的草稿；新建会话又没有这些草稿。界面只显示错误原文，没说继续发也没用。
+- **改法**（不加任何限制，只给出路）：
+  - 后端 `App.ResetChatContext`：会话空闲时把 `claude_session_id` 清空（带旧值做条件更新，运行中回 409 `busy`，不存在 404），删除旧的对话记录文件；轮次、运行记录、草稿、绑定、花费都不动。`POST /api/chat-sessions/{id}/fresh-context`（登录 + CSRF，可选接口，没有实现时 404）。
+  - 下一轮因为没有 Claude Code 会话，按已有的「对话记录丢失」路径开新会话；`chatSeed` 新增 `later`（turn > 1）：在来源运行记录之后说明「之前的轮次已不在这段对话里，文件里的工作（草稿文件夹）还在」，附上本会话最后一条成功回答（截断 24 KiB，作为数据，`</` 转义）。空白会话只有这段说明。
+  - `ChatSession.context_reset`（有过轮次但当前没有 Claude Code 会话），进会话指纹，轮询能看到。
+  - WebUI（运行页续聊和会话页共用 `bindChat`）：最后一轮失败且错误码是 `run_prompt_too_long` 时，在输入框上方显示警示条「对话已超出模型上下文，继续发送会再次失败。」+「开新上下文」按钮（说明放 tooltip：草稿、绑定、记录、花费保留；如果是这条消息太长也可缩短重发）。点完 toast「已开新上下文，下一条消息生效」，条变成「下一条消息会从新的上下文开始。」；条高度固定 46px，按钮消失不跳动。下一轮成功后条消失。用应用内按钮，无原生对话框；只在 HTML 变化时重画，无闪烁。中英文案。
+- **前后对比**（`TestChatSessionFreshContext`，mock Claude 以 `Prompt is too long` 失败）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 溢出后的下一轮 | `--resume` 同一会话，必然再失败 | 点「开新上下文」后 `--session-id` 新会话，成功 |
+| 保住草稿继续调优的办法 | 无（只能删会话，草稿随之删除） | 1 次点击，草稿 / 绑定 / 记录 / 花费保留 |
+| 界面说明 | 只有错误原文 | 警示条 + 按钮 + tooltip |
+| 旧对话记录文件 | — | 开新上下文时删除（不留孤儿） |
+
+- **测试**：`internal/app/chat_fresh_context_test.go`（溢出后两轮都 `--resume` 同一 id 且失败、不自动重置；重置后 `context_reset`、旧记录删除、可重复重置；下一轮新 `--session-id`，提示词含来源运行、说明、`<last_answer>`；再下一轮恢复新会话；不存在 / 运行中拒绝且不改库；空白会话的种子）；`internal/webui/chat_fresh_context_test.go`（API：200、无 CSRF 403、busy 409、not_found 404、无实现 404；UI：node 下 `rcCtxHtml` 只在最后一轮 `run_prompt_too_long` 时出现、重置后无按钮、运行中 / 其它错误 / 较早溢出不出现、接线、CSS、中英文案）；三个只截取 `bindChat` 的 node 测试补 `rcCtxHtml` 桩。`go test ./...`、`go vet ./...`（`internal/app`、`internal/webui` 另跑 GOOS=windows/darwin）、`gofmt -l`、`node --check`、`check-i18n.py`、`build-webui.py --check` 通过。另用演示实例实测：溢出 → 条出现 → 点按钮 → 下一条消息成功、条消失。
+- **截图**（Playwright + 系统 Chrome，演示数据，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-shots/2026-12-09-chat-fresh-context-full-{graphite-zh-CN,graphite-en,tide-zh-CN,midnight-zh-CN}-1024x655.png`（悬停按钮显示 tooltip）、`…-reset-graphite-{zh-CN,en}-1024x655.png`（不进仓库）。
+- **不是性能改动**。
+
+**参考**：openai/codex `codex-rs/protocol/src/error.rs` 的 `ContextWindowExceeded`（不重试，文案让用户「开新线程或清掉较早的历史再试」）。只借思路：tidebot 不能直接开新会话（草稿挂在会话上），所以改为在同一会话里换一段新的模型对话。
+
+**心得**：持久化的「恢复上一段对话」一旦遇到确定性失败，就会让整条会话永久坏掉；凡是 `--resume` 的地方都要有一个不丢用户数据的「换新对话」出口。删除会话不是出口——这里会话还承载着草稿。
+
+**后续想法**：
+- 也可在溢出前提示：会话长度提示目前按轮数（50 轮），可改用最近一轮的输入 token 接近模型上限时提示。
+- 开新上下文时可让模型先读一遍草稿文件夹里的 `SKILL.md`（现在只在系统提示里点名文件夹）。

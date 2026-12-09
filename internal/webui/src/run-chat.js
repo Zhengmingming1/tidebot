@@ -309,6 +309,17 @@
     if (!form || $("#rc-reset", sec)) return;
     form.insertAdjacentHTML("beforebegin", '<div class="cs-gone" id="rc-reset" role="status">' + ic("info", "sm") + '<span class="ell" data-tip="' + esc(T("rc.reset_tip")) + '">' + esc(T("rc.reset")) + "</span></div>");
   }
+  // The last turn failed because the conversation outgrew the model context: every
+  // later turn would resume it and fail again, so offer to set it aside (the drafts,
+  // bindings, turns and cost stay). After that, say the next message starts afresh.
+  function rcCtxHtml(s) {
+    if (!s || s.status === "running") return "";
+    var ts = s.turn_list || [], t = ts[ts.length - 1];
+    if (!t || !(t.index > 0) || t.status !== "failed" || !t.error_info || t.error_info.code !== "run_prompt_too_long") return "";
+    var k = s.context_reset ? "rc.ctx_reset" : "rc.ctx_full";
+    return '<div class="cs-gone" id="rc-ctx" role="status">' + ic("info", "sm") + '<span class="ell" data-tip="' + esc(T(k + "_tip")) + '">' + esc(T(k)) + "</span>" +
+      (s.context_reset ? "" : '<button type="button" class="btn sm ghost" data-rc-fresh data-tip="' + esc(T("rc.ctx_fresh_tip")) + '">' + esc(T("rc.ctx_fresh")) + "</button>") + "</div>";
+  }
   // bindChat wires a thread + message box (#rc-thread, #rc-form… inside sec) to one session.
   // o.id: the session (or "" until o.create() makes one on the first send); o.key: draft key;
   // o.pre: the session already fetched; o.turns(s): the turns to show; o.onPaint(s), o.onGone(),
@@ -349,6 +360,12 @@
       if (s) html = (long() ? '<span class="pill sm" tabindex="0" data-tip="' + esc(T("rc.long_tip")) + '">' + esc(T("rc.long")) + "</span>" : "") +
         '<span class="num" tabindex="0" data-tip="' + esc(T("rc.meta_tip", { n: num(s.turns), c: usd(s.cost_usd, 4) })) + '">' + esc(T("rc.meta", { n: num(s.turns) })) + "</span>";
       if (meta._h !== html) { meta.innerHTML = html; meta._h = html; }
+      var ctx = st.gone ? "" : rcCtxHtml(s), cur = $("#rc-ctx", sec);
+      if (form._ctx !== ctx || !!cur !== !!ctx) {
+        if (cur) cur.remove();
+        if (ctx) form.insertAdjacentHTML("beforebegin", ctx);
+        form._ctx = ctx;
+      }
       $("#rc-noweb", sec).hidden = !!(s && s.web_access) || !!(modeSel && modeSel.value === "exec"); // command sessions have network
       if (modeSel) modeSel.disabled = b || !!st.gone;
       if (effSel) effSel.disabled = b || !!st.gone;
@@ -460,6 +477,23 @@
       }).then(function () { st.sending = false; if (document.contains(sec)) sync(); });
     });
     ta.addEventListener("input", function () { fit(); showErr(""); draftSave(key, ta.value); sync(); });
+    // set the overflowing conversation aside; the next message starts a new one
+    sec.addEventListener("click", function (e) {
+      var b = e.target.closest && e.target.closest("[data-rc-fresh]");
+      if (!b || b.disabled || !st.id || busy() || st.gone) return;
+      b.disabled = true; showErr("");
+      api("/api/chat-sessions/" + enc(st.id) + "/fresh-context", { method: "POST" }).then(function (x) {
+        if (!document.contains(sec)) return;
+        st.ses = Object.assign(st.ses || {}, { context_reset: !!(x && x.context_reset) }); st.sig = "";
+        toast(T("rc.ctx_done")); sync(); ta.focus();
+      }).catch(function (e) {
+        if (b.isConnected) b.disabled = false;
+        if (e.auth || !document.contains(sec)) return;
+        if (rcGone404(e)) { lost(); return; }
+        showErr(rcErrText(e));
+        if (e.data && e.data.code === "busy") load();
+      });
+    });
     // changing the level: saved on the session (the next turn uses it); 可执行命令 on a
     // machine without a system sandbox explains itself once first
     if (modeSel) modeSel.addEventListener("change", function () {

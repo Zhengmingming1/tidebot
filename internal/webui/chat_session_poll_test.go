@@ -95,6 +95,7 @@ function Blob(p) { this.size = p[0].length; }
 function T(k) { return k; } function esc(s) { return String(s); } function num(n) { return String(n); } function usd(n) { return String(n); } function enc(s) { return s; }
 function draftLoad() { return null; } function draftSave() {} function draftClear() {} function copyText() { return Promise.resolve(); } function fail() {} function stopRun() { return Promise.resolve(); }
 function errorState(m) { return m; } function rcErrText(e) { return e.message; }
+function rcCtxHtml() { return ""; }
 function rcBusy(st) { return st === "running" || st === "queued"; }
 var renders = 0; function rcTurnHtml(t) { renders++; return '<article class="rc-turn" data-turn="' + t.index + '">' + t.status + t.answer + "</article>"; }
 function rcTurns(s) { return (s.turn_list || []).filter(function (t) { return t.index > 0; }); }
