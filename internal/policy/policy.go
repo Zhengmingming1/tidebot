@@ -143,13 +143,22 @@ func Classify(msg string) (class string, retryable bool) {
 		return "budget", false
 	case strings.Contains(m, "authentication") || hasToken(m, "401") || strings.Contains(m, "api key"):
 		return "authentication_failed", false
-	case strings.Contains(m, "billing"):
-		return "billing_error", false
 	case usageLimit(m):
 		// the subscription / plan usage window is used up ("You've hit your limit ·
-		// resets 5pm"); it resets in hours, so a retry 1 or 5 minutes later only fails
-		// again. Before this class the "…: exit status 1" read as process_exit (retried).
+		// resets 5pm", Kimi Code's "You've reached your 5-hour usage limit"); it resets
+		// in hours, so a retry 1 or 5 minutes later only fails again. Before this class
+		// the "…: exit status 1" read as process_exit, and a third-party "API Error: 429"
+		// as rate_limit (both retried). Checked before "billing": Kimi's monthly window
+		// says "…usage limit for this billing cycle".
 		return "usage_limit", false
+	case strings.Contains(m, "billing"):
+		return "billing_error", false
+	case modelUnavailable(m):
+		// the plan or account cannot use this model (or this context size), or the
+		// model name is wrong: the same on every attempt until the owner changes the
+		// model or the plan. Before this class a "API Error: 403/404" read as
+		// process_exit and was retried twice.
+		return "model_unavailable", false
 	case strings.Contains(m, "invalid_request") || strings.Contains(m, "invalid request"):
 		return "invalid_request", false
 	case strings.Contains(m, "blocked by guard") || hasToken(m, "dangerous"):
@@ -218,10 +227,16 @@ func moneyBudget(m string) bool {
 	return strings.Contains(m, "budget")
 }
 
-// providerBilling: Claude Code's words for a provider account without money left.
+// providerBilling: a provider account without money left. Claude Code's own words,
+// and those of the Anthropic-compatible presets: Kimi Code ("Your credit balance is
+// insufficient", organization Extra Usage), DeepSeek ("402 Insufficient Balance"),
+// Zhipu GLM / Z.ai (1113 "Insufficient balance or no resource package", BigModel's
+// Chinese "余额不足" / "欠费", 1309 expired Coding Plan package).
 func providerBilling(m string) bool {
 	for _, k := range []string{"credit balance is too low", "credit balance too low", "monthly spend limit",
-		"shared budget", "out of extra usage", "requires usage credits"} {
+		"shared budget", "out of extra usage", "requires usage credits",
+		"credit balance is insufficient", "insufficient balance", "extra usage balance has run out",
+		"extra usage limit set for your account", "coding plan package has expired", "余额不足", "欠费"} {
 		if strings.Contains(m, k) {
 			return true
 		}
@@ -239,7 +254,33 @@ func usageLimit(m string) bool {
 		return true
 	}
 	for _, k := range []string{"you've hit your limit", "you've hit your session limit", "you've hit your weekly limit",
-		"you've hit your fast limit", "you've hit your opus limit", "you've hit your sonnet limit"} {
+		"you've hit your fast limit", "you've hit your opus limit", "you've hit your sonnet limit",
+		"weekly/monthly limit exhausted"} { // Zhipu GLM / Z.ai Coding Plan 1310
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	// Kimi Code: "You've reached your 5-hour usage limit", "…your weekly (7-day) usage
+	// limit", "…your monthly usage limit for this billing cycle". Not "You've reached
+	// the Extra Usage limit set … by your organization" (money: providerBilling) nor
+	// "your concurrent request limit" (requests in flight: a later retry can pass).
+	if i := strings.Index(m, "you've reached your "); i >= 0 {
+		rest := m[i:]
+		if end := strings.IndexAny(rest, ".\""); end >= 0 {
+			rest = rest[:end]
+		}
+		return strings.Contains(rest, "usage limit")
+	}
+	return false
+}
+
+// modelUnavailable: the provider will not serve this model to this account. Claude
+// Code's own "There's an issue with the selected model (…)" and Kimi Code's plan
+// errors ("Your current subscription does not have access to k3", "Your current plan
+// supports only k3 up to 256K context", "Not found the model … or Permission denied").
+func modelUnavailable(m string) bool {
+	for _, k := range []string{"issue with the selected model", "subscription does not have access to",
+		"your current plan supports only", "not found the model"} {
 		if strings.Contains(m, k) {
 			return true
 		}

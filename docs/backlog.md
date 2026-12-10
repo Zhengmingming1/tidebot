@@ -10312,3 +10312,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - `agentctl tasks list/show` 的输出也可以带技能名（现在是原样的规格 JSON）。
 - 首页「最近任务」卡片可带「技能已不存在」标记（17:57 那轮的想法，仍未做）。
+
+## 2026-12-10 02:00 Pacific/Honolulu (HST)：Kimi Code / DeepSeek / 智谱 GLM 的额度用完、余额不足、套餐不含该模型不再当成「请求过于频繁」或「进程异常退出」重试（BUG，资源浪费 / 暂停原因误导）
+
+接 12-07 11:56 那轮的后续想法「Kimi Coding Plan 等其它服务商的额度用完说法可收集后补进 `usageLimit`」。
+
+- **问题**：内置预设里的 Anthropic 兼容服务商（Kimi Code、DeepSeek、智谱 GLM / Z.ai）把额度、余额、套餐问题都用 429 / 402 / 403 / 404 返回，Claude Code 报成 `API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"You've reached your 5-hour usage limit…"}}`。`policy.Classify` 只认 Claude 自己的说法，于是：Kimi 5 小时 / 每周额度用完、余额不足、组织 Extra Usage 用完，GLM 每周 / 每月额度用完（1310）、套餐过期（1309）、余额不足（1113，含中文「余额不足」）都按 `rate_limit` 重试；Kimi 套餐不含该模型 / 1M 上下文（403）、模型不存在（404）、DeepSeek `402 Insufficient Balance` 按 `process_exit` 重试。一次定时触发跑 3 次（每次 Claude Code 自己还会对 429 退避重试几分钟），熔断暂停原因写「请求过于频繁」「进程异常退出」，叫人等一会儿再试，其实要等几小时 / 下个月或充值、换模型。另外 Kimi 每月额度原文里有 "billing cycle"，被当成计费问题；DeepSeek 的 JSON 402 因含 `invalid_request_error` 被当成「请求无效」。
+- **改法**（只改分类，不加任何限制）：
+  - `usageLimit` 认 Kimi 的 "You've reached your … usage limit"（5 小时 / 每周 / 每月；同一句里才算，不含 "Extra Usage limit … by your organization" 和 "concurrent request limit"）与 GLM 的 "Weekly/Monthly Limit Exhausted"；挪到 `billing` 子串判断之前。
+  - `providerBilling` 补 Kimi "credit balance is insufficient"、组织 Extra Usage 余额 / 上限，DeepSeek / GLM "insufficient balance"，GLM 套餐过期，BigModel 中文「余额不足」「欠费」。
+  - 新类别 `model_unavailable`（不重试）：Claude Code 自己的 "There's an issue with the selected model"、Kimi "subscription does not have access to" / "your current plan supports only" / "Not found the model"。中英文案（运行页 / 工作流节点 `wfe.run_model_unavailable`、暂停原因 `pz.cls.*`、通知 `notify.cls.*`）带服务商原文，说明换模型或升级套餐。
+  - 运行页说明里的「服务商原文」：一行是 API 错误 JSON 时只取其中的 `message`（`json.Unmarshal` 解码，坏 JSON 退回整行），不再用 76 个字符显示 `API Error: 429 {"type":"error",…` 外壳、把后半句挤出 200 字的截断。`usage_limit` 文案补「每月」。
+  - 真正短暂的照旧重试：Kimi "We're receiving too many requests"、"concurrent request limit"、"engine is currently overloaded"，以及 Anthropic 的 429 / 529。
+- **前后对比**（`TestClassifyProviderQuotaAndPlan`：16 条官方文档原文按 Claude Code 的包装方式 + 1 条 Kimi 原生格式 + 1 条 Claude Code 模型错误；`TestScheduledProviderQuotaNotRetried`：mock Claude 跑定时任务）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 分类正确且不重试 | 1 / 16（只有 GLM 1308） | 16 / 16 |
+| 一次定时触发启动 Claude Code（4 种：Kimi 5 小时额度、Kimi 余额不足、Kimi 403 套餐不含模型、DeepSeek 402） | 各 3 次 | 各 1 次 |
+| 运行页「服务商原文」里的外壳 | 76 字（`API Error: 429 {"type":…`） | 0 |
+| 短暂限流（3 条 Kimi + Anthropic 529） | 重试 | 照旧重试 |
+
+- **参考**：Kimi Code 文档 Error Reference（kimi.com/code/docs/en/kimi-code/error-reference，原文与「重试无用 / 稍后重试」的分组）、Z.ai 文档 Errors Overview（docs.z.ai/api-reference/api-code：1113 / 1308 / 1309 / 1310）、DeepSeek API 文档 Error Codes（402 Insufficient Balance）。只用了文档里的报错原文做匹配，没有抄代码。
+- **测试**：`internal/policy/classify_provider_test.go`（上表 16 + 2 条不重试，6 条照旧重试：Kimi 3 条短暂限流、529、含 "you've reached your goal" 与 "balance sheet" 的普通退出）；`internal/app/provider_quota_retry_test.go`（改前 4 种各 3 次运行，改后 1 次、熔断计 1 次）；`internal/webui/errinfo_test.go`（`run_model_unavailable` 在类别清单里、文案有 `{detail}`；JSON 的 `message` 取出并解码 `\u0022`，坏 JSON 退回整行；`usage_limit` 中文文案）。`go test ./...`、`go vet`（`internal/policy`、`internal/webui` 另跑 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **不是界面布局改动**：只是运行页 / 暂停提示条 / 通知里的说明文字换成对的类别，没有截图。
+
+**心得**：用状态码判断是否重试，对第三方服务商不可靠：Kimi 和智谱把「额度几小时后才恢复」「没钱了」「套餐不含这个模型」都塞进 429 / 403，官方文档自己也说要看原文而不是状态码。测试用的 mock Claude 把 `TIDEBOT_MOCK_FAIL_MSG` 原样拼进 JSON，带引号的报错会让 mock 输出坏 JSON（结果按「进程退出」重试），端到端测试只能用不带引号的原文，带 JSON 的形式放在分类单元测试里。
+
+**后续想法**：
+- 阿里云百炼 Coding Plan、MiniMax 的额度用完原文还没收集，可同样补进来。
+- `usage_limit` 熔断后仍要手动恢复；Kimi / GLM 原文里带重置时间（GLM 有具体时刻），可考虑到点自动恢复（仍是「先观察」）。
+- Kimi 400 "The request was rejected because it was considered high risk"（安全策略拦截）现在仍按进程退出重试，可单独归类。
+- mock Claude 可改用 `jq -n --arg` 之类正确转义失败原文，端到端测试就能覆盖 JSON 形式。

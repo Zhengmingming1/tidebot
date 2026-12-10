@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -216,6 +217,7 @@ var classifiedRunCodes = []string{
 	"run_context_too_large",
 	"run_danger_blocked",
 	"run_invalid_request",
+	"run_model_unavailable",
 	"run_network",
 	"run_overloaded",
 	"run_process_exit",
@@ -235,9 +237,10 @@ func explainClassified(msg string) *errInfo {
 	for _, known := range classifiedRunCodes {
 		if known == code {
 			info := &errInfo{Code: code}
-			if class == "usage_limit" || class == "prompt_too_long" {
-				// keep the provider's own line: it says when the limit resets, or how
-				// many tokens the conversation had against the maximum
+			if class == "usage_limit" || class == "prompt_too_long" || class == "model_unavailable" {
+				// keep the provider's own line: it says when the limit resets, how
+				// many tokens the conversation had against the maximum, or which
+				// model / context size the plan lacks
 				d := providerLine(msg)
 				if t := tokenCount.FindString(msg); class == "prompt_too_long" && t != "" {
 					d = t // the useful part of a long API error JSON
@@ -258,11 +261,23 @@ var exitSuffix = regexp.MustCompile(`(?::\s*)?exit status -?\d+$`)
 // tokenCount is the Anthropic API's "prompt is too long: N tokens > M maximum".
 var tokenCount = regexp.MustCompile(`(?i)prompt is too long: \d+ tokens > \d+ maximum`)
 
+// apiMessage is the "message" field of an API error JSON that Claude Code prints after
+// "API Error: 429 " ({"type":"error","error":{"type":"…","message":"…"}}).
+var apiMessage = regexp.MustCompile(`"message"\s*:\s*("(?:[^"\\]|\\.)*")`)
+
 // providerLine is the first line of msg without tidebot's ": exit status N" tail,
-// at most 200 characters.
+// at most 200 characters. When the line is an API error JSON, only its message: the
+// rest ("API Error: 429 {"type":"error",…", 76 characters for Kimi) says nothing
+// and pushed the end of the provider's words (the upgrade link) past the cut.
 func providerLine(msg string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(msg), "\n")
 	line = strings.TrimSpace(exitSuffix.ReplaceAllString(strings.TrimSpace(line), ""))
+	if m := apiMessage.FindStringSubmatch(line); m != nil {
+		var s string
+		if json.Unmarshal([]byte(m[1]), &s) == nil && strings.TrimSpace(s) != "" {
+			line = strings.TrimSpace(s)
+		}
+	}
 	if r := []rune(line); len(r) > 200 {
 		line = string(r[:200]) + "…"
 	}

@@ -48,6 +48,7 @@ func TestErrInfoCatalogTranslated(t *testing.T) {
 	}
 	codes["run_usage_limit"]["detail"] = true // explainClassified keeps the provider's line
 	codes["run_prompt_too_long"]["detail"] = true
+	codes["run_model_unavailable"]["detail"] = true
 	ph := regexp.MustCompile(`\{(\w+)\}`)
 	for _, lang := range []string{"zh-CN", "en"} {
 		raw, err := os.ReadFile("static/i18n/" + lang + ".json")
@@ -266,6 +267,7 @@ func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 		"task run x: task timeout (5 min)": "time_limit",
 		"usage limit reached":              "usage_limit",
 		"prompt is too long":               "prompt_too_long",
+		"not found the model x":            "model_unavailable",
 		"authentication_failed":            "authentication_failed",
 		"401 unauthorized":                 "authentication_failed",
 		"invalid api key":                  "authentication_failed",
@@ -444,7 +446,7 @@ var bad = [];
 function eq(got, want) { if (got !== want) bad.push(JSON.stringify(got) + " != " + JSON.stringify(want)); }
 eq(errInfoText({ code: "run_context_too_large" }, "skill instructions exceed the 256 KiB context budget"), "技能说明太长，超出上下文上限（没有截断）。请精简 SKILL.md 或拆分技能；旧版 Claude Code 的上限更小，可先升级。");
 eq(errInfoText({ code: "run_prompt_too_long", params: { detail: "Prompt is too long" } }, "x"), "这次运行的对话超出了模型的上下文上限（自动压缩也没能解决），不会自动重试：从同样的提示词重跑通常还会超出。可让技能分步处理、少读大文件或大段输出，或改用上下文更大的模型。服务商原文：Prompt is too long");
-eq(errInfoText({ code: "run_usage_limit", params: { detail: "You've hit your limit · resets 5pm" } }, "x"), "服务商的用量额度（订阅时段或每周额度）已用完，不会自动重试；额度重置后再运行。服务商原文：You've hit your limit · resets 5pm");
+eq(errInfoText({ code: "run_usage_limit", params: { detail: "You've hit your limit · resets 5pm" } }, "x"), "服务商的用量额度（订阅时段、每周或每月额度）已用完，不会自动重试；额度重置后再运行。服务商原文：You've hit your limit · resets 5pm");
 eq(errInfoText({ code: "run_time_limit" }, "workflow run wfr_1: task timeout (30 min)"), "运行到了你设定的最长时长，已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。");
 eq(errInfoText({ code: "wf_not_started" }, "workflow stopped before this node started"), "工作流停止时这个步骤还没开始。");
 eq(errInfoText({ code: "wf_node_count", params: { max: "32" } }, "x"), "工作流需要 1–32 个步骤。");
@@ -609,5 +611,28 @@ func TestErrInfoPromptTooLongDetail(t *testing.T) {
 		if info == nil || info.Code != "run_prompt_too_long" || info.Params["detail"] != want {
 			t.Errorf("explainError(%q) = %+v, want run_prompt_too_long detail %q", msg, info, want)
 		}
+	}
+}
+
+// Third-party quota and plan errors come as "API Error: 429 {JSON}"; the detail is the
+// JSON's message, so the reset time / missing model is not lost behind the wrapper.
+func TestErrInfoProviderJSONDetail(t *testing.T) {
+	kimi := `API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota"}}: exit status 1`
+	for msg, want := range map[string][2]string{
+		kimi: {"run_usage_limit", "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscript…"},
+		`API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-10 15:00:00"}}`:                   {"run_usage_limit", "Usage limit reached for 5 hour. Your limit will reset at 2026-12-10 15:00:00"},
+		`API Error: 403 {"type":"error","error":{"type":"permission_error","message":"Your current subscription does not have access to k3.1-pro. \u0022Upgrade\u0022"}}: exit status 1`: {"run_model_unavailable", `Your current subscription does not have access to k3.1-pro. "Upgrade"`},
+		"There's an issue with the selected model (claude-x). Run /model to pick a different model.: exit status 1":                                                                      {"run_model_unavailable", "There's an issue with the selected model (claude-x). Run /model to pick a different model."},
+		// broken JSON: the line as before
+		`API Error: 429 {"message":"you've reached your monthly usage limit\x"}`: {"run_usage_limit", `API Error: 429 {"message":"you've reached your monthly usage limit\x"}`},
+	} {
+		info := explainError(msg)
+		if info == nil || info.Code != want[0] || info.Params["detail"] != want[1] {
+			t.Errorf("explainError(%.60q) = %+v, want %s detail %q", msg, info, want[0], want[1])
+		}
+	}
+	// before: 76 of the 200 characters were the wrapper (API Error: 429 {"type":…)
+	if d := explainError(kimi).Params["detail"]; strings.Contains(d, "API Error") || strings.Contains(d, "rate_limit_error") || !strings.Contains(d, "will reset") {
+		t.Errorf("detail %q", d)
 	}
 }
