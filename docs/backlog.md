@@ -10375,3 +10375,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 智谱 1301 的 `contentFilter.role` 能区分是输入还是模型输出触发，可在说明里点明（输出触发时换说法未必有用）。
 - 阿里云百炼、MiniMax 的内容审查原文（如 `data_inspection_failed`）还没收集。
 - 演示截图脚本的主题切换：`mode: system` 下要配合 `color_scheme` 才能看到午夜深色；可写进截图脚本模板。
+
+## 2026-12-11 03:57 Pacific/Honolulu (HST)：卸载插件时一并删除 AI 生成 / 迭代对话；同 id 的新插件不再显示旧对话；保留数据卸载不再留下版本文件夹（BUG，数据残留 / 缺少清理）
+
+前几轮都在失败分类上，这轮换到清理。按表查「谁在删」：`plugin_ai_messages`（AI 生成插件时写下的需求和摘要）在整个代码里只有 INSERT 和 SELECT，没有 DELETE，也没有外键。
+
+- **问题**：
+  - 卸载插件（WebUI 的卸载总是不保留数据）删了版本、kv、文件夹，却留下 AI 对话行。之后再装同 id 的插件（再让 AI 生成同一个想法、从目录或压缩包安装），「AI 迭代」抽屉的对话区就列出上一个插件的需求原文，版本号为空（版本行已删，LEFT JOIN 落空）。卸载后用户写的需求原文也一直留在库里。
+  - `Uninstall(keepData=true)`（RPC 可传 `keep_data`）删了版本行，却把 `<plugins>/<id>/<hash16>` 版本文件夹全留在磁盘上，再无任何入口能回收。
+- **改法**（不加任何限制）：
+  - `plugin.Store.Uninstall` 删除该插件的 `plugin_ai_messages`；`keepData` 时只留 `data/`，其余（版本文件夹）删掉。
+  - `plugins.ai.messages` 改为 JOIN 本插件现存的版本，旧对话即使还在库里也不再显示。
+  - `rowprune` 新增 `plugin_ai_messages_orphan`：插件行已不存在、超过 1 天的对话行在每 6 小时清理 / 设置 › 数据里删除（旧版本留下的行），预览计数同步。插件行在写对话之前就已存在，1 天宽限不会和正在进行的安装冲突。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 卸载后库里该插件的 AI 对话行（`TestPluginUninstallDropsAIConversation`） | 2 / 2 留下 | 0 |
+| 同 id 新插件的「AI 迭代」对话区 | 列出旧插件 2 条（无版本号） | 0 条 |
+| 指向已不存在版本的对话行（`TestPluginAIOrphanMessagesPruned`） | 显示 | 不显示 |
+| 旧版本留下的孤儿行（超过 1 天） | 永久 | 下一次清理删除 |
+| `keepData` 卸载后的版本文件夹（`TestUninstallKeepDataDropsVersionFolders`） | 2 / 2 留下 | 0，`data/` 保留 |
+
+- **测试**：`internal/app/plugin_ai_messages_cleanup_test.go`、`internal/plugin/uninstall_cleanup_test.go`（改前 3 条均失败）。`go test ./...`、`go vet`（`internal/app`、`internal/plugin` 另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是性能改动，不是界面改动**（抽屉只是少显示了不该显示的行）。
+
+**心得**：按「每张表有没有 DELETE」扫一遍比按功能找更快发现残留；没有外键的子表（`plugin_ai_messages`、`plugin_kv`）在父行删除时最容易漏。
+
+**后续想法**：
+- 其余只有 INSERT 没有 DELETE 的表还有 `capability_events`（每个扩展只读最新 200 条）、`pending_confirmations`、`amendment_messages`、`canary_runs`、`run_flags`，待逐个确认是否随父行删除或需要保留期。
+- 待审阅（从未批准）的插件版本被放弃时，版本文件夹是否回收，待查。

@@ -613,7 +613,7 @@ func (a *App) pluginAIRPC() map[string]rpcFunc {
 			if err := needID(p.ID); err != nil {
 				return nil, err
 			}
-			rows, err := a.DB.QueryContext(ctx, `SELECT m.role, m.body, m.version_id, m.created_at, COALESCE(v.version,'') FROM plugin_ai_messages m LEFT JOIN plugin_versions v ON v.id=m.version_id WHERE m.plugin_id=? ORDER BY m.created_at, m.role DESC`, p.ID)
+			rows, err := a.DB.QueryContext(ctx, `SELECT m.role, m.body, m.version_id, m.created_at, COALESCE(v.version,'') FROM plugin_ai_messages m JOIN plugin_versions v ON v.id=m.version_id AND v.plugin_id=m.plugin_id WHERE m.plugin_id=? ORDER BY m.created_at, m.role DESC`, p.ID)
 			if err != nil {
 				return nil, err
 			}

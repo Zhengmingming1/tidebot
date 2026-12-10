@@ -60,6 +60,17 @@ var rowRules = []rowRule{
 		match: `SELECT p.id FROM capability_proposals p
 			WHERE p.status<>'applying' AND p.created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id=p.session_id)`},
+	// AI build / iterate conversation of plugins uninstalled before Uninstall
+	// removed it (or by an older build): unreachable, and it would resurface on
+	// a plugin that reuses the id. The plugin row exists before any message is
+	// written, so a day of grace never races an install in progress.
+	{name: "plugin_ai_messages_orphan", table: "plugin_ai_messages", keep: 24 * time.Hour,
+		query: `DELETE FROM plugin_ai_messages WHERE id IN (
+			SELECT m.id FROM plugin_ai_messages m
+			WHERE m.created_at < ? AND NOT EXISTS (SELECT 1 FROM plugins p WHERE p.id=m.plugin_id)
+			LIMIT ?)`,
+		match: `SELECT m.id FROM plugin_ai_messages m
+			WHERE m.created_at < ? AND NOT EXISTS (SELECT 1 FROM plugins p WHERE p.id=m.plugin_id)`},
 	{name: "capability_proposals", table: "capability_proposals", keep: 30 * 24 * time.Hour,
 		query: `DELETE FROM capability_proposals WHERE id IN (SELECT id FROM capability_proposals WHERE status<>'applying' AND created_at < ? LIMIT ?)`,
 		match: `SELECT id FROM capability_proposals WHERE status<>'applying' AND created_at < ?`},

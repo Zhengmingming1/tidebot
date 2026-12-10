@@ -465,8 +465,8 @@ func (s *Store) ResolveEnv(pluginID string, env map[string]string) map[string]st
 	return out
 }
 
-// Uninstall removes triggers, secrets, kv and (unless keepData) files; dependents are handled
-// by OnUninstall. Version rows are kept for the audit trail but the plugin is detached.
+// Uninstall removes triggers, secrets, the AI conversation, version rows and folders, and
+// (unless keepData) kv and the data folder; dependents are handled by OnUninstall.
 func (s *Store) Uninstall(ctx context.Context, pluginID string, keepData bool) error {
 	in, err := s.Get(ctx, pluginID)
 	if err != nil {
@@ -488,10 +488,26 @@ func (s *Store) Uninstall(ctx context.Context, pluginID string, keepData bool) e
 			}
 		}
 	}
+	root := filepath.Join(s.Root, pluginID)
 	if !keepData {
 		_, _ = s.DB.ExecContext(ctx, `DELETE FROM plugin_kv WHERE plugin_id=?`, pluginID)
-		_ = os.RemoveAll(filepath.Join(s.Root, pluginID))
+		_ = os.RemoveAll(root)
+	} else {
+		// Keep only the plugin's own data folder. The version folders
+		// (<root>/<hash16>) belong to version rows deleted below: nothing could
+		// reach or reclaim them afterwards.
+		if ents, err := os.ReadDir(root); err == nil {
+			for _, e := range ents {
+				if e.Name() != "data" {
+					_ = os.RemoveAll(filepath.Join(root, e.Name()))
+				}
+			}
+		}
 	}
+	// The AI build / iterate conversation is about the versions deleted below. Left
+	// behind, it reappeared in the "AI 迭代" drawer of the next plugin that reused
+	// this id (a fresh AI build of the same idea, a catalog or zip install).
+	_, _ = s.DB.ExecContext(ctx, `DELETE FROM plugin_ai_messages WHERE plugin_id=?`, pluginID)
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM plugin_versions WHERE plugin_id=?`, pluginID)
 	_, err = s.DB.ExecContext(ctx, `DELETE FROM plugins WHERE id=?`, pluginID)
 	if err == nil {
