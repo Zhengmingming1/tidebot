@@ -10288,3 +10288,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 任务详情「技能」一行在 `skill_name` 为空时（接口 / 命令行建的任务）显示为空，可在读取时按 id 补名字。
 - 首页「最近任务」卡片也可带同一个标记。
+
+## 2026-12-09 21:54 Pacific/Honolulu (HST)：命令行 / 接口建的任务，任务页「技能」一行不再空白，任务列表技能筛选不再多一个空白选项（BUG，信息缺失 / 筛选不可用）
+
+接 17:57 那轮的后续想法「任务详情『技能』一行在 `skill_name` 为空时显示为空」。
+
+- **问题**：`agentctl tasks create --skill <id>`、IPC、`POST /api/tasks` 只带 `skill_id` 时，任务规格里的绑定只有 id 没有 `skill_name`（网页表单的绑定编辑器会带名字，所以平时看不到）。`toTaskDTO` 直接把 `skill_name` 抄进 `skills`，于是：任务页概览「技能」一行是空的；任务列表的技能筛选下拉多出一个空白选项，选它等于「全部技能」，这些任务永远筛不出来；创建 / 保存接口的应答同样是空名字。技能库里的名字不会改（没有改名入口），所以按 id 读当前名字就是对的。
+- **改法**：新增 `nameTaskSkills`（`internal/webui/task_skill_names.go`）：对 `skills` 里为空的项按绑定的 id 从技能库读名字（一次请求内缓存，列表里多个任务共用一个技能只查一次）；技能已删又没存名字时显示 id，与 `skill_missing` 的兜底一致；存了名字的照旧。任务列表、任务详情（也嵌在运行页里）、创建 / 保存 / 从会话存为任务 / 技能组合升级这 6 处应答都经过它。不改存下的规格，不加任何限制。
+- **前后对比**（box 上无头启动 agentd + WebUI，`agentctl` 导入 2 个技能、用 `--skill` 建 2 个任务；改前用 HEAD 的 agentd 跑同一份数据的副本）：
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| 任务页「技能」 | 空白 | `daily-report` |
+| 任务列表技能筛选的选项 | `全部技能`、``（空白） | `全部技能`、`daily-report`、`repo-summary` |
+| `POST/PUT /api/tasks` 应答 `skills` | `[""]` | `["notes"]` |
+
+- **测试**：`internal/webui/task_skill_names_test.go`（只带 id 的、存了名字的、主 + 辅混合的、技能已删的、无技能的、经 `POST /api/tasks` 只带 `skill_id` 的 6 种；核对列表、单个 GET、创建应答、`PUT` 保存应答）。改前 10 处断言失败。`go test ./...`、`go vet ./internal/webui`（另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **截图**（Playwright + 系统 Chrome，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-shots/2026-12-09-task-skill-names-{before,after}-task-graphite-{zh-CN,en}-1024x655.png`、`…-{before,after}-list-graphite-zh-CN-…`、`…-after-task-tide-zh-CN-…`、`…-after-task-midnight-dark-zh-CN-…`（不进仓库）。
+- **不是性能改动**：只有名字为空的绑定多一条按主键的查询（每个技能每次请求最多一次）。
+
+**心得**：同一份数据有「表单写入」和「脚本写入」两条路，表单会顺手补齐展示用的冗余字段，脚本不会；展示层不能假设冗余字段一定在，读的时候按 id 兜底最稳，也顺带修好了旧数据。
+
+**后续想法**：
+- `agentctl tasks list/show` 的输出也可以带技能名（现在是原样的规格 JSON）。
+- 首页「最近任务」卡片可带「技能已不存在」标记（17:57 那轮的想法，仍未做）。

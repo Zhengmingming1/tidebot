@@ -39,11 +39,13 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []taskDTO{}
 	seen, steps := map[string]bool{}, map[string][]string{} // skills and workflow versions tasks share
+	names := map[string]string{}
 	for _, v := range list {
 		if v.Task.Status == "archived" {
 			continue
 		}
 		d := toTaskDTO(v)
+		s.nameTaskSkills(r.Context(), &d, v.Spec, names)
 		d.SkillMissing = s.taskSkillMissing(r.Context(), d, v.Spec, seen, steps)
 		out = append(out, d)
 	}
@@ -410,6 +412,7 @@ func (s *Server) taskDetail(ctx context.Context, id string) (taskDTO, error) {
 		return taskDTO{}, err
 	}
 	d := toTaskDTO(v)
+	s.nameTaskSkills(ctx, &d, v.Spec, nil)
 	d.SkillMissing = s.taskSkillMissing(ctx, d, v.Spec, nil, nil)
 	home, _ := os.UserHomeDir()
 	// the workflow version is read once for the problem and the folder

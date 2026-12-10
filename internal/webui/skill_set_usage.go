@@ -181,7 +181,7 @@ func (s *Server) handleSkillSetUsageApply(w http.ResponseWriter, r *http.Request
 			s.usageError(w, err)
 			return
 		}
-		writeJSON(w, 200, toTaskDTO(saved))
+		writeJSON(w, 200, s.taskDTOFor(ctx, saved))
 	case "workflow_node":
 		if s.deps.Workflows == nil {
 			writeErr(w, 503, "workflow service unavailable")

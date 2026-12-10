@@ -430,7 +430,7 @@ func (s *Server) createTaskLocked(w http.ResponseWriter, r *http.Request) {
 	}
 	v, _ := s.deps.Tasks.Get(ctx, tv.Task.ID)
 	complete = true
-	writeJSON(w, 201, toTaskDTO(v))
+	writeJSON(w, 201, s.taskDTOFor(ctx, v))
 }
 
 func (s *Server) updateTask(w http.ResponseWriter, r *http.Request, id string) {
@@ -488,7 +488,7 @@ func (s *Server) updateTaskLocked(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	v, _ := s.deps.Tasks.Get(ctx, id)
-	writeJSON(w, 200, toTaskDTO(v))
+	writeJSON(w, 200, s.taskDTOFor(ctx, v))
 }
 
 // taskFormOf returns the editable view of a task (for the edit dialog).
@@ -696,7 +696,7 @@ func (s *Server) duplicateTask(w http.ResponseWriter, r *http.Request, id string
 		}
 	}
 	v, _ := s.deps.Tasks.Get(ctx, tv.Task.ID)
-	writeJSON(w, 201, toTaskDTO(v))
+	writeJSON(w, 201, s.taskDTOFor(ctx, v))
 }
 
 func (s *Server) copyTaskSettings(ctx context.Context, from, to string) error {
