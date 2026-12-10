@@ -214,6 +214,7 @@ var classifiedRunCodes = []string{
 	"run_authentication_failed",
 	"run_billing_error",
 	"run_budget",
+	"run_content_filter",
 	"run_context_too_large",
 	"run_danger_blocked",
 	"run_invalid_request",
@@ -237,10 +238,12 @@ func explainClassified(msg string) *errInfo {
 	for _, known := range classifiedRunCodes {
 		if known == code {
 			info := &errInfo{Code: code}
-			if class == "usage_limit" || class == "prompt_too_long" || class == "model_unavailable" {
+			if class == "usage_limit" || class == "prompt_too_long" || class == "model_unavailable" ||
+				class == "content_filter" {
 				// keep the provider's own line: it says when the limit resets, how
-				// many tokens the conversation had against the maximum, or which
-				// model / context size the plan lacks
+				// many tokens the conversation had against the maximum, which model /
+				// context size the plan lacks, or which safety check refused (and its
+				// Request ID)
 				d := providerLine(msg)
 				if t := tokenCount.FindString(msg); class == "prompt_too_long" && t != "" {
 					d = t // the useful part of a long API error JSON

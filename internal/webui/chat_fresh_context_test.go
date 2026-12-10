@@ -58,7 +58,7 @@ func TestChatFreshContextAPI(t *testing.T) {
 }
 
 // The bar above the message box: only for a last turn that failed with
-// run_prompt_too_long, with the button until the context was set aside.
+// run_prompt_too_long or run_content_filter, with the button until the context was set aside.
 func TestChatFreshContextUI(t *testing.T) {
 	b, err := os.ReadFile("src/run-chat.js")
 	if err != nil {
@@ -78,7 +78,7 @@ func TestChatFreshContextUI(t *testing.T) {
 	if !strings.Contains(cssSource(t), "#rc-ctx { min-height: 46px; }") {
 		t.Error("styles.css lacks the bar's min-height")
 	}
-	keys := []string{"rc.ctx_full", "rc.ctx_full_tip", "rc.ctx_fresh", "rc.ctx_fresh_tip", "rc.ctx_reset", "rc.ctx_reset_tip", "rc.ctx_done"}
+	keys := []string{"rc.ctx_full", "rc.ctx_full_tip", "rc.ctx_filter", "rc.ctx_filter_tip", "rc.ctx_fresh", "rc.ctx_fresh_tip", "rc.ctx_reset", "rc.ctx_reset_tip", "rc.ctx_done"}
 	for _, f := range []string{"static/i18n/zh-CN.json", "static/i18n/en.json"} {
 		var d map[string]string
 		raw, _ := os.ReadFile(f)
@@ -107,7 +107,12 @@ var h = rcCtxHtml(ses({ index: 2, status: "failed", error_info: full }));
 ok(h.indexOf('id="rc-ctx"') > 0 && h.indexOf("data-rc-fresh") > 0 && h.indexOf(">rc.ctx_full<") > 0 && h.indexOf('data-tip="rc.ctx_full_tip"') > 0, "full: bar with button " + h);
 var r = rcCtxHtml(ses({ index: 2, status: "failed", error_info: full }, { context_reset: true }));
 ok(r.indexOf(">rc.ctx_reset<") > 0 && r.indexOf("data-rc-fresh") < 0, "reset: note without button " + r);
+var flt = rcCtxHtml(ses({ index: 2, status: "failed", error_info: { code: "run_content_filter" } }));
+ok(flt.indexOf("data-rc-fresh") > 0 && flt.indexOf(">rc.ctx_filter<") > 0 && flt.indexOf('data-tip="rc.ctx_filter_tip"') > 0, "content filter: bar with button " + flt);
+var fr = rcCtxHtml(ses({ index: 2, status: "failed", error_info: { code: "run_content_filter" } }, { context_reset: true }));
+ok(fr.indexOf(">rc.ctx_reset<") > 0 && fr.indexOf("data-rc-fresh") < 0, "content filter reset: note without button " + fr);
 ok(rcCtxHtml(ses({ index: 2, status: "failed", error_info: { code: "run_network" } })) === "", "other failure: none");
+ok(rcCtxHtml(ses({ index: 2, status: "failed", error_info: { code: "hasOwnProperty" } })) === "", "prototype name: none");
 ok(rcCtxHtml(ses({ index: 2, status: "succeeded" })) === "", "succeeded: none");
 ok(rcCtxHtml(ses({ index: 2, status: "failed", error_info: full }, { status: "running" })) === "", "running: none");
 ok(rcCtxHtml(ses(null)) === "", "only the origin run: none");

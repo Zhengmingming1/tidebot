@@ -49,6 +49,7 @@ func TestErrInfoCatalogTranslated(t *testing.T) {
 	codes["run_usage_limit"]["detail"] = true // explainClassified keeps the provider's line
 	codes["run_prompt_too_long"]["detail"] = true
 	codes["run_model_unavailable"]["detail"] = true
+	codes["run_content_filter"]["detail"] = true
 	ph := regexp.MustCompile(`\{(\w+)\}`)
 	for _, lang := range []string{"zh-CN", "en"} {
 		raw, err := os.ReadFile("static/i18n/" + lang + ".json")
@@ -247,6 +248,7 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"You've hit your limit · resets 5pm (Asia/Shanghai): exit status 1", "run_usage_limit"},
 		{"Credit balance is too low: exit status 1", "run_billing_error"},
 		{"Prompt is too long: exit status 1", "run_prompt_too_long"},
+		{"API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy (https://www.anthropic.com/legal/aup).: exit status 1", "run_content_filter"},
 		{"workflow run wfr_1: task timeout (30 min)", "run_time_limit"},
 		{"claude: exit status 1", "run_process_exit"},
 		{"stopped: by user", "run_stopped"},
@@ -268,6 +270,7 @@ func TestClassifiedRunCodesCoverPolicy(t *testing.T) {
 		"usage limit reached":              "usage_limit",
 		"prompt is too long":               "prompt_too_long",
 		"not found the model x":            "model_unavailable",
+		"content exists risk":              "content_filter",
 		"authentication_failed":            "authentication_failed",
 		"401 unauthorized":                 "authentication_failed",
 		"invalid api key":                  "authentication_failed",
@@ -634,5 +637,20 @@ func TestErrInfoProviderJSONDetail(t *testing.T) {
 	// before: 76 of the 200 characters were the wrapper (API Error: 429 {"type":…)
 	if d := explainError(kimi).Params["detail"]; strings.Contains(d, "API Error") || strings.Contains(d, "rate_limit_error") || !strings.Contains(d, "will reset") {
 		t.Errorf("detail %q", d)
+	}
+}
+
+// A content safety refusal names the class and keeps the provider's words (for GLM
+// the JSON's message), so the run page says what refused it, not "process exited".
+func TestErrInfoContentFilterDetail(t *testing.T) {
+	for msg, want := range map[string]string{
+		`API Error: 400 {"type":"error","error":{"type":"content_filter","message":"The request was rejected because it was considered high risk"}}: exit status 1`:          "The request was rejected because it was considered high risk",
+		`API Error: 400 {"contentFilter":[{"level":1,"role":"user"}],"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语，感谢您的配合。"}}: exit status 1`: "系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语，感谢您的配合。",
+		"API Error: Opus 4.8 has safety measures that flagged this message for a cybersecurity topic.\nRequest ID: req_1: exit status 1":                                     "API Error: Opus 4.8 has safety measures that flagged this message for a cybersecurity topic.",
+	} {
+		info := explainError(msg)
+		if info == nil || info.Code != "run_content_filter" || info.Params["detail"] != want {
+			t.Errorf("explainError(%.60q) = %+v, want run_content_filter detail %q", msg, info, want)
+		}
 	}
 }

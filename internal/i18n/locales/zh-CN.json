@@ -90,6 +90,7 @@
   "notify.cls.time_limit": "超出设定的最长运行时长",
   "notify.cls.usage_limit": "服务商用量已达上限",
   "notify.cls.model_unavailable": "当前账户或套餐用不了这个模型",
+  "notify.cls.content_filter": "被服务商的内容安全审查拒绝",
   "notify.cls.unknown": "其他错误",
   "notify.skill_paused": "技能已不存在，已暂停：%s",
   "notify.skill_paused_body": "这个任务使用的技能（或固定的版本）已不存在，定时运行没有开始。改用别的技能或重新安装扩展后再恢复。",

@@ -159,6 +159,13 @@ func Classify(msg string) (class string, retryable bool) {
 		// model or the plan. Before this class a "API Error: 403/404" read as
 		// process_exit and was retried twice.
 		return "model_unavailable", false
+	case contentFilter(m):
+		// the provider's safety review refused the request (Claude Code's Usage Policy /
+		// cyber safeguard refusal, Kimi's content_filter, DeepSeek's "Content Exists
+		// Risk", Zhipu GLM 1301): the same prompt and skill trip it again, and Claude
+		// Code checks the whole conversation. Before this class a "…: exit status 1"
+		// read as process_exit and was run twice more; DeepSeek's read as invalid_request.
+		return "content_filter", false
 	case strings.Contains(m, "invalid_request") || strings.Contains(m, "invalid request"):
 		return "invalid_request", false
 	case strings.Contains(m, "blocked by guard") || hasToken(m, "dangerous"):
@@ -281,6 +288,23 @@ func usageLimit(m string) bool {
 func modelUnavailable(m string) bool {
 	for _, k := range []string{"issue with the selected model", "subscription does not have access to",
 		"your current plan supports only", "not found the model"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// contentFilter: a provider's content safety review refused the input or the output.
+// Claude Code ("…appears to violate our Usage Policy", "…has safety measures that
+// flagged this message for a cybersecurity topic", older "…safeguards flagged this
+// message…"), Kimi ("The request was rejected because it was considered high risk",
+// type content_filter), DeepSeek ("Content Exists Risk"), Zhipu GLM / Z.ai (1301 and
+// its Chinese text, or a stream ending with finish_reason "sensitive").
+func contentFilter(m string) bool {
+	for _, k := range []string{"appears to violate our usage policy", "flagged this message for a cybersecurity topic",
+		"safeguards flagged this message", "rejected because it was considered high risk",
+		`"content_filter"`, "content exists risk", "可能包含不安全或敏感内容", `"finish_reason":"sensitive"`} {
 		if strings.Contains(m, k) {
 			return true
 		}

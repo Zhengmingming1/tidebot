@@ -7843,11 +7843,12 @@ if(a){a.hidden=true;a.href="#/chat";}
 if(!form||$("#rc-reset",sec))return;
 form.insertAdjacentHTML("beforebegin",'<div class="cs-gone" id="rc-reset" role="status">'+ic("info","sm")+'<span class="ell" data-tip="'+esc(T("rc.reset_tip"))+'">'+esc(T("rc.reset"))+"</span></div>");
 }
+var rcCtxCodes={run_prompt_too_long:"rc.ctx_full",run_content_filter:"rc.ctx_filter"};
 function rcCtxHtml(s){
 if(!s||s.status==="running")return "";
-var ts=s.turn_list||[],t=ts[ts.length-1];
-if(!t||!(t.index>0)||t.status!=="failed"||!t.error_info||t.error_info.code!=="run_prompt_too_long")return "";
-var k=s.context_reset?"rc.ctx_reset":"rc.ctx_full";
+var ts=s.turn_list||[],t=ts[ts.length-1],code=t&&t.error_info&&t.error_info.code;
+if(!t||!(t.index>0)||t.status!=="failed"||!rcCtxCodes.hasOwnProperty(code))return "";
+var k=s.context_reset?"rc.ctx_reset":rcCtxCodes[code];
 return '<div class="cs-gone" id="rc-ctx" role="status">'+ic("info","sm")+'<span class="ell" data-tip="'+esc(T(k+"_tip"))+'">'+esc(T(k))+"</span>"+
 (s.context_reset?"":'<button type="button" class="btn sm ghost" data-rc-fresh data-tip="'+esc(T("rc.ctx_fresh_tip"))+'">'+esc(T("rc.ctx_fresh"))+"</button>")+"</div>";
 }

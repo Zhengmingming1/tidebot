@@ -90,6 +90,7 @@
   "notify.cls.time_limit": "reached the max run time you set",
   "notify.cls.usage_limit": "provider usage limit reached",
   "notify.cls.model_unavailable": "this account or plan can't use the model",
+  "notify.cls.content_filter": "refused by the provider's content safety check",
   "notify.cls.unknown": "other error",
   "notify.skill_paused": "Skill missing, paused: %s",
   "notify.skill_paused_body": "The skill this task uses (or its pinned version) no longer exists, so the scheduled run did not start. Pick another skill or reinstall the extension, then resume.",

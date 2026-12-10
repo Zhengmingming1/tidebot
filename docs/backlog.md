@@ -10344,3 +10344,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `usage_limit` 熔断后仍要手动恢复；Kimi / GLM 原文里带重置时间（GLM 有具体时刻），可考虑到点自动恢复（仍是「先观察」）。
 - Kimi 400 "The request was rejected because it was considered high risk"（安全策略拦截）现在仍按进程退出重试，可单独归类。
 - mock Claude 可改用 `jq -n --arg` 之类正确转义失败原文，端到端测试就能覆盖 JSON 形式。
+
+## 2026-12-10 06:00 Pacific/Honolulu (HST)：服务商内容安全审查拒绝的运行不再当成「进程异常退出」重试；会话里被拒后可「开新上下文」（BUG，资源浪费 / 会话不可用）
+
+接 02:00 那轮的后续想法「Kimi 400 "…considered high risk"（安全策略拦截）现在仍按进程退出重试，可单独归类」。查官方文档时发现 Claude Code 自己、DeepSeek、智谱 GLM 都有同类拒绝，而且 Claude Code 的 Usage Policy 检查看的是整段对话。
+
+- **问题**：
+  - 定时运行：内容安全拒绝对同样的提示词 / 技能 / 读到的内容是确定性的，但 `policy.Classify` 把 Claude Code / Kimi / GLM 的原文归为 `process_exit`（重试 2 次，一次触发跑 3 次），DeepSeek 的 "Content Exists Risk" 归为 `invalid_request`（运行页说「请求无效」）。
+  - 会话：Claude Code 文档写明「检查看整段对话，在同一会话里再发消息通常还会被拒；`--resume` 也一样」。会话每一轮都 `--resume`，一被拒就和上下文溢出一样永久卡住，而「开新上下文」提示条只认 `run_prompt_too_long`。
+- **改法**（只是分类与提示，不加任何限制）：
+  - `policy.contentFilter`：Claude Code 的 "appears to violate our Usage Policy"、"flagged this message for a cybersecurity topic"（及 2.1.203 前的 "safeguards flagged this message"）、Kimi 的 "rejected because it was considered high risk" / `"content_filter"`、DeepSeek 的 "Content Exists Risk"、智谱 1301 中文原文与流式 `"finish_reason":"sensitive"`；新类别 `content_filter`，不重试，排在 `invalid_request` 之前。
+  - 运行页 `wfe.run_content_filter`（中英），带服务商原文（`providerLine`，GLM 的 JSON 只取 message）；暂停提示条 `pz.cls.content_filter`、通知 `notify.cls.content_filter`。
+  - 会话提示条 `rcCtxHtml` 改为按错误码查表：`run_content_filter` 显示「服务商的内容安全审查拒绝了这段对话，继续发送通常还会被拒。」+「开新上下文」，tooltip 说明审查看整段对话、草稿和记录保留；开新上下文后的说明与溢出共用。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 9 条官方原文的分类（`TestClassifyContentFilter`） | 8 条 `process_exit`（重试）、1 条 `invalid_request` | 9 / 9 `content_filter`，不重试 |
+| 一次定时触发遇到拒绝（`TestScheduledContentFilterNotRetried`，3 种原文） | 每种 3 次运行 | 每种 1 次，熔断计 1 次 |
+| 会话最后一轮被拒 | 无出口，之后每条都被拒 | 提示条 + 1 次点击开新上下文 |
+
+- **测试**：`internal/policy/classify_filter_test.go`（9 条原文 + 4 条近似但不是拒绝的不变：「usage policy doc」「high risk items」、普通 invalid_request、GLM 用量上限）；`internal/app/content_filter_retry_test.go`；`errinfo_test.go`（类别清单、`{detail}` 占位、GLM JSON 取 message、多行只取首行）；`chat_fresh_context_test.go`（过滤时提示条与按钮、重置后说明、原型属性名不误中）。`go test ./...`、`go vet ./...`（`internal/{policy,webui,app}` 另跑 GOOS=windows/darwin）、`gofmt -l`、`node --check`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，演示数据 + mock 失败原文，1024×655，无横向滚动、无页面错误，悬停提示条文字）：`/workspace/tidebot-screens/2026-12-10-chat-content-filter-{graphite-light-zh-CN,graphite-light-en,tide-light-zh-CN,midnight-dark-zh-CN}-1024x655.png`（不进仓库）。英文原句较长时提示条折成两行（58px），已缩短为一行（46px，与溢出一致）。
+
+**参考**：Claude Code 官方错误说明（code.claude.com/docs errors：Usage Policy refusal，非交互模式建议换说法开新会话、不要 `--resume`）；Kimi 开放平台错误码（`content_filter`）；智谱内容安全文档（1301、`finish_reason: sensitive`）。只借说法与判断，不涉及代码。
+
+**心得**：「同一个输入下次还会一样」的失败都不该重试，而它们往往藏在 400 / 进程退出里，只能靠原文识别；会话类的「恢复上一段对话」对这种失败尤其脆弱，判断「要不要给开新上下文」应按错误码查表，而不是写死一个码。演示实例里失败的第一轮不会留下 Claude 会话 id（显示的是「已重置」），截图要先成功一轮再失败。
+
+**后续想法**：
+- 智谱 1301 的 `contentFilter.role` 能区分是输入还是模型输出触发，可在说明里点明（输出触发时换说法未必有用）。
+- 阿里云百炼、MiniMax 的内容审查原文（如 `data_inspection_failed`）还没收集。
+- 演示截图脚本的主题切换：`mode: system` 下要配合 `color_scheme` 才能看到午夜深色；可写进截图脚本模板。
