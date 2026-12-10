@@ -10376,7 +10376,7 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 阿里云百炼、MiniMax 的内容审查原文（如 `data_inspection_failed`）还没收集。
 - 演示截图脚本的主题切换：`mode: system` 下要配合 `color_scheme` 才能看到午夜深色；可写进截图脚本模板。
 
-## 2026-12-11 03:57 Pacific/Honolulu (HST)：卸载插件时一并删除 AI 生成 / 迭代对话；同 id 的新插件不再显示旧对话；保留数据卸载不再留下版本文件夹（BUG，数据残留 / 缺少清理）
+## 2026-12-10 09:57 Pacific/Honolulu (HST)：卸载插件时一并删除 AI 生成 / 迭代对话；同 id 的新插件不再显示旧对话；保留数据卸载不再留下版本文件夹（BUG，数据残留 / 缺少清理）
 
 前几轮都在失败分类上，这轮换到清理。按表查「谁在删」：`plugin_ai_messages`（AI 生成插件时写下的需求和摘要）在整个代码里只有 INSERT 和 SELECT，没有 DELETE，也没有外键。
 
