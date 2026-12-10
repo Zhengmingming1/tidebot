@@ -3581,6 +3581,8 @@
   "wf.skill_gone": "Skill missing",
   "wf.skill_gone_n": "{n} steps: skill missing",
   "wf.skill_gone_tip": "These steps use a skill (or pinned version) that no longer exists, so runs are refused and a scheduled task pauses on its first firing:\n{l}\nOpen the workflow and pick another skill for them, or reinstall the extension that shipped it.",
+  "tl.skill_gone_tip": "This task uses a skill (or pinned version) that no longer exists, e.g. uninstalled with its extension:\n{l}\nRun now is refused and a scheduled run pauses the task on its first firing. Open the task and edit it to pick another skill, or reinstall the extension that shipped it.",
+  "tl.skill_gone_wf_tip": "In the workflow this task runs, these steps use a skill (or pinned version) that no longer exists:\n{l}\nRuns are refused and a scheduled run pauses the task on its first firing. Open the workflow and pick another skill for them, or reinstall the extension that shipped it.",
   "wf.node_skill_gone": "Skill missing",
   "wf.node_skill_gone_tip": "This step uses a skill (or pinned version) that no longer exists, so runs are refused. Remove it in the step settings and pick another skill."
 }

@@ -2627,6 +2627,12 @@ if(pr==="missing")return '<span class="pill warn sm tl-ws-pill" data-tip="'+esc(
 var k="rn.ws_"+(state.dict["rn.ws_"+pr+"_tip"]!=null?pr:"not_found");
 return '<span class="pill bad sm tl-ws-pill" data-tip="'+esc(T("tl.ws_bad_tip",{why:T(k+"_tip"),p:t.workspace||""}))+'">'+esc(T("wf.ws_bad",{s:T(k)}))+"</span>";
 }
+function taskSkillPill(t,link){
+var l=t.skill_missing||[];
+if(!l.length)return "";
+var wf=t.workflow&&t.workflow.id,tip=' data-tip="'+esc(T(wf?"tl.skill_gone_wf_tip":"tl.skill_gone_tip",{l:l.join("\n")}))+'">'+esc(T("wf.skill_gone"))+"</";
+return link&&wf?'<a class="pill bad sm tl-skill-pill" href="#/workflows/'+enc(t.workflow.id)+'"'+tip+"a>":'<span class="pill bad sm tl-skill-pill"'+tip+"span>";
+}
 function tagChip(name,attrs){return '<span class="ttag h'+tagHue(name)+'"'+(attrs||"")+">"+esc(name)+"</span>";}
 function tagChipsRow(tags){
 if(!tags||!tags.length)return "";
@@ -2752,7 +2758,7 @@ var list=base.filter(function(t){return taskMatchesStatus(t,v.status);}).sort(fu
 $("#tcount").textContent=T("tl.showing",{n:list.length,total:tasks.length});
 body.innerHTML=list.length?list.map(function(t){
 return '<tr class="click" data-href="#/tasks/'+enc(t.id)+'"><td class="ck"><input type="checkbox" data-pick="'+esc(t.id)+'"'+(v.sel[t.id]?" checked":"")+' aria-label="'+esc(t.name)+'"></td><td class="tl-name"><div class="cell-main"><span class="ico" data-hue="'+iconHue(runIcon({task_name:t.name}))+'">'+ic(runIcon({task_name:t.name}),"sm")+'</span><div><div class="tl-line"><a class="row-link" href="#/tasks/'+enc(t.id)+'"><strong>'+esc(t.name)+"</strong></a>"+costModeBadge(t.cost_control_mode)+taskWsPill(t)+tagChipsRow(t.tags)+"</div><small class=\"clamp1\">"+esc(t.goal||t.prompt)+"</small></div></div></td>"+
-'<td class="nowrap">'+esc(cronHuman(t.cron))+(t.next_run_at&&t.status==="active"?"<small>"+heldNext(t.next_run_at)+((t.skip_runs||[]).length?'<span class="nx-skip" data-tip="'+esc(T("skip.chip_tip",{l:t.skip_runs.map(when).join(T("list.sep"))}))+'">'+ic("skipFwd","sm")+"</span>":"")+"</small>":pauseKind(t)==="snooze"?"<small>"+esc(T("tpz.wakes",{t:when(t.pause_detail)}))+"</small>":"")+"</td><td>"+taskPill(t.status,t)+policyWaitPill(t,true)+'</td><td class="c-opt"><span class="tag">v'+esc(t.version_no)+"</span></td><td class=\"tl-last\">"+taskBeatsCell(t)+'</td><td class="num c-opt">'+esc(t.runs_today)+'</td><td class="right c-act"><button type="button" class="icon-btn sm row-act" data-runnow="'+esc(t.id)+'" title="'+esc(T("td.run_now"))+'" aria-label="'+esc(T("td.run_now")+" · "+t.name)+'">'+ic("play","sm")+"</button></td></tr>";
+'<td class="nowrap">'+esc(cronHuman(t.cron))+(t.next_run_at&&t.status==="active"?"<small>"+heldNext(t.next_run_at)+((t.skip_runs||[]).length?'<span class="nx-skip" data-tip="'+esc(T("skip.chip_tip",{l:t.skip_runs.map(when).join(T("list.sep"))}))+'">'+ic("skipFwd","sm")+"</span>":"")+"</small>":pauseKind(t)==="snooze"?"<small>"+esc(T("tpz.wakes",{t:when(t.pause_detail)}))+"</small>":"")+"</td><td>"+taskPill(t.status,t)+policyWaitPill(t,true)+taskSkillPill(t)+'</td><td class="c-opt"><span class="tag">v'+esc(t.version_no)+"</span></td><td class=\"tl-last\">"+taskBeatsCell(t)+'</td><td class="num c-opt">'+esc(t.runs_today)+'</td><td class="right c-act"><button type="button" class="icon-btn sm row-act" data-runnow="'+esc(t.id)+'" title="'+esc(T("td.run_now"))+'" aria-label="'+esc(T("td.run_now")+" · "+t.name)+'">'+ic("play","sm")+"</button></td></tr>";
 }).join(""):'<tr><td colspan="8">'+(tasks.length?(v.status==="failing"&&!q?emptyState("checkc",T("tl.no_failing"),T("tl.no_failing_sub")):emptyState("search",T("tl.no_match"),T("tl.no_match_sub"))):emptyState("tasks",T("tasks.none"),T("tasks.none_sub")))+"</td></tr>";
 wireRows(body);
 $$("[data-runnow]",body).forEach(function(b){b.addEventListener("click",function(e){e.stopPropagation();runTaskNow(b.getAttribute("data-runnow"),b);});});
@@ -3086,8 +3092,8 @@ return '<div class="thread"><dl class="kv ov">'+
 "<dt>"+esc(T("td.requirements"))+"</dt><dd>"+(tk.constraints.length?'<ul class="list-plain">'+tk.constraints.map(function(c){return "<li>"+esc(c)+"</li>";}).join("")+"</ul>":'<span class="muted">'+esc(T("td.none_yet"))+"</span>")+"</dd>"+
 "<dt>"+esc(T("col.schedule"))+"</dt><dd>"+esc(cronHuman(tk.cron))+(tk.cron?'<span class="ov-next" id="ov-next"></span>':"")+"</dd>"+
 "<dt>"+esc(T("f.provider"))+"</dt><dd>"+esc(tk.provider||T("td.default"))+"</dd>"+
-(tk.workflow?"<dt>"+esc(T("tf.wf"))+"</dt><dd>"+(tk.workflow.name?'<a href="#/workflows/'+enc(tk.workflow.id)+'">'+esc(tk.workflow.name)+"</a> "+'<span class="tag" data-tip="'+esc(T("tf.wf_version"))+'">'+esc(tk.workflow.version?"v"+tk.workflow.version:T("tf.wf_follow"))+"</span>":'<span class="muted">'+esc(T("tf.wf_gone"))+"</span>")+"</dd>":
-"<dt>"+esc(T("nav.skills"))+"</dt><dd>"+(tk.skills.length?tk.skills.map(esc).join(", "):'<span class="muted">'+esc(T("td.none"))+"</span>")+"</dd>")+
+(tk.workflow?"<dt>"+esc(T("tf.wf"))+"</dt><dd>"+(tk.workflow.name?'<a href="#/workflows/'+enc(tk.workflow.id)+'">'+esc(tk.workflow.name)+"</a> "+'<span class="tag" data-tip="'+esc(T("tf.wf_version"))+'">'+esc(tk.workflow.version?"v"+tk.workflow.version:T("tf.wf_follow"))+"</span>"+taskSkillPill(tk,true):'<span class="muted">'+esc(T("tf.wf_gone"))+"</span>")+"</dd>":
+"<dt>"+esc(T("nav.skills"))+"</dt><dd>"+(tk.skills.length?tk.skills.map(esc).join(", ")+taskSkillPill(tk):'<span class="muted">'+esc(T("td.none"))+"</span>")+"</dd>")+
 "<dt>"+esc(T("td.workspace"))+'</dt><dd class="ws-row">'+(tk.workspace?'<code class="ws-path">'+esc(tk.workspace)+"</code>"+
 (tk.workspace_default?'<span class="tag" data-tip="'+esc(T("ws.default_tip"))+'">'+esc(T("ws.default"))+"</span>":"")+
 (tk.workspace_workflow?'<span class="tag" data-tip="'+esc(T("ws.wf_tip"))+'">'+esc(T("ws.wf"))+"</span>":"")+taskWsPill(tk)+

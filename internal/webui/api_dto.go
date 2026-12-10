@@ -84,6 +84,11 @@ type taskDTO struct {
 	// WorkflowWorkspace (only set with a problem).
 	WorkspaceProblem  string `json:"workspace_problem,omitempty"`
 	WorkflowWorkspace string `json:"workflow_workspace,omitempty"`
+	// SkillMissing (list and detail answers): what the next run would find gone — the
+	// bound skills (or pinned versions) of a skill task, the skill steps of a workflow
+	// task's workflow version; names. A run is refused and a scheduled one pauses on
+	// its first firing. Omitted when nothing is gone or the task is already paused for it.
+	SkillMissing []string `json:"skill_missing,omitempty"`
 }
 
 func toTaskDTO(v tasksvc.TaskView) taskDTO {

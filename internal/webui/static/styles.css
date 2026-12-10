@@ -1569,6 +1569,7 @@ button.spc-col:focus-visible .spc-bar{outline:2px solid var(--accent);outline-of
 .kv dd.ws-row .icon-btn{flex:none;}
 .kv dd.ws-row .tl-ws-pill{flex:none;margin-top:4px;white-space:nowrap;}
 .kv dd .tag+.tl-ws-pill{margin-left:8px;white-space:nowrap;}
+.kv dd .tl-skill-pill{margin-left:8px;white-space:nowrap;vertical-align:middle;}
 .kv dd.ws-row [data-tip]:hover::after,.kv dd.ws-row [data-tip]:focus-visible::after{left:auto;right:-4px;transform:none;}
 .ws-field>span .pill{height:18px;padding:0 6px;font-size:var(--fs-xs);cursor:help;}
 .ws-field>span [data-tip]:hover::after,.ws-field>span [data-tip]:focus-visible::after{left:0;right:auto;transform:none;}
@@ -1631,6 +1632,7 @@ a.card.stat.stat-link:focus-visible{outline:none;box-shadow:var(--focus-ring);}
 .pill.pz-pill{cursor:help;}
 .pill.pw-pill{cursor:help;}
 td>.pill+.pw-pill{margin-inline-start:8px;}
+td>.tl-skill-pill{display:flex;width:max-content;margin-top:4px;white-space:nowrap;}
 .pz-note{align-items:center;margin-top:var(--s2);}
 .pz-note+.tabs{margin-top:var(--s2);}
 .pz-note>svg{flex:none;}
