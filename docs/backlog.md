@@ -10405,3 +10405,39 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 其余只有 INSERT 没有 DELETE 的表还有 `capability_events`（每个扩展只读最新 200 条）、`pending_confirmations`、`amendment_messages`、`canary_runs`、`run_flags`，待逐个确认是否随父行删除或需要保留期。
 - 待审阅（从未批准）的插件版本被放弃时，版本文件夹是否回收，待查。
+
+## 2026-12-10 13:59 Pacific/Honolulu (HST)：Qwen / 阿里云百炼（按量付费与两个 Coding Plan 预设）的额度用完、欠费、模型不可用、内容审查拒绝不再当成「请求过于频繁」「进程异常退出」重试（BUG，资源浪费 / 暂停原因误导）
+
+接 02:00、06:00 两轮的后续想法「阿里云百炼 Coding Plan 的额度用完原文、内容审查原文（`data_inspection_failed`）还没收集」。内置预设里有 3 个百炼（`qwen`、`qwen-coding`、`qwen-coding-intl`），MiniMax 不是预设，这轮不做。
+
+- **问题**：`policy.Classify` 不认百炼的说法：
+  - Coding Plan 每 5 小时 / 每周 / 每月额度用完（`hour/week/month allocated quota exceeded`，429）按 `rate_limit` 重试，要等几小时到下个月才恢复；
+  - 欠费（`Arrearage`「Access denied, please make sure your account is in good standing.」、`isv.OUT_OF_SERVICE`）、免费额度用完即停（`AllocationQuota.FreeTierOnly`）、业务空间账单逾期 / 未订购按 `process_exit` 或 `rate_limit` 重试；
+  - 阿里云「预算管理」达预算即停（`BudgetLimitExceeded`，原文含 budget）被当成 tidebot 自己的预算（`budget`），运行页叫人去看 tidebot 的花费设置；
+  - 模型无权限 / 不存在（`Model.AccessDenied`、`Model not exist.`、`ModelNotFound`）、`DataInspectionFailed`（绿网拦截输入或输出）按 `process_exit` 重试，OpenAI 兼容形式的拦截被说成「请求无效」。
+  一次定时触发跑 3 次，熔断暂停原因写错。
+- **改法**（只改分类，不加任何限制）：
+  - `usageLimit` 认 Coding Plan 的 `hour/week/month allocated quota exceeded` 与 `usage allocated quota exceeded`（短时资源消耗限流，官方说通常一小时后恢复，1 / 5 分钟后重试无用）；`concurrency allocated quota exceeded` 与按量付费的 TPM 限流「Allocated quota exceeded, please increase your quota limit.」照旧重试。
+  - `providerBilling` 补欠费、`isv.out_of_service`、免费额度用完即停、阿里云预算管理达预算、预付费 / 后付费账单逾期、`Commodity has not purchased yet`（排在 `moneyBudget` 之前，所以不再算 tidebot 预算）。
+  - `modelUnavailable` 补 `Model access denied`、`Model not exist`、`Model can not be found`、`does not exist or you do not have access to it`、`Access to model denied`、`Free allocated quota exceeded`（该模型免费额度用完且不支持按量付费，文档建议换模型）。
+  - `contentFilter` 补 `data_inspection_failed` / `DataInspectionFailed` / 「data may contain inappropriate content」；`throttling.data_inspection`（审查服务限流）仍是 `rate_limit`，`internal_error.data_inspection` 仍是 `server_error`。
+  - `rate_limit` 认 Claude Code 多模型全被限流时的「All models are temporarily rate-limited」（之前也重试，但类别是 `process_exit`）。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 19 条百炼官方原文的分类（`TestClassifyDashScope`） | 0 / 19 正确（9 条 `rate_limit`、8 条 `process_exit`、1 条 `budget`、1 条 `invalid_request`） | 19 / 19，不重试 |
+| 一次定时触发（`TestScheduledDashScopeNotRetried`，额度 / 欠费 / 模型无权限 / 内容审查 4 种） | 每种 3 次运行 | 每种 1 次，熔断计 1 次 |
+| 运行页（`TestErrInfoDashScope`） | `run_rate_limit` / `run_process_exit` / `run_budget` | `run_usage_limit` / `run_model_unavailable` / `run_content_filter`（带 JSON 里的 message）/ `run_billing_error` |
+| 短暂限流 7 条（并发、TPM、RPM、审查限流、全部模型限流、审查 500） | 重试 | 照旧重试 |
+
+- **参考**：阿里云百炼帮助中心「错误码」（help.aliyun.com/zh/model-studio/error-code：Arrearage、AllocationQuota.FreeTierOnly、BudgetLimitExceeded、Throttling.*、DataInspectionFailed、ModelNotFound、Model.AccessDenied、「Coding Plan」一节）。只用文档里的报错原文做匹配，没有抄代码。
+- **测试**：`internal/policy/classify_dashscope_test.go`（19 条不重试 + 7 条照旧重试）、`internal/app/dashscope_retry_test.go`（改前 4 种各 3 次运行）、`internal/webui/errinfo_dashscope_test.go`（改前 5 / 6 条错）。`go test ./...`、`go vet`（`internal/{policy,webui}` 另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是界面改动**：只是运行页 / 暂停提示条 / 通知里的说明换成对的类别，文案沿用已有的中英文，没有截图。
+
+**心得**：百炼把「TPM 限流」和「Coding Plan 额度用完」都叫 `Throttling.AllocationQuota`、都回 429，只能靠 message 里 `hour/week/month` 前缀区分；同一个 code 下有的该重试有的不该，按 code 分类不可靠。服务商的「预算」和 tidebot 的「预算」同名，`providerBilling` 必须排在 `moneyBudget` 之前。
+
+**后续想法**：
+- 百炼的「You exceeded your current quota, please check your plan and billing details.」在百炼是 TPM 限流（应重试），在 OpenAI 是额度用完；现在因含 billing 归为 `billing_error`，可按服务商区分（需要把运行的 provider 传进分类）。
+- MiniMax 若加入预设，再收集它的额度 / 审查原文。
+- Coding Plan 的周额度在每周一 00:00（UTC+8）重置、月额度在订阅日重置，可在 `usage_limit` 说明里给出预计恢复时间。

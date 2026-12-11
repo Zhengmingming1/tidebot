@@ -172,7 +172,7 @@ func Classify(msg string) (class string, retryable bool) {
 		return "danger_blocked", false
 	case strings.Contains(m, "acceptance"):
 		return "acceptance_failed", false
-	case strings.Contains(m, "rate_limit") || strings.Contains(m, "rate limit") || hasToken(m, "429"):
+	case strings.Contains(m, "rate_limit") || strings.Contains(m, "rate limit") || strings.Contains(m, "rate-limited") || hasToken(m, "429"):
 		return "rate_limit", true
 	case strings.Contains(m, "overloaded") || hasToken(m, "529"):
 		return "overloaded", true
@@ -238,12 +238,18 @@ func moneyBudget(m string) bool {
 // and those of the Anthropic-compatible presets: Kimi Code ("Your credit balance is
 // insufficient", organization Extra Usage), DeepSeek ("402 Insufficient Balance"),
 // Zhipu GLM / Z.ai (1113 "Insufficient balance or no resource package", BigModel's
-// Chinese "余额不足" / "欠费", 1309 expired Coding Plan package).
+// Chinese "余额不足" / "欠费", 1309 expired Coding Plan package), Qwen / DashScope.
 func providerBilling(m string) bool {
 	for _, k := range []string{"credit balance is too low", "credit balance too low", "monthly spend limit",
 		"shared budget", "out of extra usage", "requires usage credits",
 		"credit balance is insufficient", "insufficient balance", "extra usage balance has run out",
-		"extra usage limit set for your account", "coding plan package has expired", "余额不足", "欠费"} {
+		"extra usage limit set for your account", "coding plan package has expired", "余额不足", "欠费",
+		// Qwen / DashScope (Model Studio error codes): Arrearage, isv.OUT_OF_SERVICE,
+		// AllocationQuota.FreeTierOnly, BudgetLimitExceeded (the owner's budget at
+		// Alibaba Cloud, not tidebot's), workspace bills, CommodityNotPurchased
+		"make sure your account is in good standing", "isv.out_of_service", "free tier of the model has been exhausted",
+		"budget configured in budget management has been exhausted", "prepaid bill is overdue", "postpaid bill is overdue",
+		"commodity has not purchased yet"} {
 		if strings.Contains(m, k) {
 			return true
 		}
@@ -262,7 +268,12 @@ func usageLimit(m string) bool {
 	}
 	for _, k := range []string{"you've hit your limit", "you've hit your session limit", "you've hit your weekly limit",
 		"you've hit your fast limit", "you've hit your opus limit", "you've hit your sonnet limit",
-		"weekly/monthly limit exhausted"} { // Zhipu GLM / Z.ai Coding Plan 1310
+		"weekly/monthly limit exhausted", // Zhipu GLM / Z.ai Coding Plan 1310
+		// Qwen / DashScope Coding Plan: 5-hour, weekly, monthly allowance, and the
+		// short-term resource limit ("usually back after an hour"). Not "concurrency
+		// allocated quota exceeded" nor the bare TPM "Allocated quota exceeded".
+		"hour allocated quota exceeded", "week allocated quota exceeded", "month allocated quota exceeded",
+		"usage allocated quota exceeded"} {
 		if strings.Contains(m, k) {
 			return true
 		}
@@ -287,7 +298,12 @@ func usageLimit(m string) bool {
 // supports only k3 up to 256K context", "Not found the model … or Permission denied").
 func modelUnavailable(m string) bool {
 	for _, k := range []string{"issue with the selected model", "subscription does not have access to",
-		"your current plan supports only", "not found the model"} {
+		"your current plan supports only", "not found the model",
+		// Qwen / DashScope: Model.AccessDenied, InvalidParameter "Model not exist.",
+		// ModelNotFound, AccessDenied.Unpurchased, and "Free allocated quota exceeded"
+		// (free quota gone on a model without pay-as-you-go: pick another model)
+		"model access denied", "model not exist", "model can not be found",
+		"does not exist or you do not have access to it", "access to model denied", "free allocated quota exceeded"} {
 		if strings.Contains(m, k) {
 			return true
 		}
@@ -300,11 +316,15 @@ func modelUnavailable(m string) bool {
 // flagged this message for a cybersecurity topic", older "…safeguards flagged this
 // message…"), Kimi ("The request was rejected because it was considered high risk",
 // type content_filter), DeepSeek ("Content Exists Risk"), Zhipu GLM / Z.ai (1301 and
-// its Chinese text, or a stream ending with finish_reason "sensitive").
+// its Chinese text, or a stream ending with finish_reason "sensitive"), Qwen /
+// DashScope (DataInspectionFailed).
 func contentFilter(m string) bool {
 	for _, k := range []string{"appears to violate our usage policy", "flagged this message for a cybersecurity topic",
 		"safeguards flagged this message", "rejected because it was considered high risk",
-		`"content_filter"`, "content exists risk", "可能包含不安全或敏感内容", `"finish_reason":"sensitive"`} {
+		`"content_filter"`, "content exists risk", "可能包含不安全或敏感内容", `"finish_reason":"sensitive"`,
+		// Qwen / DashScope DataInspectionFailed ("Input / Output data may contain
+		// inappropriate content"); not throttling.data_inspection (a rate limit)
+		"data_inspection_failed", "datainspectionfailed", "data may contain inappropriate content"} {
 		if strings.Contains(m, k) {
 			return true
 		}
