@@ -146,6 +146,7 @@ func Open(cfg config.Config) (*App, error) {
 		a.Events.Emit(Event{Kind: EventApprovalNeeded, TaskID: taskID, TaskName: a.taskName(taskID), Count: len(items)})
 	}
 	a.Skills = skillstore.New(sqlDB, ver, a.Tasks, "")
+	a.Skills.TempRoot = a.scratchRoot
 	a.initWorkflows()
 	a.initSkillSetEvals()
 	a.Optimize = optimize.New(sqlDB, a.Skills, ver)

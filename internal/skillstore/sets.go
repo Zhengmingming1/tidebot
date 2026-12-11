@@ -279,7 +279,7 @@ func (s *Service) ExportSet(ctx context.Context, setID string) ([]byte, error) {
 // ImportSet creates a new composition. Existing skills are reused only for identical
 // content; a name collision creates a new named skill, never advances an existing one.
 func (s *Service) ImportSet(ctx context.Context, data []byte) (SkillSet, error) {
-	dir, err := os.MkdirTemp("", "tidebot-set-")
+	dir, err := s.tempDir("tidebot-set-")
 	if err != nil {
 		return SkillSet{}, err
 	}
@@ -454,4 +454,18 @@ func (s *Service) createSetMember(ctx context.Context, name string, files map[st
 		name += " imported " + strings.TrimPrefix(id.New("s"), "s_")[:8]
 	}
 	return SkillView{}, errors.New("cannot allocate an imported skill name")
+}
+
+// tempDir creates a temporary folder under TempRoot when that is set, so a
+// crash mid-import leaves it where the owning core's startup cleanup finds it
+// instead of in the system temp dir.
+func (s *Service) tempDir(pattern string) (string, error) {
+	if s.TempRoot != nil {
+		if root := s.TempRoot(); root != "" && os.MkdirAll(root, 0o700) == nil {
+			if dir, err := os.MkdirTemp(root, pattern); err == nil {
+				return dir, nil
+			}
+		}
+	}
+	return os.MkdirTemp("", pattern)
 }

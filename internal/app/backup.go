@@ -81,7 +81,7 @@ func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error)
 		}
 		o.Out = filepath.Join(a.backupDir(), fmt.Sprintf("tidebot-%s-%s-%s.agentbak", o.Kind, time.Now().Format("20060102-150405"), backupID))
 	}
-	tmp, err := os.MkdirTemp("", "tidebot-backup-")
+	tmp, err := a.mkdirScratch("tidebot-backup-")
 	if err != nil {
 		return "", err
 	}

@@ -46,7 +46,7 @@ func (a *App) officialRPC() map[string]rpcFunc {
 			if err := needID(p.ID); err != nil {
 				return nil, err
 			}
-			v, err := official.Stage(ctx, a.Plugins, p.ID)
+			v, err := official.StageIn(ctx, a.Plugins, p.ID, a.scratchRoot())
 			if err != nil {
 				return nil, officialErr(err)
 			}

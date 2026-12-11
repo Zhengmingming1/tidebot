@@ -437,7 +437,7 @@ func (a *App) aiBuild(j *AIJob, instruction string) {
 		if j.Kind == "iterate" {
 			bumpVersionIfSame(j.prev, ws)
 		}
-		checks, m := plugin.SelfCheck(ctx, ws)
+		checks, m := plugin.SelfCheckIn(ctx, ws, a.scratchRoot())
 		if m != nil && j.Kind == "create" && j.Spec != nil && m.ID != j.Spec.ID {
 			checks = append(checks, plugin.Check{Name: "manifest", OK: false, Detail: fmt.Sprintf("id %q does not match the spec (%q)", m.ID, j.Spec.ID)})
 		}

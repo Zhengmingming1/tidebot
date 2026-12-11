@@ -112,12 +112,23 @@ func Get(id string) (*Entry, error) {
 }
 
 // extract writes one catalog plugin to a fresh temp dir (caller removes it).
-func extract(id string) (string, error) {
+func extract(id string) (string, error) { return extractIn("", id) }
+
+// extractIn is extract with the temp folder placed under tempRoot (created if
+// missing). An empty or unusable tempRoot falls back to the system temp dir.
+func extractIn(tempRoot, id string) (string, error) {
 	root := path.Join("catalog", id)
 	if _, err := fs.Stat(catalogFS, root); err != nil {
 		return "", ErrNotOfficial
 	}
-	dir, err := os.MkdirTemp("", "tidebot-official-")
+	dir := ""
+	var err error
+	if tempRoot != "" && os.MkdirAll(tempRoot, 0o700) == nil {
+		dir, err = os.MkdirTemp(tempRoot, "tidebot-official-")
+	}
+	if dir == "" {
+		dir, err = os.MkdirTemp("", "tidebot-official-")
+	}
 	if err != nil {
 		return "", err
 	}
@@ -154,11 +165,16 @@ func extract(id string) (string, error) {
 // Stage copies an official plugin into the store as an unapproved version. Permissions
 // still go through the normal item-by-item approval; nothing is granted here.
 func Stage(ctx context.Context, st *plugin.Store, id string) (*plugin.VersionInfo, error) {
+	return StageIn(ctx, st, id, "")
+}
+
+// StageIn is Stage with the extraction folder placed under tempRoot.
+func StageIn(ctx context.Context, st *plugin.Store, id, tempRoot string) (*plugin.VersionInfo, error) {
 	e, err := Get(id)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := extract(id)
+	dir, err := extractIn(tempRoot, id)
 	if err != nil {
 		return nil, err
 	}

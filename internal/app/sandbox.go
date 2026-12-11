@@ -64,7 +64,7 @@ func (a *App) StartDryRun(taskID string) (*DryRun, error) {
 	if src == "" {
 		src = guard.TaskWorkspace(a.Cfg.HomeDir, taskID)
 	}
-	box, err := os.MkdirTemp("", "tidebot-dryrun-")
+	box, err := a.mkdirScratch("tidebot-dryrun-")
 	if err != nil {
 		return nil, err
 	}

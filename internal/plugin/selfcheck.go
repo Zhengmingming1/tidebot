@@ -37,6 +37,14 @@ var reLooksSecret = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{16,}|ghp_[a-z0-9]{20,
 // plugin.activate handshake, then every connector's MCP initialize + tools/list.
 // Nothing is installed. Secrets are never passed; the process gets an empty HOME.
 func SelfCheck(ctx context.Context, dir string) (checks []Check, m *Manifest) {
+	return SelfCheckIn(ctx, dir, "")
+}
+
+// SelfCheckIn is SelfCheck with the scratch HOME of the checked plugin placed
+// under tempRoot (created if missing) instead of the system temp dir, so a
+// crash during the check leaves it where the owning core's startup cleanup
+// finds it. An empty or unusable tempRoot falls back to the system temp dir.
+func SelfCheckIn(ctx context.Context, dir, tempRoot string) (checks []Check, m *Manifest) {
 	add := func(name string, err error, okDetail string) bool {
 		c := Check{Name: name, OK: err == nil, Detail: okDetail}
 		if err != nil {
@@ -78,7 +86,13 @@ func SelfCheck(ctx context.Context, dir string) (checks []Check, m *Manifest) {
 			checks = append(checks, Check{Name: "network", OK: true, Detail: "network isolation unavailable on this system"})
 		}
 	}
-	home, _ := os.MkdirTemp("", "plugin-check-home-")
+	home := ""
+	if tempRoot != "" && os.MkdirAll(tempRoot, 0o700) == nil {
+		home, _ = os.MkdirTemp(tempRoot, "plugin-check-home-")
+	}
+	if home == "" {
+		home, _ = os.MkdirTemp("", "plugin-check-home-")
+	}
 	defer os.RemoveAll(home)
 	if m.Runtime.Command != "" {
 		makeExec(dir, m.Runtime.Command)

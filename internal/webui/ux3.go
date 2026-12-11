@@ -518,7 +518,7 @@ func (s *Server) handlePluginUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	data, _ := io.ReadAll(io.LimitReader(f, skillpkg.MaxArchiveBytes+1))
 	f.Close()
-	tmp, err := os.MkdirTemp("", "tidebot-plugin-")
+	tmp, err := s.scratchTemp("tidebot-plugin-")
 	if err != nil {
 		writeErr(w, 500, "cannot stage upload")
 		return
@@ -564,4 +564,19 @@ func writeImportRisk(w http.ResponseWriter, files map[string][]byte, confirmed b
 		return false
 	}
 	return true
+}
+
+// scratchTemp creates a short-lived folder under <data>/scratch, which the core
+// empties at startup, instead of the system temp dir, where a crash left it for
+// good. Falls back to the system temp dir if the data dir cannot hold it.
+func (s *Server) scratchTemp(pattern string) (string, error) {
+	if s.deps.Cfg != nil && s.deps.Cfg.DataDir != "" {
+		root := filepath.Join(s.deps.Cfg.DataDir, "scratch")
+		if os.MkdirAll(root, 0o700) == nil {
+			if dir, err := os.MkdirTemp(root, pattern); err == nil {
+				return dir, nil
+			}
+		}
+	}
+	return os.MkdirTemp("", pattern)
 }

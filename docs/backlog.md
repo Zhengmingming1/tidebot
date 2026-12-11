@@ -10519,3 +10519,28 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 系统临时目录里其它用完即删的 `tidebot-set-*`、`tidebot-plugin-*`、`tidebot-official-*`、`tidebot-backup-*`、`tidebot-dryrun-*`（最多复制 200 MB）、`plugin-check-home-*`，崩溃时仍会留下，同样有「别的核心可能在用」的问题。
 - 恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录（回滚失败时有意保留供手动恢复），启动时是否提示或清理，仍待查。
 - 补记：74d6439 推上去后 CI 的 core（ubuntu 1.26、macos 1.26）失败：新测试在点「重新生成」后立刻等「review」，而 generate 的应答早于后台协程把状态改成「generating」，机器慢时读到的还是上一次的「review」和旧工作区。产品行为没问题；测试改为同时等任务换了工作区再等「review」。本地 `-count=20`、`-race -count=5` 通过。
+
+## 2026-12-11 05:58 Pacific/Honolulu (HST)：备份快照、试运行副本等临时文件夹改放数据目录，崩溃留下的在启动时回收（缺少清理 / 磁盘浪费）
+
+接上一轮后续想法「系统临时目录里其它用完即删的 `tidebot-set-*`、`tidebot-plugin-*`、`tidebot-official-*`、`tidebot-backup-*`、`tidebot-dryrun-*`（最多复制 200 MB）、`plugin-check-home-*`，崩溃时仍会留下，同样有『别的核心可能在用』的问题」。
+
+- **问题**：这些文件夹都是用完即删，但放在系统临时目录：备份时 `VACUUM INTO` 的数据库快照、任务试运行复制的工作目录（最多 200 MB）、技能组合导入解压、官方插件解压、插件上传解压、AI 生成插件自检用的 HOME。操作中途崩溃、强制退出或断电，文件夹就留在系统临时目录，之后没有任何入口回收（Windows 不会自动清 `%TEMP%`）。直接在启动时按名字删系统临时目录不行：同一台机器上另一个数据目录的核心可能正在用。
+- **改法**（只挪位置、加启动清理，不加任何限制；与上一轮 AI 插件工作区同一做法）：
+  - 新增 `<data>/scratch/`（`internal/app/scratch.go`）。备份快照、试运行副本由 `a.mkdirScratch` 建在这里；技能组合导入经 `skillstore.Service.TempRoot`（app 设为 `scratchRoot`）；官方插件经 `official.StageIn(..., tempRoot)`；插件上传经 WebUI 的 `scratchTemp`；AI 自检经 `plugin.SelfCheckIn(..., tempRoot)`。数据目录放不下时退回系统临时目录，操作照常进行。
+  - 启动时 `purgeScratch` 清空 `<data>/scratch/`。同一数据目录只有一个核心在跑，启动时这些操作都还没开始，不会误删正在用的。
+  - 旧版本留在系统临时目录里的同类文件夹不自动删（原因同上）。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 试运行进行中，副本所在位置（`TestScratchFoldersLiveInDataDir`） | 系统临时目录 | `<data>/scratch/tidebot-dryrun-*` |
+| 模拟崩溃留下 `<data>/scratch/tidebot-dryrun-1`、`tidebot-backup-2`，启动清理后（`TestPurgeScratch`） | 启动不清理（没有这一步） | 删除；`skillstage` 不动 |
+| 备份、试运行、组合导入、官方插件暂存、AI 生成结束后 `<data>/scratch` 与系统临时目录新增 | 0 / 0（正常结束本来就删） | 0 / 0 |
+
+- **测试**：`internal/app/scratch_cleanup_test.go`（`TestScratchFoldersLiveInDataDir`、`TestPurgeScratch`，改前失败）、`internal/webui/scratch_temp_test.go`（上传解压放 `<data>/scratch`，没配数据目录时退回系统临时目录）。`go test ./...`（48 个包通过）、`go vet ./...`（改动的包另跑 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+- **不是界面改动**，没有截图。`<data>/scratch` 计入设置 › 数据用量里的「其他」。
+
+**后续想法**：
+- 上传超过 8 MB 时 Go 的 `ParseMultipartForm` 会把内容写到系统临时目录的 `multipart-*` 文件，崩溃时同样留下；可以用 `(*http.Request).MultipartReader` 自己读，或接受它（请求结束时 `RemoveAll` 会删）。
+- 旧版本留在系统临时目录里的 `tidebot-*`、`plugin-check-home-*` 仍不自动删。
+- 恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录（回滚失败时有意保留供手动恢复），启动时是否提示或清理，仍待查。里面可能有被换下的旧文件，包括密钥文件，不能盲目删。

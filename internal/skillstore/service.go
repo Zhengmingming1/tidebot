@@ -34,6 +34,9 @@ type Service struct {
 	Ver     *version.Service
 	Tasks   *tasksvc.Service
 	BlobDir string // optional file storage; empty = inline blobs table
+	// TempRoot, if set, returns the folder for short-lived extraction folders
+	// (created if missing). Empty or failing = the system temp dir.
+	TempRoot func() string
 }
 
 func New(db *sql.DB, ver *version.Service, tasks *tasksvc.Service, blobDir string) *Service {
