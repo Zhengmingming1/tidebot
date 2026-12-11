@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func aiWorkDirs(t *testing.T, a *App) []string {
@@ -20,6 +21,13 @@ func aiWorkDirs(t *testing.T, a *App) []string {
 		out = append(out, e.Name())
 	}
 	return out
+}
+
+func aiWaitNewWS(t *testing.T, a *App, job, prev string) {
+	t.Helper()
+	aiWait(t, a, job, "generating", "checking", "review")
+	waitFor(t, 30*time.Second, func() bool { return aiJobWS(t, job) != prev })
+	aiWait(t, a, job, "review")
 }
 
 func aiJobWS(t *testing.T, job string) string {
@@ -68,7 +76,10 @@ func TestAIPluginWorkspacesCleaned(t *testing.T) {
 		if _, err := a.CallExt(ctx, "plugins.ai.generate", json.RawMessage(`{"job_id":"`+job+`"}`)); err != nil {
 			t.Fatal(err)
 		}
-		aiWait(t, a, job, "review")
+		// generate answers before its goroutine marks the job "generating", so
+		// also wait for the workspace to change (a slow start otherwise sees the
+		// previous "review" and its workspace).
+		aiWaitNewWS(t, a, job, first)
 		if _, err := os.Stat(filepath.Dir(first)); !os.IsNotExist(err) {
 			t.Fatalf("previous workspace %s left after regenerate", filepath.Dir(first))
 		}

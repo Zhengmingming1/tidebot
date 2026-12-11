@@ -10518,3 +10518,4 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 旧版本留在系统临时目录里的 `tidebot-ai-plugin-*`（本机 `/tmp` 里有测试留下的）没有自动删：同一台机器上另一个数据目录的核心可能正在用系统临时目录，按名字删可能删掉它正在审阅的工作区。可以考虑只删超过很长时间（如 30 天）的，或在文件夹里写所属数据目录后再判断。
 - 系统临时目录里其它用完即删的 `tidebot-set-*`、`tidebot-plugin-*`、`tidebot-official-*`、`tidebot-backup-*`、`tidebot-dryrun-*`（最多复制 200 MB）、`plugin-check-home-*`，崩溃时仍会留下，同样有「别的核心可能在用」的问题。
 - 恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录（回滚失败时有意保留供手动恢复），启动时是否提示或清理，仍待查。
+- 补记：74d6439 推上去后 CI 的 core（ubuntu 1.26、macos 1.26）失败：新测试在点「重新生成」后立刻等「review」，而 generate 的应答早于后台协程把状态改成「generating」，机器慢时读到的还是上一次的「review」和旧工作区。产品行为没问题；测试改为同时等任务换了工作区再等「review」。本地 `-count=20`、`-race -count=5` 通过。
