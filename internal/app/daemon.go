@@ -50,6 +50,7 @@ func (a *App) StartDaemon(ctx context.Context) (*Daemon, error) {
 		go func() { defer background.Done(); fn(ctx) }()
 	}
 	a.purgeSkillStages()
+	a.purgeAIWork()
 	a.purgeRunMCP()
 	a.purgeRunSandbox()
 	a.recoverChatSessions(ctx)
