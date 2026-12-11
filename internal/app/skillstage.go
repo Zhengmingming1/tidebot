@@ -187,7 +187,9 @@ func (a *App) purgeSkillStages() {
 	// crash during a capability skill import (.cap-skill-*) or a dependency
 	// check (dependency-check/analysis-*) leaves its scratch folder too. Each is
 	// removed by its owner on return, so at startup none is in use.
-	for _, pattern := range []string{"button-*", ".cap-skill-*", filepath.Join("dependency-check", "analysis-*")} {
+	// Same for the scratch home of an extension connection test (.cap-test-*):
+	// the stdio MCP server ran with HOME there and may have written state or caches.
+	for _, pattern := range []string{"button-*", ".cap-skill-*", ".cap-test-*", filepath.Join("dependency-check", "analysis-*")} {
 		old, _ := filepath.Glob(filepath.Join(a.Cfg.DataDir, pattern))
 		for _, p := range old {
 			if fi, err := os.Lstat(p); err == nil && fi.IsDir() {

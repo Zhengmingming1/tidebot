@@ -185,9 +185,11 @@ func TestPurgeSkillStages(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(a.skillStageRoot(), "run-1", "skills"), 0o700)
 	_ = os.MkdirAll(filepath.Join(a.Cfg.DataDir, "button-1"), 0o700)
 	_ = os.MkdirAll(filepath.Join(a.Cfg.DataDir, ".cap-skill-123", "refs"), 0o700)
+	_ = os.MkdirAll(filepath.Join(a.Cfg.DataDir, ".cap-test-456", "cache"), 0o700)
+	_ = os.WriteFile(filepath.Join(a.Cfg.DataDir, ".cap-test-456", "cache", "state.json"), []byte("{}"), 0o600)
 	_ = os.MkdirAll(filepath.Join(a.Cfg.DataDir, "dependency-check", "analysis-9"), 0o700)
 	a.purgeSkillStages()
-	for _, p := range []string{".cap-skill-123", filepath.Join("dependency-check", "analysis-9")} {
+	for _, p := range []string{".cap-skill-123", ".cap-test-456", filepath.Join("dependency-check", "analysis-9")} {
 		if _, err := os.Stat(filepath.Join(a.Cfg.DataDir, p)); !os.IsNotExist(err) {
 			t.Fatalf("%s left", p)
 		}

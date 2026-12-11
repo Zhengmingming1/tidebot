@@ -10468,3 +10468,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 12-10 09:57 那轮列出的只有 INSERT 没有 DELETE 的表（`capability_events`、`amendment_messages`、`canary_runs`、`run_flags`）仍待逐个确认。
 - 待审阅（从未批准）的插件版本被放弃时，版本文件夹是否回收，待查。
 - `.cap-test-*`（扩展连接测试的临时目录）在 `DataDir` 下，崩溃留下的不在启动清理的模式里。
+
+## 2026-12-10 21:56 Pacific/Honolulu (HST)：启动时清掉扩展连接测试崩溃留下的 `.cap-test-*` 临时目录（缺少清理）
+
+接上一轮的后续想法「`.cap-test-*`（扩展连接测试的临时目录）在 `DataDir` 下，崩溃留下的不在启动清理的模式里」。
+
+- **问题**：扩展 › 连接测试遇到 stdio MCP 组件时，在 `<data>/.cap-test-*` 建临时目录，并把它当作被测服务的 `HOME` / `TMPDIR`（`capability_testservice.go`），正常返回时 `os.RemoveAll`。测试最长 10 秒，期间崩溃、强制退出或断电，这个目录就留在数据目录里；被测服务若往 HOME 写状态或缓存（如 npm / uv 缓存），残留可能不小。启动清理 `purgeSkillStages` 已清 `.cap-skill-*`、`dependency-check/analysis-*`、`button-*`，唯独漏了 `.cap-test-*`，之后没有任何入口能回收。
+- **改法**（只加清理，不加任何限制）：`purgeSkillStages` 的模式列表加上 `.cap-test-*`，仍只删 `Lstat` 为目录的项（符号链接不跟随）。启动时没有任何连接测试在跑，不会误删正在用的目录。
+- **前后对比**：模拟崩溃留下 `.cap-test-456/cache/state.json`，启动清理后（`TestPurgeSkillStages`）：改前留下，改后删除；原有的 `.cap-skill-*` 等照旧删除，`dependency-check` 目录本身保留。
+- **测试**：`TestPurgeSkillStages` 扩展（改前失败：`.cap-test-456 left`）。`go test ./...`（48 个包通过）、`go vet ./...`（`internal/app` 另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是性能改动，不是界面改动**，没有截图。
+
+**顺带核实（不改代码）**：上一轮列出的只有 INSERT 没有 DELETE 的表：
+- `capability_events`：有 `capability_events_no_delete` 触发器，是有意只追加的审计记录，每个扩展只读最新 200 条；不清理。
+- `run_flags`：产品代码从不删除 `runs` 行（运行保留策略只删日志 / 产物文件），所以不会成为孤儿，每条运行至多一行。
+- `amendment_messages`：删除任务只是归档（`status='archived'`），任务行一直在，且修改记录属于任务历史；不清理。
+- `canary_runs`：金丝雀历史；有金丝雀记录的技能在卸载扩展时会被保留（「retained by canary history」），不会留下指向已删技能的行。
+
+**后续想法**：
+- 待审阅（从未批准）的插件版本被放弃时，版本文件夹是否回收，仍待查（待审阅的插件在列表里有「待审阅」卡片，可继续审阅或卸载；卸载已会删版本文件夹）。
+- 系统临时目录里的 `tidebot-*`（备份、AI 生成插件、插件上传暂存等）崩溃后留下，是否需要启动时按年龄清理，待查（Windows 不会自动清 `%TEMP%`）。
+- 恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录（回滚失败时有意保留供手动恢复），启动时是否提示或清理，待查。
