@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +15,70 @@ import (
 const desktopHeldShown = 3
 
 // desktopHeld counts the desktop system notices quiet hours held back and keeps the
-// first few titles for the summary shown when the window ends.
+// first few titles for the summary shown when the window ends. The count is also kept
+// in the settings table (desktopHeldKey), so quitting or restarting the desktop app
+// during the window (or a crash, an OS update reboot) no longer drops the summary.
 type desktopHeld struct {
 	mu     sync.Mutex
+	loaded bool
 	n      int
 	titles []string
+}
+
+// desktopHeldKey stores what quiet hours held for the desktop: {"n":…,"titles":[…]}.
+// Not a user setting; written only by the desktop shell's loop, removed (set to
+// "null") once the summary is shown.
+const desktopHeldKey = "desktop.quiet_held"
+
+type desktopHeldState struct {
+	N      int      `json:"n"`
+	Titles []string `json:"titles"`
+}
+
+// deskHeldLoadLocked reads what an earlier run of the desktop app held, once per process.
+// h.mu must be held.
+func (a *App) deskHeldLoadLocked(ctx context.Context) {
+	h := &a.deskHeld
+	if h.loaded || a.Auth == nil {
+		return
+	}
+	raw, err := a.Auth.GetSetting(ctx, desktopHeldKey)
+	if err != nil {
+		return // try again on the next call
+	}
+	h.loaded = true
+	var st desktopHeldState
+	if raw == "" || json.Unmarshal([]byte(raw), &st) != nil || st.N <= 0 {
+		return
+	}
+	if len(st.Titles) > desktopHeldShown {
+		st.Titles = st.Titles[:desktopHeldShown]
+	}
+	h.n += st.N
+	for _, t := range st.Titles {
+		if len(h.titles) < desktopHeldShown {
+			h.titles = append(h.titles, t)
+		}
+	}
+}
+
+// deskHeldSaveLocked writes the current count (n 0 clears it). h.mu must be held.
+func (a *App) deskHeldSaveLocked(ctx context.Context) {
+	h := &a.deskHeld
+	if a.Auth == nil {
+		return
+	}
+	v := "null"
+	if h.n > 0 {
+		b, err := json.Marshal(desktopHeldState{N: h.n, Titles: h.titles})
+		if err != nil {
+			return
+		}
+		v = string(b)
+	}
+	if err := a.Auth.SetSetting(ctx, desktopHeldKey, v); err != nil && a.Log != nil {
+		a.Log.Warn("desktop quiet hours: save held notices", "error", err)
+	}
 }
 
 // notifyNow is the clock the quiet-hours check uses (the notify service's, for tests).
@@ -63,12 +123,15 @@ func (a *App) DesktopDeliver(e Event) (title, body string, ok bool) {
 	if !ok || !desktopHoldable(e) || !a.desktopQuiet(context.Background()) {
 		return title, body, ok
 	}
+	ctx := context.Background()
 	h := &a.deskHeld
 	h.mu.Lock()
+	a.deskHeldLoadLocked(ctx)
 	h.n++
 	if len(h.titles) < desktopHeldShown {
 		h.titles = append(h.titles, title)
 	}
+	a.deskHeldSaveLocked(ctx)
 	h.mu.Unlock()
 	return "", "", false
 }
@@ -77,16 +140,21 @@ func (a *App) DesktopDeliver(e Event) (title, body string, ok bool) {
 // window is over (or the setting was cleared), and forgets them; ok is false while
 // nothing is held or the window is still on. The bell keeps every notice in full.
 func (a *App) DesktopHeldDue() (title, body string, ok bool) {
+	ctx := context.Background()
 	h := &a.deskHeld
 	h.mu.Lock()
+	a.deskHeldLoadLocked(ctx)
 	n := h.n
 	h.mu.Unlock()
-	if n == 0 || a.desktopQuiet(context.Background()) {
+	if n == 0 || a.desktopQuiet(ctx) {
 		return "", "", false
 	}
 	h.mu.Lock()
 	n, titles := h.n, h.titles
 	h.n, h.titles = 0, nil
+	if n > 0 {
+		a.deskHeldSaveLocked(ctx)
+	}
 	h.mu.Unlock()
 	if n == 0 {
 		return "", "", false
@@ -101,8 +169,13 @@ func (a *App) DesktopHeldDue() (title, body string, ok bool) {
 
 // WatchDesktop shows a system notification (via show) for each bus event the desktop
 // speaks about, holding non-urgent ones during quiet hours, and checks every tick
-// whether a quiet window has ended. It returns when ch closes or ctx is done.
+// whether a quiet window has ended. A summary still owed from before the desktop app
+// last quit is shown at once when the window is already over. It returns when ch
+// closes or ctx is done.
 func (a *App) WatchDesktop(ctx context.Context, ch <-chan Event, tick time.Duration, show func(id, title, body string)) {
+	if title, body, ok := a.DesktopHeldDue(); ok {
+		show("held", title, body)
+	}
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
