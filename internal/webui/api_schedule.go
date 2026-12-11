@@ -25,6 +25,11 @@ type scheduleItem struct {
 	Skipped bool `json:"skipped,omitempty"`
 	// QuietUntil: the run falls in quiet hours and starts when they end (RFC3339 UTC).
 	QuietUntil string `json:"quiet_until,omitempty"`
+	// SkillMissing: what this task's firing would find gone (see taskSkillMissing), so
+	// the home page's "Next 24 hours" can say the run will pause the task instead of
+	// listing it like any other. Workflow: the task runs a workflow (tooltip wording).
+	SkillMissing []string `json:"skill_missing,omitempty"`
+	Workflow     bool     `json:"workflow,omitempty"`
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -77,7 +82,36 @@ func (s *Server) upcoming(ctx context.Context, horizon time.Duration, max int) (
 	if len(out) > max {
 		out = out[:max]
 	}
+	s.markScheduleSkillMissing(ctx, out)
 	return out, nil
+}
+
+// markScheduleSkillMissing fills SkillMissing / Workflow of the upcoming runs that are
+// listed (after the cut), one task lookup per distinct task.
+func (s *Server) markScheduleSkillMissing(ctx context.Context, items []scheduleItem) {
+	if s.deps.Tasks == nil || len(items) == 0 {
+		return
+	}
+	type gone struct {
+		names []string
+		wf    bool
+	}
+	byTask := map[string]gone{}
+	seen, steps := map[string]bool{}, map[string][]string{}
+	for i := range items {
+		id := items[i].TaskID
+		g, ok := byTask[id]
+		if !ok {
+			if v, err := s.deps.Tasks.Get(ctx, id); err == nil {
+				g.names = s.taskSkillMissing(ctx, toTaskDTO(v), v.Spec, seen, steps)
+				g.wf = v.Spec != nil && v.Spec.WorkflowID != ""
+			}
+			byTask[id] = g
+		}
+		if len(g.names) > 0 {
+			items[i].SkillMissing, items[i].Workflow = g.names, g.wf
+		}
+	}
 }
 
 func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {

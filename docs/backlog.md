@@ -10441,3 +10441,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 百炼的「You exceeded your current quota, please check your plan and billing details.」在百炼是 TPM 限流（应重试），在 OpenAI 是额度用完；现在因含 billing 归为 `billing_error`，可按服务商区分（需要把运行的 provider 传进分类）。
 - MiniMax 若加入预设，再收集它的额度 / 审查原文。
 - Coding Plan 的周额度在每周一 00:00（UTC+8）重置、月额度在订阅日重置，可在 `usage_limit` 说明里给出预计恢复时间。
+
+## 2026-12-10 18:14 Pacific/Honolulu (HST)：首页「接下来 24 小时」和「任务 · 最近 10 次」标出「技能已不存在」（BUG，必败控件没有提示）
+
+接 12-09 21:54 那轮的后续想法「首页『最近任务』卡片可带『技能已不存在』标记」。任务列表、任务页、按钮页、工作流页都已标出，首页却还没有：首页「接下来 24 小时」把技能已不存在的任务照常列成即将运行，展开「任务 · 最近 10 次」也看不出异常，要进任务列表才知道。
+
+- **改法**（只加提示，不加任何限制）：
+  - `/api/dashboard`：`next` 里每条即将运行的记录、`tasks` 里每个未暂停的任务，新增 `skill_missing`（名字列表）和 `workflow`（工作流任务，决定 tooltip 措辞）。判断复用任务列表的 `taskSkillMissing`，同一请求内按「技能@版本」「工作流@版本」缓存；每个不同任务只读一次。`/api/schedule`、`/api/overview` 的 `schedule` 走同一个 `upcoming`，也带上。
+  - 首页：「接下来 24 小时」每行的时间 / 计划说明后面、「任务 · 最近 10 次」任务名后面，画与任务列表同一个红色小标签「技能已不存在」（新增 `homeSkillPill` 转调 `taskSkillPill`，tooltip、转义、中英文案一致）；已暂停的任务照旧显示暂停标签。手动跳过一次后原地重画该行，标签保留。
+  - 注意：数据库连接池只有 1 个连接（`SetMaxOpenConns(1)`）。最初把读任务放在遍历 `tasks` 查询结果的循环里，请求一直等自己占着的连接，`/api/dashboard` 挂住；改为结果读完、关闭后再逐个读任务。
+- **前后对比**（演示数据：3 个任务绑定 `repo-summary`，删掉该技能；1024×655）：
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| 首页「接下来 24 小时」里技能已不存在的即将运行（9 条中 8 条） | 0 / 8 有提示 | 8 / 8 带红标签，tooltip 列技能名与后果 |
+| 首页「任务 · 最近 10 次」（6 个任务中 3 个） | 0 / 3 | 3 / 3 |
+| `/api/dashboard` 的 `next` / `tasks` 带 `skill_missing` | 无字段 | 有，正常任务不带 |
+
+- **测试**：`internal/webui/home_skill_gone_test.go`（跟随已删技能的定时任务与手动任务、工作流任务的失效步骤标出并带 `workflow`；正常任务、已「技能缺失暂停」的任务不标，暂停任务不在 24 小时列表；node 下 `homeSkillPill` 空时不出、转义、技能 / 工作流两种 tooltip、不出链接；接线与 CSS）。`TestQuietUI`、`TestSkipNextUI` 在 node 里单独跑 `next24Row`，补上它现在调用的两个标签函数。`go test ./...`（48 个包通过）、`go vet ./...`（`internal/webui` 另跑 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py --check` 通过。
+- **截图**（Playwright + 系统 Chrome，1024×655，无横向滚动，无页面错误）：`/workspace/tidebot-screens/2026-12-10-home-skill-gone-{before,after}-graphite-light-zh-CN-1024x655.png`、`…-after-graphite-light-en-…`、`…-after-tide-light-zh-CN-…`、`…-after-midnight-dark-zh-CN-…`、`…-{before,after}-health-graphite-light-{zh-CN,en}-…`（不进仓库）。
+- **不是性能改动**：首页每次刷新多读一次涉及的任务（去重后），只读。
+
+**心得**：SQLite 连接池设为 1 时，在 `rows.Next()` 循环里再发查询会直接死锁，而且测试表现为整个包超时，不像普通断言失败。以后在遍历结果时要补数据，先把行收进切片、关掉 `rows`，再查。
+
+**后续想法**：
+- 12-10 09:57 那轮列出的只有 INSERT 没有 DELETE 的表（`capability_events`、`amendment_messages`、`canary_runs`、`run_flags`）仍待逐个确认。
+- 待审阅（从未批准）的插件版本被放弃时，版本文件夹是否回收，待查。
+- `.cap-test-*`（扩展连接测试的临时目录）在 `DataDir` 下，崩溃留下的不在启动清理的模式里。

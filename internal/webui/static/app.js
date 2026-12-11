@@ -1472,7 +1472,7 @@ pick:function(it){skipRun(t,it.getAttribute("data-at"),true,done);}
 function next24Row(s){
 var quiet=!s.skipped&&!!s.quiet_until;
 var lbl=T(s.skipped?"skip.put_back":"skip.this")+" · "+s.task_name+" "+when(s.at);
-return '<li data-at="'+esc(s.at)+'" data-task="'+esc(s.task_id)+'" class="'+(s.skipped?"skipped":quiet?"quiet":"")+'"><span class="tl-dot"></span><span class="tl-time">'+esc(clock(s.at))+'</span><div class="tl-name"><strong>'+esc(s.task_name)+"</strong><small>"+esc(relDay(s.at)+" · ")+(quiet?'<span class="tl-quiet" data-tip="'+esc(T("qh.row_tip",{t:when(s.quiet_until)})+"\n"+cronHuman(s.cron))+'">'+ic("moon","sm")+esc(T("qh.row",{t:clock(s.quiet_until)}))+"</span>":esc(cronHuman(s.cron)))+(s.skipped?'<span class="tl-skipped"> · '+esc(T("skip.skipped"))+"</span>":"")+"</small></div>"+
+return '<li data-at="'+esc(s.at)+'" data-task="'+esc(s.task_id)+'" class="'+(s.skipped?"skipped":quiet?"quiet":"")+'"><span class="tl-dot"></span><span class="tl-time">'+esc(clock(s.at))+'</span><div class="tl-name"><strong>'+esc(s.task_name)+"</strong><small>"+esc(relDay(s.at)+" · ")+(quiet?'<span class="tl-quiet" data-tip="'+esc(T("qh.row_tip",{t:when(s.quiet_until)})+"\n"+cronHuman(s.cron))+'">'+ic("moon","sm")+esc(T("qh.row",{t:clock(s.quiet_until)}))+"</span>":esc(cronHuman(s.cron)))+(s.skipped?'<span class="tl-skipped"> · '+esc(T("skip.skipped"))+"</span>":"")+homeSkillPill(s)+"</small></div>"+
 '<button type="button" class="icon-btn sm tl-skip" data-skip-at="'+esc(s.at)+'" data-tip="'+esc(T(s.skipped?"skip.put_back":"skip.this_tip"))+'" aria-label="'+esc(lbl)+'">'+ic(s.skipped?"undo":"skipFwd","sm")+"</button>"+
 '<a class="link" href="#/tasks/'+enc(s.task_id)+'" aria-label="'+esc(s.task_name)+'">'+ic("chev","sm")+"</a></li>";
 }
@@ -2339,7 +2339,7 @@ if(d.sched_pause&&spAdopt(d.sched_pause,asked||Date.now()))paintCC();
 paintHomePause();
 if($("#beats"))$("#beats").innerHTML='<div class="beats">'+d.tasks.slice(0,6).map(function(t){
 var last=(t.beats||[])[(t.beats||[]).length-1],st=last?(last.status==="succeeded"?"ok":last.status==="running"||last.status==="queued"?"run":last.status==="skipped"?"skip":"bad"):"none";
-return '<div class="beat-row"><a href="#/tasks/'+enc(t.id)+'" class="bn"><span class="sdot '+st+'" aria-hidden="true"></span><span class="bn-t">'+esc(t.name)+"</span>"+(t.status==="paused"?taskPill("paused",t,true):"")+"</a>"+beatsBar(t.beats)+'<span class="b-ago">'+(last?agoHtml(last.at):"—")+"</span></div>";
+return '<div class="beat-row"><a href="#/tasks/'+enc(t.id)+'" class="bn"><span class="sdot '+st+'" aria-hidden="true"></span><span class="bn-t">'+esc(t.name)+"</span>"+(t.status==="paused"?taskPill("paused",t,true):homeSkillPill(t))+"</a>"+beatsBar(t.beats)+'<span class="b-ago">'+(last?agoHtml(last.at):"—")+"</span></div>";
 }).join("")+"</div>";
 $("#recent").innerHTML=runsTable((o.runs||[]).slice(0,5));
 applySizes(page());wireRows(page());
@@ -2632,6 +2632,10 @@ var l=t.skill_missing||[];
 if(!l.length)return "";
 var wf=t.workflow&&t.workflow.id,tip=' data-tip="'+esc(T(wf?"tl.skill_gone_wf_tip":"tl.skill_gone_tip",{l:l.join("\n")}))+'">'+esc(T("wf.skill_gone"))+"</";
 return link&&wf?'<a class="pill bad sm tl-skill-pill" href="#/workflows/'+enc(t.workflow.id)+'"'+tip+"a>":'<span class="pill bad sm tl-skill-pill"'+tip+"span>";
+}
+function homeSkillPill(x){
+if(!(x.skill_missing||[]).length)return "";
+return taskSkillPill({skill_missing:x.skill_missing,workflow:x.workflow?{id:"_"}:null},false);
 }
 function tagChip(name,attrs){return '<span class="ttag h'+tagHue(name)+'"'+(attrs||"")+">"+esc(name)+"</span>";}
 function tagChipsRow(tags){

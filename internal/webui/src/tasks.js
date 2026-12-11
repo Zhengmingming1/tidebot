@@ -39,6 +39,12 @@
     var wf = t.workflow && t.workflow.id, tip = ' data-tip="' + esc(T(wf ? "tl.skill_gone_wf_tip" : "tl.skill_gone_tip", { l: l.join("\n") })) + '">' + esc(T("wf.skill_gone")) + "</";
     return link && wf ? '<a class="pill bad sm tl-skill-pill" href="#/workflows/' + enc(t.workflow.id) + '"' + tip + "a>" : '<span class="pill bad sm tl-skill-pill"' + tip + "span>";
   }
+  // Home page rows (next 24 hours, task health): the same "Skill missing" pill as the task
+  // list, for a dashboard row that carries skill_missing (+ workflow for the wording).
+  function homeSkillPill(x) {
+    if (!(x.skill_missing || []).length) return "";
+    return taskSkillPill({ skill_missing: x.skill_missing, workflow: x.workflow ? { id: "_" } : null }, false);
+  }
   function tagChip(name, attrs) { return '<span class="ttag h' + tagHue(name) + '"' + (attrs || "") + ">" + esc(name) + "</span>"; }
   // tagChipsRow: up to TAG_ROW chips that filter the list, the rest as "+N" with the names in the tooltip.
   function tagChipsRow(tags) {

@@ -4097,3 +4097,7 @@ button.pill.pl-sb { cursor: pointer; border: 0; font: inherit; }
 .table td .tag { white-space: nowrap; }
 .id-chip { flex: none; white-space: nowrap; }
 .sk-table td:first-child { min-width: 200px; }
+
+/* Home: "Skill missing" on upcoming runs and task health rows (same pill as the task list). */
+.timeline .tl-name small .tl-skill-pill { margin-left: 6px; white-space: nowrap; }
+.home-health .beat-row .bn .tl-skill-pill { flex: none; white-space: nowrap; }

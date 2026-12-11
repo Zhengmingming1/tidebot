@@ -134,7 +134,7 @@
         paintHomePause();
         if ($("#beats")) $("#beats").innerHTML = '<div class="beats">' + d.tasks.slice(0, 6).map(function (t) {
           var last = (t.beats || [])[(t.beats || []).length - 1], st = last ? (last.status === "succeeded" ? "ok" : last.status === "running" || last.status === "queued" ? "run" : last.status === "skipped" ? "skip" : "bad") : "none";
-          return '<div class="beat-row"><a href="#/tasks/' + enc(t.id) + '" class="bn"><span class="sdot ' + st + '" aria-hidden="true"></span><span class="bn-t">' + esc(t.name) + "</span>" + (t.status === "paused" ? taskPill("paused", t, true) : "") + "</a>" + beatsBar(t.beats) + '<span class="b-ago">' + (last ? agoHtml(last.at) : "—") + "</span></div>";
+          return '<div class="beat-row"><a href="#/tasks/' + enc(t.id) + '" class="bn"><span class="sdot ' + st + '" aria-hidden="true"></span><span class="bn-t">' + esc(t.name) + "</span>" + (t.status === "paused" ? taskPill("paused", t, true) : homeSkillPill(t)) + "</a>" + beatsBar(t.beats) + '<span class="b-ago">' + (last ? agoHtml(last.at) : "—") + "</span></div>";
         }).join("") + "</div>";
         $("#recent").innerHTML = runsTable((o.runs || []).slice(0, 5));
         applySizes(page()); wireRows(page());

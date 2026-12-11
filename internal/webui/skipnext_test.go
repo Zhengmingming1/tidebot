@@ -132,7 +132,7 @@ function cronHuman(c) { return "every " + c; }
 function enc(s) { return encodeURIComponent(s); }
 function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function ic(n) { return "<i " + n + ">"; }
-` + block + `
+` + pillFns(t, src) + block + `
 var r = next24Row({ at: "2026-11-02T01:00:00Z", task_id: "task_1", task_name: "Daily", cron: "0 9 * * *" });
 if (r.indexOf('class=""') < 0 || r.indexOf("<i skipFwd>") < 0 || r.indexOf("skip.this_tip") < 0 || r.indexOf('data-task="task_1"') < 0) bad.push("row: " + r);
 var k = next24Row({ at: "2026-11-02T01:00:00Z", task_id: "task_1", task_name: "Daily", cron: "0 9 * * *", skipped: true });

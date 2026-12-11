@@ -112,7 +112,7 @@ function enc(s) { return encodeURIComponent(s); }
 function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function ic(n) { return "<i " + n + ">"; }
 function tip(t) { return "<tip>"; }
-` + block + rowBlock + `
+` + pillFns(t, src) + block + rowBlock + `
 var s1 = quietSummary({ from: "23:00", to: "07:00", days: [] });
 if (s1.indexOf("qh.range_next") !== 0 || s1.indexOf("qh.every_day") < 0) bad.push("overnight every day: " + s1);
 var s2 = quietSummary({ from: "12:00", to: "14:00", days: [1, 2, 3, 4, 5] });

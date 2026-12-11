@@ -212,8 +212,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		PauseDetail string `json:"pause_detail,omitempty"`
 		PausedAt    string `json:"paused_at,omitempty"`
 		BreakerAt   int    `json:"breaker_at,omitempty"`
+		// active rows: what the next run would find gone (see taskSkillMissing)
+		SkillMissing []string `json:"skill_missing,omitempty"`
+		Workflow     bool     `json:"workflow,omitempty"`
 	}
 	tasks := []trow{}
+	seen, steps := map[string]bool{}, map[string][]string{}
 	rows, err := s.deps.DB.QueryContext(ctx, `SELECT id, name, status, pause_kind, pause_detail, COALESCE(paused_at, '') FROM tasks WHERE status IN ('active','paused') ORDER BY name`)
 	if err == nil {
 		for rows.Next() {
@@ -232,6 +236,21 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows.Close()
+	}
+	// After the rows are closed: the pool has one connection, and reading a task
+	// takes one too (inside the loop it would wait for itself forever).
+	if s.deps.Tasks != nil {
+		for i := range tasks {
+			t := &tasks[i]
+			if t.Status == "paused" {
+				continue
+			}
+			if v, err := s.deps.Tasks.Get(ctx, t.ID); err == nil {
+				if m := s.taskSkillMissing(ctx, toTaskDTO(v), v.Spec, seen, steps); len(m) > 0 {
+					t.SkillMissing, t.Workflow = m, v.Spec != nil && v.Spec.WorkflowID != ""
+				}
+			}
+		}
 	}
 	start := time.Now().In(s.loc())
 	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, s.loc()).UTC().Format(time.RFC3339)
