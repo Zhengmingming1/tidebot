@@ -6,6 +6,7 @@
   "cli.backup_need_passphrase": "--with-secrets needs a passphrase in the env var %s (it is never read from the command line)",
   "cli.backup_no_passphrase_flag": "there is no --passphrase flag (a passphrase on the command line ends up in shell history); use --with-secrets and put the passphrase in TIDEBOT_BACKUP_PASSPHRASE",
   "cli.backup_none": "No backups yet. Create one: agentctl backup create",
+  "cli.backup_restore_offline": "Restoring runs with agentd stopped, not through the daemon. Run: agentd restore %s (for a backup with secrets, put the passphrase in the env var TIDEBOT_BACKUP_PASSPHRASE; Ctrl+C rolls back; the previous database is kept as tidebot.db.pre-restore)",
   "cli.backup_out_exists": "%s already exists; choose another --out (backups never overwrite a file)",
   "cli.backup_where_elsewhere": "elsewhere",
   "cli.backup_where_folder": "backups folder",

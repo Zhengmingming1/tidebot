@@ -10544,3 +10544,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 上传超过 8 MB 时 Go 的 `ParseMultipartForm` 会把内容写到系统临时目录的 `multipart-*` 文件，崩溃时同样留下；可以用 `(*http.Request).MultipartReader` 自己读，或接受它（请求结束时 `RemoveAll` 会删）。
 - 旧版本留在系统临时目录里的 `tidebot-*`、`plugin-check-home-*` 仍不自动删。
 - 恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录（回滚失败时有意保留供手动恢复），启动时是否提示或清理，仍待查。里面可能有被换下的旧文件，包括密钥文件，不能盲目删。
+
+## 2026-12-11 09:45 Pacific/Honolulu (HST)：`agentd restore` 中途按 Ctrl+C / 关终端不再留下半恢复的安装；设置页的恢复命令改成真实存在的 `agentd restore`（BUG，数据损坏风险 / 命令不可用）
+
+接上一轮后续想法「恢复备份中途崩溃会在 home 下留下 `.tidebot-restore-*` 日志目录，启动时是否提示或清理」。查下来最常见的「崩溃」是用户自己按 Ctrl+C：
+
+- **问题**：
+  - `agentd restore` 没有处理信号。Ctrl+C、关掉终端（SIGHUP）、`kill`（SIGTERM）直接结束进程，`restoreBackup` 里负责回滚的 `defer` 不会执行。中断在「解压到日志目录」时：日志目录（含备份里的数据库副本，带口令时还有密钥文件）留在 home 下，之后没人删；中断在「换文件之后 / 打开数据库之后」：在用的数据库已被换成备份里的，原数据库只剩日志目录里一个编号文件 `old/000003`，没有任何记录说它原来是哪个文件，也没有生成 `tidebot.db.pre-restore`，等于丢了。打开恢复出的数据库要跑迁移、改路径，备份大时要好几秒，正好是最容易按 Ctrl+C 的时候。
+  - 设置 › 数据与备份 › 恢复写的命令是 `agentctl backup restore <file>`，这个子命令不存在：agentd 停着（恢复要求的）时报「连不上 agentd」，开着时报「用法：agentctl backup ls|create|delete」，照着页面操作走不通。
+- **改法**（不加任何限制）：
+  - `RestoreBackup` 用 `signal.NotifyContext` 接住 Interrupt / SIGTERM / SIGHUP（Windows 上 Ctrl+C、关控制台窗口也走这里），恢复在下一个检查点（开始、每个文件解压前、换完文件后、数据库处理完后）停下，返回「restore interrupted; the existing installation was left as it was」，由原有的 `defer` 回滚。换文件本身是一串 rename，不会被打断到一半。
+  - 日志目录里写 `journal.json`：建目录时 `phase: staging`；换文件前改成 `replacing` 并列出每个编号文件对应的原路径（先写临时文件再 rename）。回滚失败时报错里带上 `journal.json` 的位置，手动恢复有据可查。
+  - 下次 `agentd restore` 开始前、以及核心启动时（`purgeRestoreJournals`，在 `purgeScratch` 之后），删掉 `phase` 为 `staging` 的日志目录（还没动过在用的文件）；`replacing`、旧版本留下的（没有 `journal.json`）、读不了的一律保留，启动时在日志里给出路径提示，绝不盲删（里面可能是被换下的唯一一份文件）。
+  - 设置页恢复一行改为 `agentd restore <file.agentbak>`，「带密钥的备份要把口令放进 `TIDEBOT_BACKUP_PASSPHRASE`、原数据库保留为 `tidebot.db.pre-restore`、中途中断会回滚」放在 tooltip（WebUI 文案不写具体按键，`TestPlatformKeys`；命令行提示照写 Ctrl+C）（`row()` 新增可选 `tip`，转义、可 Tab 聚焦）。`agentctl backup restore [文件]` 在连 agentd 之前就给出同样的指引（中英），不再报「连不上」或用法错误。
+- **前后对比**（`TestRestoreSurvivesSignal`：真 `RestoreBackup` 跑在子进程里，在不同检查点给自己发信号；已有 `tidebot.db`、`config.yaml`）：
+
+| 场景（4 种：解压时 / 换文件后 / 数据库处理后 SIGINT，换文件后 SIGTERM） | 改前 | 改后 |
+|---|---|---|
+| 进程被信号直接杀死、不回滚 | 4 / 4 | 0 / 4（返回 interrupted） |
+| 在用的数据库被换掉、原库只剩无名编号文件 | 3 / 4 | 0 / 4 |
+| 留下 `.tidebot-restore-*` 日志目录 | 4 / 4 | 0 / 4 |
+| `agentctl backup restore x.agentbak`（agentd 停着） | 「连不上 agentd」 | 指向 `agentd restore x.agentbak` |
+
+- **测试**：`internal/app/backup_restore_signal_test.go`（unix，子进程 + 真信号，改前 4 个子测试全失败）、`internal/app/backup_restore_journal_test.go`（三个检查点取消都回滚且不留目录、换文件时 `journal.json` 列出数据库的原路径；`purgeRestoreJournals` 只删 staging，保留 replacing / 旧版无 journal / 坏 json / 不相干目录 / 同名文件）、`cmd/agentctl/backup_restore_test.go`（中英、带不带文件、不连 agentd）、`internal/webui/settings_restore_cmd_test.go`（源码与打包后的 app.js 不再出现 `agentctl backup restore`，tip 转义，中英文案）。`go test ./...`、`go vet`（`internal/app`、`cmd/...` 另跑 GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py`、`build-webui.py` 通过。
+- **截图**（Playwright + 系统 Chrome，1024×655，悬停显示 tooltip，无横向滚动、无页面错误）：`/workspace/tidebot-shots/2026-12-11-settings-restore-cmd-{graphite-light-zh-CN,graphite-light-en,tide-light-zh-CN,midnight-dark-zh-CN}-1024x655.png`（不进仓库）。
+- **不是性能改动**。
+
+**参考**：SQLite 的回滚日志（sqlite/sqlite `src/pager.c` 的 hot journal：日志里记下原页面，下次打开时据此判断要不要回滚）——这里借「日志自带阶段和映射，下次启动按阶段决定删还是留」的思路；只借思路，不抄代码。
+
+**心得**：Go 程序默认收到 SIGINT 就直接退出，`defer` 不会跑。凡是靠 `defer` 回滚的离线命令，都要先把信号接住变成 context 取消，否则「事务性」只在不按 Ctrl+C 时成立。这类问题用「子进程里给自己发真信号」的测试最直接，进程内的取消测试证明不了。
+
+**后续想法**：
+- `SIGKILL` / 断电发生在换文件之后，现在能留下带映射的 `journal.json` 并在启动时提示，但仍要手动恢复；可以考虑 `agentd restore --resume` 按 `journal.json` 自动回滚。
+- 两个 `agentd restore` 同时对同一 home 跑时，后一个会删掉前一个还在 staging 的日志目录（本来就会互相覆盖，恢复要求 agentd 停着；可以加一个 home 级的文件锁）。
+- 启动时的「有恢复日志待处理」目前只写日志；可以在设置 › 数据与备份里显示一条提示。

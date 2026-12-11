@@ -14,8 +14,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/buildinfo"
@@ -381,8 +383,13 @@ func (a *App) runAutoBackup(ctx context.Context) {
 // RestoreBackup restores an .agentbak into home. It must run with the daemon stopped
 // (agentd restore). Paths under the old home dir are rewritten to the new one; an
 // existing database is kept as tidebot.db.pre-restore.
+//
+// Ctrl+C, a closed terminal or SIGTERM no longer kill it mid-way: the signal
+// is caught, the restore stops at its next checkpoint and rolls back.
 func RestoreBackup(file, home, passphrase string) (*BackupManifest, error) {
-	return restoreBackup(file, home, passphrase)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return restoreBackup(ctx, file, home, passphrase)
 }
 
 func readJSON(f *zip.File, v any) error {

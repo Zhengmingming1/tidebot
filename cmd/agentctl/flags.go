@@ -117,6 +117,9 @@ func validateArgs(cmd string, args []string) error {
 		if key == "backup create" {
 			return checkBackupCreateFlags(rest)
 		}
+		if key == "backup restore" {
+			return restoreOfflineErr(rest)
+		}
 	}
 	spec, ok := commandFlags[key]
 	if !ok {

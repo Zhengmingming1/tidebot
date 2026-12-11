@@ -288,7 +288,8 @@
       var ntQuietBadAttrs = function (code) {
         return code === "quiet_format" || code === "quiet_same" ? ' aria-invalid="true" title="' + esc(T("set.quiet_stored_bad_tip", { why: T("set." + code) })) + '"' : "";
       };
-      var row = function (key, title, sub, right, cmd) { return '<div class="set-row" id="set-' + key + '"><div class="lbl"><strong>' + esc(title) + "</strong><small>" + esc(sub).replace("{cmd}", cmd ? "<code>" + esc(cmd) + "</code>" : "") + "</small></div>" + right + "</div>"; };
+      // tip (optional): secondary detail for the sub line, shown as a tooltip.
+      var row = function (key, title, sub, right, cmd, tip) { return '<div class="set-row" id="set-' + key + '"><div class="lbl"><strong>' + esc(title) + "</strong><small" + (tip ? ' tabindex="0" data-tip="' + esc(tip) + '"' : "") + ">" + esc(sub).replace("{cmd}", cmd ? "<code>" + esc(cmd) + "</code>" : "") + "</small></div>" + right + "</div>"; };
       var nav = '<nav class="set-nav" aria-label="' + esc(T("nav.settings")) + '">' + SET_SECTIONS.map(function (k) {
         // the notifications entry carries the failing-channel dot (painted again by paintChannelDot)
         var dot = k === "notifications" && state.chFailing ? ' data-tip="' + esc(T("nt.failing_tip", { n: state.chFailing })) + '"' : "";
@@ -442,7 +443,7 @@
         body = storageCardHtml() + '<section class="card" id="set-backups"><div class="card-head"><span class="ico">' + ic("download") + "</span><h2>" + esc(T("set.backup")) + "</h2></div>" +
           row("backup", T("set.backup"), T("set.backup_sub"), '<button class="btn sm" id="bk-now">' + esc(T("set.backup_now")) + "</button>", "agentctl backup create --with-secrets") +
           '<div id="bk-list" class="pad-x"><p class="muted">…</p></div>' +
-          row("restore", T("set.restore"), T("set.restore_sub"), "", "agentctl backup restore <file>") + "</section>";
+          row("restore", T("set.restore"), T("set.restore_sub"), "", "agentd restore <file.agentbak>", T("set.restore_tip")) + "</section>";
         after = function () {
           storageWire();
           // Each row can be deleted (in-app confirm). An archive in the backups folder is

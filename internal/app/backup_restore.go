@@ -31,21 +31,104 @@ type restoreFileJournal struct {
 	byPath  map[string]*restoreFile
 }
 
+// errRestoreInterrupted: Ctrl+C, a closed terminal or a kill reached
+// `agentd restore`; the live files were put back before returning.
+var errRestoreInterrupted = errors.New("restore interrupted; the existing installation was left as it was")
+
+// restoreJournalPattern names journal folders in home; restoreJournalFile in
+// each says how far that restore got, so a later run knows what it may delete.
+const (
+	restoreJournalPattern = ".tidebot-restore-*"
+	restoreJournalFile    = "journal.json"
+	restorePhaseStaging   = "staging"   // only the journal folder was written
+	restorePhaseReplacing = "replacing" // live files may be moved; keep for recovery
+)
+
+type restoreJournalRecord struct {
+	Phase   string `json:"phase"`
+	Entries []struct {
+		Target string `json:"target"`
+		New    string `json:"new,omitempty"`
+		Old    string `json:"old"`
+	} `json:"entries,omitempty"`
+}
+
 func newRestoreFileJournal(home string) (*restoreFileJournal, error) {
-	dir, err := os.MkdirTemp(home, ".tidebot-restore-")
+	dir, err := os.MkdirTemp(home, strings.TrimSuffix(restoreJournalPattern, "*"))
 	if err != nil {
 		return nil, err
 	}
 	j := &restoreFileJournal{dir: dir, byPath: map[string]*restoreFile{}}
-	if err := os.MkdirAll(filepath.Join(dir, "new"), 0o700); err != nil {
-		os.RemoveAll(dir)
-		return nil, err
+	for _, sub := range []string{"new", "old"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "old"), 0o700); err != nil {
+	if err := j.record(restorePhaseStaging); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
 	return j, nil
+}
+
+// record writes journal.json (temp file + rename). In the replacing phase it
+// lists where every numbered file in new/ and old/ belongs, so a journal kept
+// after a failed rollback or a hard crash can be put back by hand.
+func (j *restoreFileJournal) record(phase string) error {
+	rec := restoreJournalRecord{Phase: phase}
+	if phase != restorePhaseStaging {
+		for _, e := range j.entries {
+			rec.Entries = append(rec.Entries, struct {
+				Target string `json:"target"`
+				New    string `json:"new,omitempty"`
+				Old    string `json:"old"`
+			}{e.target, e.staged, e.saved})
+		}
+	}
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(j.dir, restoreJournalFile+".tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(j.dir, restoreJournalFile))
+}
+
+// purgeRestoreJournals removes journal folders in home that a killed restore
+// left while still staging (nothing live was touched; they may hold a copy of
+// the backup, secrets included). Folders that reached the replacing phase, or
+// that an older build left without journal.json, are kept and returned: they
+// can hold the only copy of a replaced file.
+func purgeRestoreJournals(home string) (kept []string) {
+	dirs, _ := filepath.Glob(filepath.Join(home, restoreJournalPattern))
+	for _, d := range dirs {
+		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		var rec restoreJournalRecord
+		b, err := os.ReadFile(filepath.Join(d, restoreJournalFile))
+		if err == nil && json.Unmarshal(b, &rec) == nil && rec.Phase == restorePhaseStaging {
+			if os.RemoveAll(d) == nil {
+				continue
+			}
+		}
+		kept = append(kept, d)
+	}
+	return kept
+}
+
+// purgeRestoreJournals at startup: drop what a killed restore left while
+// staging, and point at any journal that may still hold replaced files.
+func (a *App) purgeRestoreJournals() {
+	if a.Cfg.HomeDir == "" {
+		return
+	}
+	for _, d := range purgeRestoreJournals(a.Cfg.HomeDir) {
+		a.Log.Warn("an interrupted backup restore left files for manual recovery; see journal.json inside", "dir", d)
+	}
 }
 
 // add preflights a destination and gives its staged replacement a unique path.
@@ -151,7 +234,22 @@ func (j *restoreFileJournal) preservePreviousDatabase(dbPath string) error {
 	return os.Rename(dbFile.saved, preRestore.target)
 }
 
-func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr error) {
+// restoreStepHook is called at each interruption checkpoint (tests only).
+var restoreStepHook func(ctx context.Context, step string)
+
+// restoreStep is a checkpoint: once ctx is canceled (Ctrl+C, SIGTERM) the
+// restore stops here and the deferred rollback puts the live files back.
+func restoreStep(ctx context.Context, step string) error {
+	if restoreStepHook != nil {
+		restoreStepHook(ctx, step)
+	}
+	if ctx.Err() != nil {
+		return errRestoreInterrupted
+	}
+	return nil
+}
+
+func restoreBackup(ctx context.Context, file, home, passphrase string) (_ *BackupManifest, retErr error) {
 	zr, err := zip.OpenReader(file)
 	if err != nil {
 		return nil, err
@@ -203,6 +301,10 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
 	}
+	purgeRestoreJournals(home)
+	if err := restoreStep(ctx, "start"); err != nil {
+		return nil, err
+	}
 	j, err := newRestoreFileJournal(home)
 	if err != nil {
 		return nil, err
@@ -214,7 +316,7 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 			return
 		}
 		if err := j.rollback(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("rollback restore: %w", err))
+			retErr = errors.Join(retErr, fmt.Errorf("rollback restore (moved-aside files and their places are listed in %s): %w", filepath.Join(j.dir, restoreJournalFile), err))
 			return // keep the journal for manual recovery
 		}
 		_ = os.RemoveAll(j.dir)
@@ -230,6 +332,9 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 	// Extract everything into the journal first. An archive/read/write failure
 	// therefore cannot damage the live installation at all.
 	for _, n := range names {
+		if err := restoreStep(ctx, "extract"); err != nil {
+			return nil, err
+		}
 		f := files[n]
 		var dst string
 		switch {
@@ -278,7 +383,13 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 			return nil, err
 		}
 	}
+	if err := j.record(restorePhaseReplacing); err != nil {
+		return nil, err
+	}
 	if err := j.replace(); err != nil {
+		return nil, err
+	}
+	if err := restoreStep(ctx, "replaced"); err != nil {
 		return nil, err
 	}
 
@@ -312,6 +423,9 @@ func restoreBackup(file, home, passphrase string) (_ *BackupManifest, retErr err
 		}
 	} else if len(moves) > 0 {
 		return nil, errors.New("restore database is missing")
+	}
+	if err := restoreStep(ctx, "database"); err != nil {
+		return nil, err
 	}
 	if err := j.preservePreviousDatabase(dbPath); err != nil {
 		return nil, err

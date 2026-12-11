@@ -6,6 +6,7 @@
   "cli.backup_need_passphrase": "--with-secrets 需要在环境变量 %s 里提供口令（不从命令行参数读取）",
   "cli.backup_no_passphrase_flag": "没有 --passphrase 参数（口令写在命令行会留在 shell 历史里）；请用 --with-secrets，并把口令放进环境变量 TIDEBOT_BACKUP_PASSPHRASE",
   "cli.backup_none": "还没有备份。新建一个：agentctl backup create",
+  "cli.backup_restore_offline": "恢复备份要先停掉 agentd，不经过守护进程。请运行：agentd restore %s（带密钥的备份把口令放进环境变量 TIDEBOT_BACKUP_PASSPHRASE；中途按 Ctrl+C 会回滚，原数据库保留为 tidebot.db.pre-restore）",
   "cli.backup_out_exists": "%s 已存在，请换一个 --out（备份从不覆盖已有文件）",
   "cli.backup_where_elsewhere": "别处",
   "cli.backup_where_folder": "备份文件夹",

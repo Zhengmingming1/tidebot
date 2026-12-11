@@ -52,6 +52,7 @@ func (a *App) StartDaemon(ctx context.Context) (*Daemon, error) {
 	a.purgeSkillStages()
 	a.purgeAIWork()
 	a.purgeScratch()
+	a.purgeRestoreJournals()
 	a.purgeRunMCP()
 	a.purgeRunSandbox()
 	a.recoverChatSessions(ctx)

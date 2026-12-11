@@ -87,6 +87,9 @@ func backupCmd(cli caller, args []string, w io.Writer, getenv func(string) strin
 		fmt.Fprintln(w, i18n.T("cli.backup_created", out.Path))
 		return nil
 
+	case "restore":
+		return restoreOfflineErr(args)
+
 	case "delete", "rm":
 		id := flagOpt(args, "--id", "")
 		if id == "" && len(args) > 0 && args[0] != "" && args[0][0] != '-' {
@@ -113,6 +116,20 @@ func backupCmd(cli caller, args []string, w io.Writer, getenv func(string) strin
 		return nil
 	}
 	return errors.New(i18n.T("cli.usage_line", backupUsage))
+}
+
+// restoreOfflineErr answers "agentctl backup restore": restoring replaces the
+// database the daemon has open, so it runs with agentd stopped (agentd restore)
+// and cannot go over IPC. Checked before dialing, so it works while agentd is down.
+func restoreOfflineErr(args []string) error {
+	file := "<file.agentbak>"
+	for _, a := range args {
+		if a != "" && a[0] != '-' {
+			file = a
+			break
+		}
+	}
+	return errors.New(i18n.T("cli.backup_restore_offline", file))
 }
 
 func backupWhere(b map[string]any) string {
