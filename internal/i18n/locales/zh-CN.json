@@ -74,6 +74,7 @@
   "notify.channel_up_body": "之前没送达的通知不会补发，可以在通知中心查看。",
   "notify.breaker": "连续失败已暂停：%s",
   "notify.breaker_body": "最近一次错误：%s。修好后在任务页点「恢复」，失败计数会清零。",
+  "notify.retried": "已自动重试 %d 次，仍然失败。",
   "notify.cls.acceptance_failed": "验收未通过",
   "notify.cls.authentication_failed": "认证失败",
   "notify.cls.billing_error": "账户额度或计费问题",

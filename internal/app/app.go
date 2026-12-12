@@ -500,11 +500,20 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		CostUSD: a.RunCostUSD(res), Trigger: opts.TriggerKind}
 	if err != nil {
 		ev.Kind, ev.Detail = EventRunFailed, err.Error()
+		if res.ErrorMessage != "" && !strings.Contains(ev.Detail, res.ErrorMessage) {
+			// claude exits 1 after an API error: the provider's words (masked, as on
+			// the run page) say why, "exit status 1" alone does not
+			ev.Detail = res.ErrorMessage + ": " + ev.Detail
+		}
 	} else if res.Status != "" && res.Status != "succeeded" {
 		ev.Kind, ev.Detail = EventRunFailed, res.Status+": "+res.ErrorMessage
 	} else {
 		a.markAnswerSame(ctx, &ev)
 		a.attachAnswer(ctx, &ev)
+	}
+	if ev.Kind == EventRunFailed && holdFailure(ctx, ev) {
+		// a scheduled attempt: runWithPolicy sends it only if no retry follows
+		return res, err
 	}
 	a.Events.Emit(ev)
 	return res, err

@@ -170,12 +170,12 @@ func (a *App) policyRunsClosing() bool {
 	defer s.mu.Unlock()
 	return s.closing
 }
-func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, fn func()) {
+func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, fn func()) bool {
 	s := &a.policyRuns
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing || ctx.Err() != nil {
-		return
+		return false
 	}
 	if s.timers == nil {
 		s.timers = map[*time.Timer]bool{}
@@ -191,6 +191,7 @@ func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, fn f
 		}
 	})
 	s.timers[timer] = true
+	return true
 }
 func (a *App) stopPolicyRuns() {
 	s := &a.policyRuns

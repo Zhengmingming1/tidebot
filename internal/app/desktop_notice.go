@@ -40,6 +40,9 @@ func (a *App) DesktopNotice(e Event) (title, body string, ok bool) {
 			// tidebot quit mid-run: "didn't finish, rerun it", not the internal marker text
 			return i18n.T("desktop.n.interrupted", name), i18n.T("desktop.n.interrupted_body"), true
 		}
+		if e.Retries > 0 {
+			return i18n.T("desktop.n.failed", name), truncateRunes(i18n.T("notify.retried", e.Retries)+" "+e.Detail, 160), true
+		}
 		return i18n.T("desktop.n.failed", name), truncateRunes(e.Detail, 160), true
 	case EventApprovalNeeded:
 		return i18n.T("desktop.n.approval", name), i18n.T("desktop.n.approval_body", e.Count), true

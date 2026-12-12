@@ -748,7 +748,9 @@ if(!p.name)p.name=T("ntf.quick_task");
 if(/^update_/.test(n.key)){var full=notesPlain(p.detail||"");p.detail=notesSummary(p.detail||"");}
 if(n.key==="breaker_tripped")p.c=pauseClass(p.detail);
 var bk="ntf."+n.key+".b",b=T(bk,p);
-return{t:T("ntf."+n.key+".t",p),b:b===bk?"":b.trim(),full:full||""};
+b=b===bk?"":b.trim();
+if(n.key==="run_failed"&&/^[1-9]\d{0,2}$/.test(p.retries||""))b=T("ntf.retried",{n:p.retries})+(b?" "+b:"");
+return{t:T("ntf."+n.key+".t",p),b:b,full:full||""};
 }
 function notifHref(n){
 var k=n.key||"",pr=n.params||{},id=/^[\w-]{1,64}$/;

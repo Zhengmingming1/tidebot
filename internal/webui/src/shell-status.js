@@ -203,7 +203,10 @@
     // A breaker notice carries the failure class (rate_limit, unknown…): show its words.
     if (n.key === "breaker_tripped") p.c = pauseClass(p.detail);
     var bk = "ntf." + n.key + ".b", b = T(bk, p);
-    return { t: T("ntf." + n.key + ".t", p), b: b === bk ? "" : b.trim(), full: full || "" };
+    b = b === bk ? "" : b.trim();
+    // A scheduled run's failure notice comes once, after its automatic retries: say how many.
+    if (n.key === "run_failed" && /^[1-9]\d{0,2}$/.test(p.retries || "")) b = T("ntf.retried", { n: p.retries }) + (b ? " " + b : "");
+    return { t: T("ntf." + n.key + ".t", p), b: b, full: full || "" };
   }
   // Where a bell row leads: the run it is about, else the page to act on. Task notices
   // (paused after failures / skill missing, budget, amendments to confirm) open the task,

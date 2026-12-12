@@ -37,6 +37,9 @@ type Event struct {
 	// Trigger: the run's trigger kind (cron, retry, manual, button, quick…) for run_*
 	// events, so the desktop can tell runs the owner started from scheduled ones.
 	Trigger string
+	// Retries: a scheduled run_failed that came after this many automatic retries
+	// (earlier attempts that were going to be retried sent no notice of their own).
+	Retries int
 }
 
 // Bus is a tiny non-blocking fan-out. A nil *Bus is valid and drops everything.

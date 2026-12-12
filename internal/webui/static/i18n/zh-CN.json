@@ -1238,6 +1238,7 @@
   "ntf.run_finished.b": "花费 ${cost}",
   "ntf.run_failed.t": "运行失败：{name}",
   "ntf.run_failed.b": "{detail}",
+  "ntf.retried": "已自动重试 {n} 次，仍然失败。",
   "ntf.run_interrupted.t": "运行中断：{name}",
   "ntf.run_interrupted.b": "这次运行还没结束 tidebot 就退出了，已标记为取消，可在“运行”里重跑。",
   "ntf.approval_needed.t": "需要确认：{name}",

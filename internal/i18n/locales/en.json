@@ -74,6 +74,7 @@
   "notify.channel_up_body": "Notices it missed are not resent; they are in the notification center.",
   "notify.breaker": "Paused after repeated failures: %s",
   "notify.breaker_body": "Last error: %s. Fix it, then click Resume on the task page; the failure count starts over.",
+  "notify.retried": "Still failing after %d automatic retries.",
   "notify.cls.acceptance_failed": "acceptance check failed",
   "notify.cls.authentication_failed": "authentication failed",
   "notify.cls.billing_error": "billing or quota",

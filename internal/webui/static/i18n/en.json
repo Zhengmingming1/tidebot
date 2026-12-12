@@ -1238,6 +1238,7 @@
   "ntf.run_finished.b": "Cost ${cost}",
   "ntf.run_failed.t": "Run failed: {name}",
   "ntf.run_failed.b": "{detail}",
+  "ntf.retried": "Still failing after {n} automatic retries.",
   "ntf.run_interrupted.t": "Run interrupted: {name}",
   "ntf.run_interrupted.b": "tidebot quit before this run finished. It is marked canceled; rerun it from Runs.",
   "ntf.approval_needed.t": "Approval needed: {name}",

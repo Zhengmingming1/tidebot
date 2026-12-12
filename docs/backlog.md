@@ -10663,3 +10663,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 铃铛 / 渠道里「运行失败」通知正文的原因说明是否也按消息分类（若是，同样需要服务商），待查。
 - 运行记录只存服务商名字，服务商被删或改地址后无法再判断（上轮遗留）。
 - 百炼 Coding Plan 的周额度 / 月额度可在 `usage_limit` 说明里给出预计恢复时间（上轮遗留）。
+
+## 2026-12-12 01:58 Pacific/Honolulu (HST)：定时运行自动重试时不再每次都发「运行失败」通知，最终失败只发一条并注明重试次数、带上服务商原文（BUG，通知轰炸 / 误报 / 正文无用）
+
+接 12-11 21:52 那轮的后续想法「铃铛 / 渠道里『运行失败』通知正文的原因说明是否也按消息分类」。查下来：通知正文不做分类（所以不需要服务商），但发现两个更实际的问题。
+
+- **问题 1（重复 / 误报）**：`RunPromptEx` 每次运行结束都发 `run_failed`，不管 `runWithPolicy` 接下来会不会重试。默认重试 2 次的定时任务碰上可重试的错误（限流、过载、网络），一次触发在铃铛、聊天渠道 / 邮件、桌面各发 3 条「运行失败」；第一次失败、重试成功的，也先发 1 条「运行失败」（误报），之后什么都不说。
+- **问题 2（正文无用）**：Claude Code 报 API 错误后以 1 退出，`err` 只是 `exit status 1`，服务商原文在 `res.ErrorMessage`（运行页显示的那句）。通知正文用的是 `err.Error()`，所以铃铛 / 渠道 / 桌面只写「exit status 1」。
+- **改法**（不加任何限制，重试次数、熔断不变）：
+  - `runWithPolicy` 改为 `runPolicyAttempt(…, held *Event)`：每次尝试在 ctx 里放一个 `failureSink`，`RunPromptEx` 发现有 sink 时把 `run_failed` 事件交给它（`holdFailure`），不直接发。决定重试时把这条交给下一次尝试（闭包传递，不用全局 map）；不再重试时发出，`Event.Retries` = 之前已重试的次数；重试成功则丢掉，只有成功那条照常（按任务设置）。
+  - 重试没能跑起来（tidebot 正在退出、任务暂停、同任务已有等待中的运行、目录被拒）时把手上那条失败发出，不丢；`schedulePolicyRetry` 返回是否排上，没排上同样发出。重试的 ctx 换掉上一次的 sink。
+  - 立即运行、按钮、快速运行、会话等不经 `runWithPolicy` 的运行没有 sink，行为不变。
+  - 通知正文：`err` 不含 `res.ErrorMessage` 时前面加上它（已按 API key 打码，与运行页同一句）。`Retries > 0` 时，渠道 / 邮件正文开头加「已自动重试 N 次，仍然失败。」（`notify.retried`），桌面通知同样（160 字内），铃铛按 `params.retries` 用查看者的语言显示（`ntf.retried`，只认 1–3 位数字）。
+- **参考**：louislam/uptime-kuma `server/model/monitor.js`：监控失败但还有重试次数时状态记为 PENDING，不发通知，重试用完转为 DOWN 才发（`isImportantForNotification`）。只借鉴「重试期间不通知」的思路，没有抄代码。
+- **前后对比**（mock claude，`TIDEBOT_MOCK_FAIL_MSG="API Error: overloaded_error"`，RetryMax 默认 2）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 一次触发、3 次都失败 | 3 条「运行失败」 | 1 条，链到最后一次运行，「已自动重试 2 次，仍然失败。」 |
+| 第一次失败、重试成功 | 1 条「运行失败」+ 成功通知（按任务设置） | 0 条失败 |
+| 不可重试（authentication_failed） | 1 条 | 1 条（正文不变） |
+| 通知正文 | `exit status 1` | `API Error: overloaded_error: exit status 1` |
+| 带着失败的重试没能跑（正在退出） | — | 发出手上那条，不丢 |
+
+- **测试**：`internal/app/retry_notice_test.go`（`TestScheduledRetryNotifiesOnce` 三种场景 + 渠道 / 桌面正文；`TestHeldFailureSentWhenRetryCannotRun`；`TestHoldFailureOnlyInScheduledAttempt`），在改前的代码上同样场景测得 3 条 / 1 条误报 / 正文 `exit status 1`。`internal/webui/notif_retried_test.go`（node 跑铃铛 `notifText`，中英两种语言；无 retries / 非法值 / 成功通知不变）。`go test ./...` 全部通过，新测试与 `TestRetryThenBreaker`、`TestRunEventCarriesTrigger` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l`、`scripts/check-i18n.py` 通过。
+- **界面**：只在铃铛正文前加一句，截图 `/workspace/tidebot-shots/2026-12-12-retry-notice.png`（石墨、中文、1024×655）与 `-en.png`。
+
+**心得**：「要不要通知」应该在「这件事结束了没有」的地方决定。运行层只知道一次尝试失败了，重试策略层才知道整次触发是否结束；把事件先交给策略层（ctx 里的 sink）比在运行层猜更干净，其它入口完全不受影响。
+
+**后续想法**：
+- 工作流任务（任务目标是工作流）整次运行结束时不发 `run_finished` / `run_failed`（节点运行被 `TriggerKind == "workflow"` 挡掉，`runTaskWorkflow` 自己也不发）：定时工作流失败只有熔断暂停时才有通知，与「工作流同样」的产品模型不符。下一轮可在 `runTaskWorkflow` 结束时按工作流运行发一条（同样经过 sink，带工作流运行链接）。
+- tidebot 退出时已排上但还没跑的重试会丢掉（重启后不补跑），手上的失败通知也随之丢失；运行页有失败记录。可考虑在 `stopPolicyRuns` 时发出这些通知。
+- 会话 / 运行对话框的失败通知正文同样受益于 `ErrorMessage`，但仍是英文原文；可考虑在正文前加分类说明（需要服务商，见 `ClassifyAt`）。

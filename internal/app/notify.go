@@ -49,6 +49,10 @@ func (a *App) EventToMessage(e Event) (notify.Message, bool) {
 	case EventRunFailed:
 		m.Params["run"] = e.RunID
 		m.Title, m.Body = i18n.T("desktop.n.failed", shown), e.Detail
+		if e.Retries > 0 {
+			m.Params["retries"] = strconv.Itoa(e.Retries)
+			m.Body = i18n.T("notify.retried", e.Retries) + "\n" + e.Detail
+		}
 		if strings.HasPrefix(e.Detail, db.RunInterruptedMsg) {
 			// routed like a failure (same rules), shown as "didn't finish, rerun it"
 			m.Key = "run_interrupted"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"sync"
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/cost"
@@ -26,6 +27,32 @@ func (a *App) runTaskScheduled(ctx context.Context, task db.Task) error {
 }
 
 func (a *App) runWithPolicy(ctx context.Context, task db.Task, trigger, bucket string, attempt int) {
+	a.runPolicyAttempt(ctx, task, trigger, bucket, attempt, nil)
+}
+
+// runPolicyAttempt is one attempt of a scheduled run. Its "run failed" notice is held
+// (holdFailure) until the retry decision: an attempt that will be tried again sends
+// nothing and hands its notice to the retry (held), so one firing that fails three
+// times sends one notice, and one that a retry rescues sends none, as uptime-kuma
+// keeps a monitor "pending" while it retries and notifies only when it goes down.
+// The notice that is sent says how many retries came before it.
+func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucket string, attempt int, held *Event) {
+	sink := &failureSink{}
+	ctx = context.WithValue(ctx, failureSinkKey{}, sink)
+	passed, succeeded := false, false
+	defer func() {
+		if passed {
+			return // the retry carries the notice
+		}
+		if ev := sink.take(); ev != nil {
+			ev.Retries = attempt
+			a.Events.Emit(*ev)
+		} else if held != nil && !succeeded {
+			// this attempt never got to run (closing, task paused, folder refused…):
+			// the earlier failure is still the news
+			a.Events.Emit(*held)
+		}
+	}()
 	release, ok := a.enterPolicyRun(task)
 	if !ok {
 		return
@@ -87,10 +114,19 @@ func (a *App) runWithPolicy(ctx context.Context, task db.Task, trigger, bucket s
 		}
 	}
 	class, retryable := policy.ClassifyAt(errMsg, baseURL)
+	succeeded = err == nil
 	if err != nil && retryable && attempt < p.RetryMax {
 		wait := policy.Backoff(attempt+1, rand.New(rand.NewSource(time.Now().UnixNano())))
 		a.Log.Info("retry scheduled", "task_id", task.ID, "class", class, "attempt", attempt+1, "in", wait.String())
-		a.schedulePolicyRetry(ctx, a.retryDelay(wait), func() { a.runWithPolicy(ctx, task, "retry", bucket, attempt+1) })
+		next := held
+		if ev := sink.peek(); ev != nil {
+			next = ev
+		}
+		// the retry's own context, without this attempt's sink
+		rctx := context.WithValue(ctx, failureSinkKey{}, (*failureSink)(nil))
+		if a.schedulePolicyRetry(rctx, a.retryDelay(wait), func() { a.runPolicyAttempt(rctx, task, "retry", bucket, attempt+1, next) }) {
+			passed = true
+		}
 		return
 	}
 	_, tripped, _ := a.Policy.RecordOutcome(ctx, task.ID, err == nil)
@@ -187,4 +223,42 @@ func (a *App) retryDelay(d time.Duration) time.Duration {
 func (a *App) catchup(task db.Task, missed []time.Time, now time.Time) int {
 	p := a.Policy.Get(context.Background(), task.ID)
 	return policy.CatchupRuns(p.Catchup, missed, now, time.Duration(p.CatchupGraceMinutes)*time.Minute)
+}
+
+// failureSink holds the "run failed" event of a scheduled attempt (see runPolicyAttempt).
+type failureSink struct {
+	mu sync.Mutex
+	ev *Event
+}
+
+type failureSinkKey struct{}
+
+func (s *failureSink) peek() *Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ev == nil {
+		return nil
+	}
+	e := *s.ev
+	return &e
+}
+
+func (s *failureSink) take() *Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.ev
+	s.ev = nil
+	return e
+}
+
+// holdFailure keeps ev for the scheduled attempt running under ctx, if any (true then).
+func holdFailure(ctx context.Context, ev Event) bool {
+	s, _ := ctx.Value(failureSinkKey{}).(*failureSink)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ev = &ev
+	return true
 }
