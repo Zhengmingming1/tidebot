@@ -78,7 +78,15 @@ func (a *App) runWithPolicy(ctx context.Context, task db.Task, trigger, bucket s
 	if err != nil {
 		errMsg = err.Error()
 	}
-	class, retryable := policy.Classify(errMsg)
+	baseURL := ""
+	if err != nil && a.Tasks != nil {
+		// the same provider words can mean a throttle at one provider and an empty
+		// account at another (policy.ClassifyAt)
+		if view, verr := a.Tasks.Get(ctx, task.ID); verr == nil {
+			baseURL = a.providerBaseURL(a.taskProviderName(ctx, task, &view))
+		}
+	}
+	class, retryable := policy.ClassifyAt(errMsg, baseURL)
 	if err != nil && retryable && attempt < p.RetryMax {
 		wait := policy.Backoff(attempt+1, rand.New(rand.NewSource(time.Now().UnixNano())))
 		a.Log.Info("retry scheduled", "task_id", task.ID, "class", class, "attempt", attempt+1, "in", wait.String())

@@ -10604,3 +10604,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 桌面应用没开着的那段时间里核心也没跑，不会有新通知；但服务器模式下核心在跑、桌面只是另开的窗口时，桌面不会补弹这段时间的通知（铃铛有），是否需要待观察。
 - 点系统通知打开对应运行 / 铃铛（多轮遗留）。
+
+## 2026-12-11 18:00 Pacific/Honolulu (HST)：百炼的 TPM 限流「You exceeded your current quota…」不再当成「服务商余额不足」，定时运行和工作流节点照常重试（BUG，误报暂停原因 / 不该失败的运行失败）
+
+接 12-10 13:59 那轮的后续想法「百炼的『You exceeded your current quota, please check your plan and billing details.』在百炼是 TPM 限流（应重试），在 OpenAI 是额度用完；可按服务商区分（需要把运行的 provider 传进分类）」。
+
+- **问题**：百炼官方错误码里，`Throttling.AllocationQuota` / `insufficient_quota`（429）有两种说法：「Allocated quota exceeded, please increase your quota limit.」和 OpenAI 原句「You exceeded your current quota, please check your plan and billing details.」，原因都是每秒 / 每分钟 Token 数（TPS/TPM）限流，一分钟内恢复。前一种照常按 `rate_limit` 重试；后一种因为含 `billing` 被 `policy.Classify` 归为 `billing_error`：用 Qwen 预设的定时任务碰上 TPM 限流直接失败、不重试、计入熔断，运行页说「服务商账户余额不足」，叫人去充值一个有钱的账户。同一句话在 OpenAI（经代理接入时）确实是余额用完，不能一律改成限流。
+- **改法**（只改分类，不加任何限制）：
+  - `policy.ClassifyAt(msg, baseURL)`：`Classify(msg)` 等于 `ClassifyAt(msg, "")`。只有服务商的 base URL 是百炼（`*.aliyuncs.com` 下有 `dashscope` / `dashscope-*` 一级，覆盖 3 个 Qwen 预设和 dashscope-intl / -us 等自定义地址；`dashscope.aliyuncs.com.evil.x`、`notdashscope.aliyuncs.com` 不算）且消息含 `exceeded your current quota`、又不是欠费 / Coding Plan 额度用完时，才归为 `rate_limit`（可重试）。其它服务商、不知道服务商时行为不变。
+  - 定时运行（`runWithPolicy`）：失败时按任务实际用的服务商（抽出 `taskProviderName`，与 `runTaskTriggerOn` 同一判断：任务规格 → 旧 provider_id 列 → 默认）取 base URL 再分类。
+  - 工作流节点重试：`workflow.Service.ProviderBaseURL` 钩子（app 接 `providerBaseURL`），按本次运行的服务商分类。
+  - 运行列表 / 运行详情的 `error_info`：只有当前页有含这句话的错误时，才在结果集关闭后（连接池只有 1 个连接）列一次服务商，按运行记录的 `provider_name` 重新解释；服务商已删的仍按余额不足显示。
+- **前后对比**：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| Qwen 预设的定时任务碰上「You exceeded your current quota…」（`TestScheduledDashScopeQuotaRetried`，RetryMax 默认 2） | 1 次运行、不重试、计熔断 1 次 | 3 次运行（照常重试） |
+| 同一句话、非百炼服务商 | 1 次 | 1 次（不变） |
+| 工作流节点 RetryMax=2，百炼服务商（`TestNodeRetryUsesProviderBaseURL`） | 调用 1 次 | 3 次；Anthropic / 未知仍 1 次 |
+| 15 组「3 种原文 × 5 个百炼地址」分类（`TestClassifyAtDashScopeQuota`） | 0 / 15 为 `rate_limit` | 15 / 15 |
+| 运行页 `error_info`（`TestRunErrorInfoDependsOnProvider`） | 百炼的运行 `run_billing_error` | `run_rate_limit`；代理 / 已删服务商仍 `run_billing_error`；一页只列一次服务商，没有这类错误时 0 次 |
+
+- **参考**：阿里云百炼帮助中心「错误码」（help.aliyun.com/zh/model-studio/error-code，`Throttling.AllocationQuota/insufficient_quota` 一条的两种原文与「TPS/TPM 触发限流」的原因）。只用文档里的报错原文做匹配，没有抄代码。
+- **测试**：`internal/policy/classify_provider_quota_test.go`、`internal/app/dashscope_quota_retry_test.go`、`internal/workflow/retry_provider_test.go`、`internal/webui/errinfo_provider_quota_test.go`（把 `ClassifyAt` 的新分支关掉时，前两个失败：15 条 want rate_limit、`qwen (DashScope): runs = 1, want 3`）。`go test ./...`（全部通过）、`go vet ./...`（`internal/{policy,app,webui,workflow}` 另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是性能改动，不是界面改动**（运行页说明换成已有的「请求过于频繁」文案），没有截图。
+
+**心得**：服务商兼容 OpenAI / Anthropic 的报错格式时，会连原文一起照搬，但含义可以完全不同（同一句话：OpenAI 是没钱，百炼是一分钟的限流）。只看消息分类到这一步就不够了，得知道是谁回的；把 base URL 作为可选参数传进分类，旧调用不用改。
+
+**后续想法**：
+- 会话轮次（`chat_sessions.go` 的 `explainError`）、工作流运行页节点的 `error_info` 仍只按消息解释，百炼的这句话在那里还显示「余额不足」（重试已对）；可按会话 / 工作流运行的服务商同样处理。
+- 运行记录只存服务商名字，服务商被删或改了地址后无法再判断；如果以后还有按服务商区分的分类，可考虑在运行行记下 base URL 的主机名。
+- 百炼 Coding Plan 的周额度 / 月额度可在 `usage_limit` 说明里给出预计恢复时间（上轮遗留）。

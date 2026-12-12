@@ -230,7 +230,12 @@ var classifiedRunCodes = []string{
 }
 
 func explainClassified(msg string) *errInfo {
-	class, _ := policy.Classify(msg)
+	return explainClassifiedAt(msg, "")
+}
+
+// explainClassifiedAt is explainClassified for a run whose provider base URL is known.
+func explainClassifiedAt(msg, baseURL string) *errInfo {
+	class, _ := policy.ClassifyAt(msg, baseURL)
 	if class == "" || class == "ok" || class == "unknown" {
 		return nil
 	}

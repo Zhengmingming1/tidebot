@@ -681,24 +681,44 @@ func (a *App) taskOwnerWorkspace(taskID, ws string) bool {
 	return true
 }
 
-func (a *App) runTaskTrigger(ctx context.Context, task db.Task, trigger, bucket string) error {
-	return a.runTaskTriggerOn(ctx, task, trigger, bucket, nil)
-}
-
-// runTaskTriggerOn is runTaskTrigger with an OnStart hook that receives the run id.
-func (a *App) runTaskTriggerOn(ctx context.Context, task db.Task, trigger, bucket string, onStart func(string)) error {
+// taskProviderName is the provider a task's run uses: its spec's, else the legacy
+// provider_id column's, else the default.
+func (a *App) taskProviderName(ctx context.Context, task db.Task, view *tasksvc.TaskView) string {
 	providerName := a.Cfg.DefaultProvider
-	view, err := a.Tasks.Get(ctx, task.ID)
-	if err != nil {
-		return err
-	}
-	if view.Spec != nil && view.Spec.Provider != "" {
+	if view != nil && view.Spec != nil && view.Spec.Provider != "" {
 		providerName = view.Spec.Provider
 	} else if task.ProviderID.Valid && task.ProviderID.String != "" {
 		if prow, err := a.Store.GetProviderByID(ctx, task.ProviderID.String); err == nil {
 			providerName = prow.Name
 		}
 	}
+	return providerName
+}
+
+// providerBaseURL is the base URL of a provider by name ("" = the default); "" when
+// unknown or Anthropic's own API. For policy.ClassifyAt.
+func (a *App) providerBaseURL(name string) string {
+	if name == "" {
+		name = a.Cfg.DefaultProvider
+	}
+	if a.Registry == nil {
+		return ""
+	}
+	p, _ := a.Registry.Get(name)
+	return p.BaseURL
+}
+
+func (a *App) runTaskTrigger(ctx context.Context, task db.Task, trigger, bucket string) error {
+	return a.runTaskTriggerOn(ctx, task, trigger, bucket, nil)
+}
+
+// runTaskTriggerOn is runTaskTrigger with an OnStart hook that receives the run id.
+func (a *App) runTaskTriggerOn(ctx context.Context, task db.Task, trigger, bucket string, onStart func(string)) error {
+	view, err := a.Tasks.Get(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	providerName := a.taskProviderName(ctx, task, &view)
 	if view.Spec != nil && view.Spec.WorkflowID != "" {
 		return a.runTaskWorkflow(ctx, task, *view.Spec, providerName, bucket, onStart)
 	}

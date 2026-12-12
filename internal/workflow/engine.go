@@ -225,7 +225,11 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if err == nil || persistentFailure || ctx.Err() != nil || attempt >= n.RetryMax {
 			break
 		}
-		if _, retryable := policy.Classify(err.Error()); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) {
+		baseURL := ""
+		if s.ProviderBaseURL != nil {
+			baseURL = s.ProviderBaseURL(provider)
+		}
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) {
 			break
 		}
 		s.retries.Add(1)

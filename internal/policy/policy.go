@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"math/rand"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -112,8 +113,26 @@ RETURNING consecutive_failures`, taskID, initial, now(), ok).Scan(&failures)
 }
 
 // Classify maps a run error to a class and whether a run-level retry makes sense.
+// It does not know which provider answered; ClassifyAt does.
 func Classify(msg string) (class string, retryable bool) {
+	return ClassifyAt(msg, "")
+}
+
+// ClassifyAt is Classify for a run whose provider's base URL is known ("" = unknown
+// or Anthropic's own API). A few provider wordings mean different things at
+// different providers: DashScope (Qwen / Model Studio) answers its tokens-per-minute
+// throttle (Throttling.AllocationQuota / insufficient_quota, 429) with OpenAI's
+// "You exceeded your current quota, please check your plan and billing details."
+// — at OpenAI an empty account, at DashScope a limit that clears within a minute.
+// Before, the "billing" in it made every provider's copy a billing_error: a
+// scheduled Qwen run hit by the TPM throttle was not retried, counted toward the
+// breaker and told the owner to top up an account that had money.
+func ClassifyAt(msg, baseURL string) (class string, retryable bool) {
 	m := strings.ToLower(msg)
+	if m != "" && IsDashScope(baseURL) && strings.Contains(m, "exceeded your current quota") &&
+		!providerBilling(m) && !usageLimit(m) {
+		return "rate_limit", true
+	}
 	switch {
 	case m == "":
 		return "ok", false
@@ -189,6 +208,26 @@ func Classify(msg string) (class string, retryable bool) {
 		return "skill_missing", false
 	}
 	return "unknown", false
+}
+
+// IsDashScope reports whether baseURL is an Alibaba Cloud Model Studio (DashScope)
+// endpoint: the Qwen presets (Beijing pay-as-you-go, both Coding Plans) and the other
+// regions' hosts (dashscope-intl, dashscope-us, …) a custom provider may point at.
+func IsDashScope(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if !strings.HasSuffix(h, ".aliyuncs.com") {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(h, ".aliyuncs.com"), ".") {
+		if label == "dashscope" || strings.HasPrefix(label, "dashscope-") {
+			return true
+		}
+	}
+	return false
 }
 
 // TaskTimeoutMsg and WorkflowTimeoutMsg are tidebot's own words for a run stopped at

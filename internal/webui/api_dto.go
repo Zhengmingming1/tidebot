@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"strconv"
+	"strings"
 
 	"time"
 
@@ -258,7 +259,52 @@ func (s *Server) queryRunsOpt(ctx context.Context, promptMax int, where string, 
 		d.ErrorInfo = explainError(d.Error)
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close() // before reading providers: the pool has one connection
+	s.explainForProviders(ctx, out)
+	return out, nil
+}
+
+// explainForProviders re-explains the few provider errors whose meaning depends on
+// the provider that answered (policy.ClassifyAt): DashScope's tokens-per-minute
+// throttle reads "You exceeded your current quota, please check your plan and
+// billing details." like an empty OpenAI account. Providers are only listed when
+// such an error is on the page.
+func (s *Server) explainForProviders(ctx context.Context, runs []runDTO) {
+	var bases map[string]string
+	for i := range runs {
+		d := &runs[i]
+		if !providerDependent(d.Error) || (d.ErrorInfo != nil && !strings.HasPrefix(d.ErrorInfo.Code, "run_")) {
+			continue
+		}
+		if bases == nil {
+			bases = s.providerBaseURLs(ctx)
+		}
+		if info := explainClassifiedAt(d.Error, bases[d.Provider]); info != nil {
+			d.ErrorInfo = info
+		}
+	}
+}
+
+func providerDependent(msg string) bool {
+	return strings.Contains(strings.ToLower(msg), "exceeded your current quota")
+}
+
+// providerBaseURLs maps provider name to base URL ("" key = the default provider).
+func (s *Server) providerBaseURLs(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	if s.deps.Providers == nil {
+		return out
+	}
+	for _, v := range s.deps.Providers.ListProviders(ctx) {
+		out[v.Name] = v.BaseURL
+		if v.Default {
+			out[""] = v.BaseURL
+		}
+	}
+	return out
 }
 
 // internalDir reports whether p is inside tidebot's own folders (a scratch folder).

@@ -26,6 +26,7 @@ func (a *App) initWorkflows() {
 	a.Workflows.Prepare = a.prepareWorkflow
 	a.Workflows.Admit = a.admitWorkflow
 	a.Workflows.OverBudget = a.workflowOverBudget
+	a.Workflows.ProviderBaseURL = a.providerBaseURL
 	a.Workflows.OnError = func(err error) { a.Log.Error("workflow persistence", "error", err) }
 }
 func (a *App) prepareWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error) {

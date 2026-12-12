@@ -26,12 +26,15 @@ type Service struct {
 	// OverBudget reports, before each node starts, why the run must not go on
 	// ("" = go on). Only called for definitions with a budget.
 	OverBudget func(ctx context.Context, rid string, d Definition) string
-	mu         sync.Mutex
-	active     map[string]context.CancelCauseFunc
-	done       map[string]chan struct{}
-	closing    bool
-	wg         sync.WaitGroup
-	retries    atomic.Uint64
+	// ProviderBaseURL maps a node's provider name ("" = the default) to its base URL,
+	// so a failed node is classified for the provider that answered (policy.ClassifyAt).
+	ProviderBaseURL func(name string) string
+	mu              sync.Mutex
+	active          map[string]context.CancelCauseFunc
+	done            map[string]chan struct{}
+	closing         bool
+	wg              sync.WaitGroup
+	retries         atomic.Uint64
 }
 
 func New(db *sql.DB, execute Executor) *Service {
