@@ -10635,3 +10635,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 会话轮次（`chat_sessions.go` 的 `explainError`）、工作流运行页节点的 `error_info` 仍只按消息解释，百炼的这句话在那里还显示「余额不足」（重试已对）；可按会话 / 工作流运行的服务商同样处理。
 - 运行记录只存服务商名字，服务商被删或改了地址后无法再判断；如果以后还有按服务商区分的分类，可考虑在运行行记下 base URL 的主机名。
 - 百炼 Coding Plan 的周额度 / 月额度可在 `usage_limit` 说明里给出预计恢复时间（上轮遗留）。
+
+## 2026-12-11 21:52 Pacific/Honolulu (HST)：会话轮次、工作流运行与步骤的报错也按服务商解释，百炼 TPM 限流不再在这里显示「余额不足」（BUG，说明与重试行为矛盾）
+
+接 18:00 那轮的后续想法「会话轮次（`explainError`）、工作流运行页节点的 `error_info` 仍只按消息解释，百炼的这句话在那里还显示『余额不足』（重试已对）」。同一条运行，运行页说「请求过于频繁」，会话里和工作流执行页却说「服务商账户额度不足」，引导用户去充值一个有钱的账户；工作流引擎其实已经把这一步当限流重试了。
+
+- **改法**（只改显示，不加任何限制）：
+  - `internal/webui/api_dto.go`：抽出 `providerBaseLookup`（第一次用到才列服务商，一页 / 一个会话最多列一次）和 `explainAtProvider`（只在消息是按服务商区分的那几句、且服务商地址已知时才重算）。包装类代码（`wf_node`「node a: …」、`wf_child_run`「步骤运行失败：…」）保留自己，复制后只重算 `cause`，不改共享的 errInfo。运行页 `explainForProviders` 改用同一套。
+  - 会话：`GET /api/chat-sessions/{id}` 与运行页内嵌的会话，每轮按该轮运行的 `provider` 解释（`chatSessionDetail` 改为 Server 方法）。
+  - 工作流：`/api/workflow-runs`、`/api/workflow-runs/{id}`、任务页的工作流运行列表，运行和每个步骤都按运行的 `provider` 解释（步骤与运行同一服务商，与引擎判断重试一致）。
+- **前后对比**（同一句百炼 TPM 限流原文）：
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| 会话轮次（服务商 qwen / 默认百炼） | `run_billing_error`「额度不足」 | `run_rate_limit`「请求过于频繁」 |
+| 工作流步骤（qwen） | 步骤运行失败：额度不足 | 步骤运行失败：请求过于频繁 |
+| 工作流运行（qwen） | node a > 步骤 > 额度不足 | node a > 步骤 > 请求过于频繁 |
+| 非百炼服务商（proxy / kimi-coding） | 额度不足 | 不变 |
+| 没有这类报错的会话 / 列表列服务商次数 | 0 | 0（有则每页 1 次） |
+
+- **测试**：`internal/webui/errinfo_provider_quota_views_test.go`（会话 5 轮：百炼、代理、默认、普通限流、成功；工作流 qwen / kimi-coding 两次运行的三层 cause 与步骤两层；列表只列一次服务商；不改原 errInfo）。把 `explainAtProvider` 关掉时新测试与原运行页测试共 4 个失败。`go test ./...`、`go vet ./internal/webui`（另跑 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **不是性能改动；界面只换已有文案**，没有截图。
+
+**心得**：同一条报错会出现在运行页、会话、工作流执行页三处，分类只在一处接上服务商就会自相矛盾。按服务商重算放在一个函数里，三处调用，包装层只重算 cause，以后新增的服务商相关分类也只改 `providerDependent` 一处。
+
+**后续想法**：
+- 铃铛 / 渠道里「运行失败」通知正文的原因说明是否也按消息分类（若是，同样需要服务商），待查。
+- 运行记录只存服务商名字，服务商被删或改地址后无法再判断（上轮遗留）。
+- 百炼 Coding Plan 的周额度 / 月额度可在 `usage_limit` 说明里给出预计恢复时间（上轮遗留）。

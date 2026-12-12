@@ -322,10 +322,14 @@ type workflowNodeDTO struct {
 	ErrorInfo *errInfo `json:"error_info,omitempty"`
 }
 
-func workflowRunView(r workflow.Run) workflowRunDTO {
-	out := workflowRunDTO{Run: r, ErrorInfo: explainError(r.Error), Nodes: make([]workflowNodeDTO, len(r.Nodes))}
+// workflowRunView explains the run's and each step's error for the provider the run
+// used (base: providerBaseLookup; every step runs on it), as the engine decided
+// whether to retry the step.
+func workflowRunView(r workflow.Run, base func(string) string) workflowRunDTO {
+	out := workflowRunDTO{Run: r, ErrorInfo: explainAtProvider(explainError(r.Error), r.Error, r.Provider, base),
+		Nodes: make([]workflowNodeDTO, len(r.Nodes))}
 	for i, n := range r.Nodes {
-		out.Nodes[i] = workflowNodeDTO{NodeRun: n, ErrorInfo: explainError(n.Error)}
+		out.Nodes[i] = workflowNodeDTO{NodeRun: n, ErrorInfo: explainAtProvider(explainError(n.Error), n.Error, r.Provider, base)}
 	}
 	return out
 }
@@ -337,8 +341,9 @@ func (s *Server) workflowRunViews(ctx context.Context, runs []workflow.Run) []wo
 	}
 	names := taskNamesByID(ctx, s.deps.DB, ids)
 	out := make([]workflowRunDTO, len(runs))
+	base := s.providerBaseLookup(ctx)
 	for i, r := range runs {
-		out[i] = workflowRunView(r)
+		out[i] = workflowRunView(r, base)
 		out[i].TaskName = names[r.TaskID]
 	}
 	return out

@@ -199,7 +199,7 @@ func (s *Server) runChatRef(ctx context.Context, runID string) *runChatRef {
 
 // chatSessionDetail: the body of GET /api/chat-sessions/{id} (turn list never null, error
 // codes attached); sig is the fingerprint taken before the read, "" when unknown.
-func chatSessionDetail(ctx context.Context, api ChatSessionAPI, id, sig string) (ChatSessionDetail, error) {
+func (s *Server) chatSessionDetail(ctx context.Context, api ChatSessionAPI, id, sig string) (ChatSessionDetail, error) {
 	d, err := api.GetChatSession(ctx, id)
 	if err != nil {
 		return d, err
@@ -207,7 +207,7 @@ func chatSessionDetail(ctx context.Context, api ChatSessionAPI, id, sig string) 
 	if d.TurnList == nil {
 		d.TurnList = []ChatTurn{}
 	}
-	attachTurnErrInfo(d.TurnList)
+	attachTurnErrInfo(d.TurnList, s.providerBaseLookup(ctx))
 	d.Sig = sig
 	return d, nil
 }
@@ -232,7 +232,7 @@ func (s *Server) runChatEmbed(ctx context.Context, ref *runChatRef, status strin
 			sig = v
 		}
 	}
-	d, err := chatSessionDetail(ctx, api, ref.ID, sig)
+	d, err := s.chatSessionDetail(ctx, api, ref.ID, sig)
 	if err != nil {
 		return nil
 	}
@@ -436,7 +436,7 @@ func (s *Server) handleChatSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, out)
 			return
 		}
-		d, err := chatSessionDetail(r.Context(), api, id, sig)
+		d, err := s.chatSessionDetail(r.Context(), api, id, sig)
 		if err != nil {
 			chatErr(w, err)
 			return
@@ -551,8 +551,13 @@ func validChatEffort(e string) bool {
 	return e == "" || e == "low" || e == "medium" || e == "high"
 }
 
-func attachTurnErrInfo(turns []ChatTurn) {
+// attachTurnErrInfo explains each turn's error for the provider its run used
+// (base: providerBaseLookup), like the run page: before, DashScope's TPM throttle
+// read "provider account out of money" in the session while its run said
+// "rate limited".
+func attachTurnErrInfo(turns []ChatTurn, base func(string) string) {
 	for i := range turns {
-		turns[i].ErrorInfo = explainError(turns[i].Error)
+		t := &turns[i]
+		t.ErrorInfo = explainAtProvider(explainError(t.Error), t.Error, t.Provider, base)
 	}
 }

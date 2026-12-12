@@ -273,19 +273,55 @@ func (s *Server) queryRunsOpt(ctx context.Context, promptMax int, where string, 
 // billing details." like an empty OpenAI account. Providers are only listed when
 // such an error is on the page.
 func (s *Server) explainForProviders(ctx context.Context, runs []runDTO) {
-	var bases map[string]string
+	base := s.providerBaseLookup(ctx)
 	for i := range runs {
 		d := &runs[i]
-		if !providerDependent(d.Error) || (d.ErrorInfo != nil && !strings.HasPrefix(d.ErrorInfo.Code, "run_")) {
-			continue
-		}
+		d.ErrorInfo = explainAtProvider(d.ErrorInfo, d.Error, d.Provider, base)
+	}
+}
+
+// providerBaseLookup maps a provider name ("" = the default) to its base URL. The
+// providers are listed once, on the first call, so a page without a
+// provider-dependent error never lists them.
+func (s *Server) providerBaseLookup(ctx context.Context) func(name string) string {
+	var bases map[string]string
+	return func(name string) string {
 		if bases == nil {
 			bases = s.providerBaseURLs(ctx)
 		}
-		if info := explainClassifiedAt(d.Error, bases[d.Provider]); info != nil {
-			d.ErrorInfo = info
-		}
+		return bases[name]
 	}
+}
+
+// explainAtProvider is info (explainError(msg)) explained again for the provider
+// that answered, when msg is one of the provider-dependent errors. A catalog
+// wrapper ("node X: <inner>" on a workflow run) keeps its own code and gets its
+// cause re-explained, so a workflow's failed step reads the same as its run.
+func explainAtProvider(info *errInfo, msg, provider string, base func(string) string) *errInfo {
+	if !providerDependent(msg) {
+		return info
+	}
+	baseURL := base(provider)
+	if baseURL == "" {
+		return info // ClassifyAt(msg, "") is what explainError used
+	}
+	return reexplainAt(info, strings.TrimSpace(msg), baseURL, 0)
+}
+
+func reexplainAt(info *errInfo, msg, baseURL string, depth int) *errInfo {
+	if info == nil || strings.HasPrefix(info.Code, "run_") {
+		if at := explainClassifiedAt(msg, baseURL); at != nil {
+			return at
+		}
+		return info
+	}
+	d := strings.TrimSpace(info.Params["detail"])
+	if depth >= 3 || d == "" || !providerDependent(d) {
+		return info
+	}
+	cp := *info
+	cp.Cause = reexplainAt(info.Cause, d, baseURL, depth+1)
+	return &cp
 }
 
 func providerDependent(msg string) bool {
