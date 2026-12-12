@@ -46,11 +46,11 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 		}
 		if ev := sink.take(); ev != nil {
 			ev.Retries = attempt
-			a.Events.Emit(*ev)
+			a.emitPolicyNotice(*ev)
 		} else if held != nil && !succeeded {
 			// this attempt never got to run (closing, task paused, folder refused…):
 			// the earlier failure is still the news
-			a.Events.Emit(*held)
+			a.emitPolicyNotice(*held)
 		}
 	}()
 	release, ok := a.enterPolicyRun(task)
@@ -120,11 +120,12 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 		a.Log.Info("retry scheduled", "task_id", task.ID, "class", class, "attempt", attempt+1, "in", wait.String())
 		next := held
 		if ev := sink.peek(); ev != nil {
+			ev.Retries = attempt // if the retry never runs, this is the notice sent
 			next = ev
 		}
 		// the retry's own context, without this attempt's sink
 		rctx := context.WithValue(ctx, failureSinkKey{}, (*failureSink)(nil))
-		if a.schedulePolicyRetry(rctx, a.retryDelay(wait), func() { a.runPolicyAttempt(rctx, task, "retry", bucket, attempt+1, next) }) {
+		if a.schedulePolicyRetry(rctx, a.retryDelay(wait), next, func() { a.runPolicyAttempt(rctx, task, "retry", bucket, attempt+1, next) }) {
 			passed = true
 		}
 		return

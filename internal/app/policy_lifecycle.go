@@ -26,7 +26,11 @@ type policyRunState struct {
 	closing bool
 	locks   map[string]*taskPolicyLock
 	waits   map[string]*policyWait
-	timers  map[*time.Timer]bool
+	// timers: pending retries, each with the "run failed" notice it carries (nil if none)
+	timers map[*time.Timer]*Event
+	// dropped: failure notices whose retry will never run because tidebot is
+	// quitting; flushPolicyNotices writes them before the database closes
+	dropped []Event
 	wg      sync.WaitGroup
 }
 
@@ -170,7 +174,11 @@ func (a *App) policyRunsClosing() bool {
 	defer s.mu.Unlock()
 	return s.closing
 }
-func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, fn func()) bool {
+
+// schedulePolicyRetry runs fn after delay unless tidebot starts quitting first.
+// held is the failure notice the retry carries: a retry dropped at quit still
+// sends it (see stopPolicyRuns), as a firing that failed must not end silently.
+func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, held *Event, fn func()) bool {
 	s := &a.policyRuns
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -178,29 +186,98 @@ func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, fn f
 		return false
 	}
 	if s.timers == nil {
-		s.timers = map[*time.Timer]bool{}
+		s.timers = map[*time.Timer]*Event{}
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
+		_, mine := s.timers[timer]
 		delete(s.timers, timer)
-		closing := s.closing
 		s.mu.Unlock()
-		if !closing && ctx.Err() == nil {
-			fn()
+		if !mine {
+			return // stopPolicyRuns took it, notice included
 		}
+		if ctx.Err() != nil {
+			if held != nil {
+				a.emitPolicyNotice(*held)
+			}
+			return
+		}
+		fn()
 	})
-	s.timers[timer] = true
+	s.timers[timer] = held
 	return true
 }
+
+// stopPolicyRuns: no new scheduled attempts. Pending retries are canceled; the
+// failure notices they carried are kept for flushPolicyNotices (the notifier
+// loop is already stopped at this point of a quit).
 func (a *App) stopPolicyRuns() {
 	s := &a.policyRuns
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closing = true
-	for timer := range s.timers {
+	var notices []Event
+	for timer, held := range s.timers {
 		timer.Stop()
 		delete(s.timers, timer)
+		if held != nil {
+			notices = append(notices, *held)
+		}
+	}
+	s.dropped = append(s.dropped, notices...)
+	s.mu.Unlock()
+	for _, ev := range notices {
+		a.Events.Emit(ev)
+	}
+}
+
+// emitPolicyNotice sends a scheduled run's final failure notice. While quitting it
+// is also kept for flushPolicyNotices: the bus alone would lose it.
+func (a *App) emitPolicyNotice(ev Event) {
+	s := &a.policyRuns
+	s.mu.Lock()
+	if s.closing {
+		s.dropped = append(s.dropped, ev)
+	}
+	s.mu.Unlock()
+	a.Events.Emit(ev)
+}
+
+// flushPolicyNotices writes the failure notices of scheduled runs that ended by
+// quitting (bell row + channels, quiet hours respected), bounded by
+// shutdownWriteWait. Called after waitPolicyRuns, before the database closes.
+func (a *App) flushPolicyNotices() {
+	s := &a.policyRuns
+	s.mu.Lock()
+	notices := s.dropped
+	s.dropped = nil
+	s.mu.Unlock()
+	if len(notices) == 0 || a.Notify == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownWriteWait)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		quiet := ""
+		if a.Auth != nil {
+			quiet, _ = a.settingString(ctx, "notify.quiet")
+		}
+		for _, ev := range notices {
+			m, ok := a.EventToMessage(ev)
+			if !ok {
+				continue
+			}
+			if _, err := a.Notify.Dispatch(ctx, m, quiet); err != nil {
+				a.Log.Warn("notify at quit", "error", err)
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		a.Log.Warn("failure notices at quit timed out", "count", len(notices))
 	}
 }
 func (a *App) waitPolicyRuns() {

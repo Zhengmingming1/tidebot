@@ -231,6 +231,7 @@ func (a *App) Close() error {
 	a.waitWorkflows()
 	a.waitSkillSetEvals()
 	a.waitPolicyRuns()
+	a.flushPolicyNotices()
 	a.flushLedgerOnQuit()
 	if a.WebUI != nil {
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

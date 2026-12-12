@@ -10748,3 +10748,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 熔断计数没有「谁触发的」维度：手动「立即运行」失败是否也该计入定时任务的熔断，值得核对（目前手动运行不经 `runPolicyAttempt`，应不计，可加测试锁住）。
 - 工作流页直接点「运行」（不经任务）被停止时，执行页状态是 canceled；运行列表里的筛选「失败」是否把 canceled 算进去，可检查一致性。
+
+## 2026-12-12 13:55 Pacific/Honolulu (HST)：等待自动重试时退出 / 重启 tidebot，这次定时运行的失败通知不再丢失（BUG，静默失败）
+
+接 12-12 01:58 那轮的后续想法「tidebot 退出时已排上但还没跑的重试会丢掉，手上的失败通知也随之丢失」。
+
+- **问题**：定时运行失败、可重试时，「运行失败」通知交给下一次重试携带（见 01:58 那轮），重试排在 1–5 分钟后（`policy.Backoff`）。这期间退出桌面应用 / 停 agentd / 应用内更新重启，`stopPolicyRuns` 把计时器停掉，携带的通知跟着消失；而且 `Daemon.Stop` 先停后台循环（含 `runNotifier`）再停重试，退出过程中 `Events.Emit` 的通知也没人写进铃铛 / 渠道。结果这次触发只有运行页一条失败记录，铃铛、聊天渠道 / 邮件 0 条，重启后也不补跑。
+- **改法**（不加任何限制，重试次数、熔断不变）：
+  - `schedulePolicyRetry(ctx, delay, held, fn)`：计时器表改为 `map[*time.Timer]*Event`，记下每个重试携带的通知。`stopPolicyRuns` 停掉计时器时把这些通知收进 `dropped`（计时器已触发但还没拿到锁的回调看到自己不在表里就直接返回，不会重复发）。
+  - `emitPolicyNotice`：最终失败通知照常发到总线；正在退出时同时收进 `dropped`（重试没排上、重试被 `enterPolicyRun` 拒绝等）。
+  - `flushPolicyNotices`：`Daemon.Stop` / `App.Close` 在 `waitPolicyRuns` 之后、数据库关闭之前，用 `EventToMessage` + `Notify.Dispatch` 直接写铃铛并发到渠道（遵守免打扰，在时段内则存为 held，之后照常汇总），最多 `shutdownWriteWait`（3 秒）。第二次调用（桌面先 `d.Stop()` 再 `core.Close()`）什么都不发。
+  - 交给重试的通知现在先填好 `Retries`（已经跑过的重试次数），重试没跑成时发出的那条也能写「已自动重试 N 次」。
+- **前后对比**（mock claude，`overloaded_error`，RetryMax 默认 2；定时触发失败后、重试前 `Daemon.Stop`）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 铃铛 `run_failed` 行 | 0 | 1（链到失败的那次运行） |
+| 渠道 / 邮件 | 0 | 1（免打扰时段内为 held） |
+| 再次 Close | — | 0 条新增（不重复） |
+
+- **测试**：`internal/app/retry_quit_notice_test.go`（`TestRetryDroppedAtQuitStillNotifies` 走真实 `StartDaemon` + `Stop`，改前测得 0 条；`TestDroppedRetryNoticeCountsRetries` 不带通知的重试不发、带的发 1 条且 `retries=1`）。`go test ./...` 通过；新测试与 `TestScheduledRetryNotifiesOnce`、`TestRetryThenBreaker`、`TestWorkflowTask*`、`TestPolicyShutdown*` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l` 干净。
+- **界面**：无改动，没有截图。
+
+**心得**：「退出时」的通知要看退出顺序：`Daemon.Stop` 先停后台循环，之后才收尾运行，所以退出路径上发到总线的事件全都没人收。凡是在收尾阶段产生、又必须送达的东西，要么同步写，要么在关库前专门冲一次。
+
+**后续想法**：
+- 被退出取消的重试本身仍不补跑（只补了通知）。可考虑把待重试记进 settings / 表，启动时按 catchup 规则决定是否补跑；但要避免与 `Realign` / catchup 重复触发。
+- 退出时发出的这条通知与平常的最终失败没有区别；可在正文注明「tidebot 退出，未再重试」（需新 i18n 键，铃铛 / 渠道 / 桌面三处）。
+- 退出时被中断（`interrupted`）的定时运行同样不发通知（不算失败，设计如此），但重启后用户只在运行页看得到；可考虑启动时在铃铛汇总「上次退出时中断了 N 个运行」。
