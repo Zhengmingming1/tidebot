@@ -10724,3 +10724,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 手动在工作流页点「运行」（不经任务）仍不发通知；长工作流跑完时用户可能已离开，可参照会话「超过 chatNotifyAfter 才通知」的做法。
 - 工作流任务的「答案没变就不通知」「通知里带回答」还不生效（`MarkAnswerSame` / `RunResult` 只看 runs 表）；可取末端步骤的输出作为工作流的「回答」。
 - 用户停止工作流任务时 `runTaskWorkflow` 返回 `workflow run canceled` 错误，定时路径会不会把它算进熔断，值得核对。
+
+## 2026-12-12 09:52 Pacific/Honolulu (HST)：用户停止定时工作流任务的运行不再计入熔断（BUG，停 3 次任务就被当成「连续失败」暂停）
+
+接 12-12 06:00 那轮的后续想法「用户停止工作流任务时 `runTaskWorkflow` 返回 `workflow run canceled` 错误，定时路径会不会把它算进熔断」。核对结果：会。
+
+- **问题**：单技能任务被停止时 runner 返回 `runner.ErrStoppedByUser`，`runPolicyAttempt` 直接返回（不重试、不计熔断）。工作流任务被停止时 `waitTaskWorkflow` 返回普通错误 `workflow run canceled: workflow stopped by user`，`policy.ClassifyAt` 归为 `unknown`（不重试），但照样 `RecordOutcome(false)`。定时工作流任务被用户停止 3 次（例如每次发现跑偏就停），任务以「连续失败已暂停」暂停，铃铛 / 渠道还会发一条熔断通知。tidebot 退出时被中断的（`interrupted`）同理，只是多数情况被 `policyRunsClosing` 提前挡住。
+- **改法**：`waitTaskWorkflow` 的非成功结果经 `workflowRunError` 生成：`canceled` → 包装 `runner.ErrStoppedByUser`，`interrupted` → 包装 `runner.ErrShuttingDown`（`outsideStopError`，`Error()` 保留工作流原话，`Unwrap()` 给哨兵）。于是重试策略、通知、启动重试判断（`retryableStartErr`）都与单技能任务的停止一致。跑满任务最长时长被停的仍是 `taskTimeoutError`（time_limit，计失败），不变。
+- **前后对比**（mock claude，两步工作流任务，定时触发后停止 3 次）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 熔断计数 | 3 | 0 |
+| 任务状态 | paused（连续失败） | active |
+| 熔断通知 | 1 条 | 0 条 |
+| `runTaskTriggerOn` 返回 | 普通错误 | `errors.Is(err, runner.ErrStoppedByUser)` |
+
+- **测试**：`internal/app/workflow_task_stop_policy_test.go`（`TestScheduledWorkflowTaskStopNoStrike`、`TestWaitTaskWorkflowStopSentinel`），改前两条都失败（3 strikes / paused；非哨兵错误）。`go test ./...` 通过，新测试与 `TestWorkflowTask*` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l` 干净。
+- **界面**：无改动，没有截图。
+
+**心得**：「不是任务的错」的判断靠哨兵错误；任何新的运行路径（这里是工作流）返回停止 / 退出时都要包装成同一组哨兵，不然每个下游（重试、熔断、通知、技能指标）都得各自认字符串。
+
+**后续想法**：
+- 熔断计数没有「谁触发的」维度：手动「立即运行」失败是否也该计入定时任务的熔断，值得核对（目前手动运行不经 `runPolicyAttempt`，应不计，可加测试锁住）。
+- 工作流页直接点「运行」（不经任务）被停止时，执行页状态是 canceled；运行列表里的筛选「失败」是否把 canceled 算进去，可检查一致性。

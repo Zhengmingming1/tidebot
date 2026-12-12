@@ -325,10 +325,36 @@ func (a *App) waitTaskWorkflow(ctx context.Context, rid string, spec tasksvc.Spe
 		return err
 	}
 	if r.Status != "succeeded" {
-		return fmt.Errorf("workflow run %s: %s", r.Status, r.Error)
+		return workflowRunError(r.Status, r.Error)
 	}
 	return nil
 }
+
+// workflowRunError is a workflow task run's outcome as an error. A run the owner
+// stopped (canceled) or tidebot's quit interrupted unwraps to the runner's sentinels,
+// so the retry policy, the notices and the start path treat it as they treat a stopped
+// single-skill run: not the task's fault, no retry, no breaker strike. Before, the
+// stop read "workflow run canceled: …", classified "unknown" and counted toward the
+// breaker: a scheduled workflow task stopped three times was paused as failing.
+func workflowRunError(status, msg string) error {
+	err := fmt.Errorf("workflow run %s: %s", status, msg)
+	switch status {
+	case "canceled":
+		return &outsideStopError{err: err, cause: runner.ErrStoppedByUser}
+	case "interrupted":
+		return &outsideStopError{err: err, cause: runner.ErrShuttingDown}
+	}
+	return err
+}
+
+// outsideStopError keeps the workflow's own words and matches a runner sentinel.
+type outsideStopError struct {
+	err   error
+	cause error
+}
+
+func (e *outsideStopError) Error() string { return e.err.Error() }
+func (e *outsideStopError) Unwrap() error { return e.cause }
 
 // notifyTaskWorkflow sends a workflow task run's outcome. The event's RunID is the
 // workflow run (wfr_…), which the bell opens on its execution page; the cost is what
