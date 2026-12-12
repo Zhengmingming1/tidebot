@@ -216,7 +216,8 @@
     if (k === "disk_low") return "#/settings/data/storage";
     if (k === "channel_down" || k === "channel_up") return "#/settings/notifications";
     if (/^update_/.test(k)) return "#/settings/about/update";
-    if ((/^run_/.test(k) || k === "agent_config_changed") && id.test(pr.run || "")) return "#/runs/" + enc(pr.run);
+    // A workflow task's notice carries its workflow run (wfr_…): open the execution page.
+    if ((/^run_/.test(k) || k === "agent_config_changed") && id.test(pr.run || "")) return (/^wfr_/.test(pr.run) ? "#/workflow-runs/" : "#/runs/") + enc(pr.run);
     if (!id.test(n.task_id || "")) return "";
     return "#/tasks/" + enc(n.task_id) + (k === "approval_needed" ? "/thread" : "");
   }

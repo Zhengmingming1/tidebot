@@ -267,6 +267,12 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 		return "", fmt.Errorf("cannot record skill versions: %w", recordErr)
 	}
 	if err != nil {
+		if res.ErrorMessage != "" && !strings.Contains(err.Error(), res.ErrorMessage) {
+			// claude exits 1 after an API error: the provider's words (masked, as on
+			// the run page) say why, for the node's and the task's retry decision
+			// (policy.ClassifyAt), the execution page and the notice
+			return "", fmt.Errorf("%s: %w", res.ErrorMessage, err)
+		}
 		return "", err
 	}
 	if res.Status != "succeeded" {
@@ -277,7 +283,10 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 
 // runTaskWorkflow runs a workflow task: the task's prompt is the workflow's input,
 // its budgets apply to every node's run, and its timeout to the whole workflow run.
-func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Spec, provider, bucket string, onStart func(string)) error {
+// Node runs send no task notices (RunPromptEx), so the workflow run's outcome is
+// notified here, as a single-skill task's run is: run_failed (held for the retry
+// decision of a scheduled attempt), or run_finished; none for a stop or quit.
+func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Spec, provider, bucket, trigger string, onStart func(string)) error {
 	if a.Workflows == nil {
 		return errors.New("workflows unavailable")
 	}
@@ -289,6 +298,12 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 	if onStart != nil {
 		onStart(rid)
 	}
+	err = a.waitTaskWorkflow(ctx, rid, spec)
+	a.notifyTaskWorkflow(ctx, task, rid, trigger, err)
+	return err
+}
+
+func (a *App) waitTaskWorkflow(ctx context.Context, rid string, spec tasksvc.Spec) error {
 	wait := ctx
 	if spec.TimeoutMinutes > 0 {
 		var done context.CancelFunc
@@ -313,6 +328,57 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 		return fmt.Errorf("workflow run %s: %s", r.Status, r.Error)
 	}
 	return nil
+}
+
+// notifyTaskWorkflow sends a workflow task run's outcome. The event's RunID is the
+// workflow run (wfr_…), which the bell opens on its execution page; the cost is what
+// its node runs cost.
+func (a *App) notifyTaskWorkflow(ctx context.Context, task db.Task, rid, trigger string, err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, runner.ErrShuttingDown) || errors.Is(err, runner.ErrStoppedByUser) {
+		return
+	}
+	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer done()
+	r, gerr := a.Workflows.GetRun(rctx, rid)
+	if gerr != nil {
+		a.Log.Warn("workflow task notice", "run", rid, "error", gerr)
+		return
+	}
+	timedOut := err != nil && strings.Contains(err.Error(), policy.TaskTimeoutMsg)
+	if (r.Status == "canceled" || r.Status == "interrupted") && !timedOut {
+		// the owner stopped it, or tidebot is quitting: the run page says so (a run
+		// stopped at the task's max duration is a failure, as a single run's is)
+		return
+	}
+	ev := Event{Kind: EventRunFinished, TaskID: task.ID, TaskName: task.Name, RunID: rid,
+		CostUSD: a.workflowRunCostUSD(rctx, r), Trigger: trigger}
+	if err != nil {
+		ev.Kind, ev.Detail = EventRunFailed, err.Error()
+		if r.Error != "" && !strings.Contains(ev.Detail, r.Error) {
+			ev.Detail = r.Error + ": " + ev.Detail
+		}
+	}
+	if ev.Kind == EventRunFailed && holdFailure(ctx, ev) {
+		return // a scheduled attempt: runWithPolicy sends it only if no retry follows
+	}
+	a.Events.Emit(ev)
+}
+
+// workflowRunCostUSD is what a workflow run's node runs cost, in USD.
+func (a *App) workflowRunCostUSD(ctx context.Context, r workflow.Run) float64 {
+	f := a.cachedFX()
+	total := 0.0
+	for _, n := range r.Nodes {
+		if n.ChildRunID == "" {
+			continue
+		}
+		var amount float64
+		var currency string
+		if a.DB.QueryRowContext(ctx, `SELECT COALESCE(cost_amount,0),COALESCE(cost_currency,'USD') FROM runs WHERE id=?`, n.ChildRunID).Scan(&amount, &currency) == nil {
+			total += f.Convert(amount, currency, pricing.USD)
+		}
+	}
+	return total
 }
 
 // taskTimeoutError: a workflow task's run was stopped at the task's max duration. It

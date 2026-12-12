@@ -59,7 +59,7 @@ func TestNotifCenterTaskLink(t *testing.T) {
 	}
 }
 
-// TestNotifHrefUI runs the bell's link choice under node: a run notice opens its run, a
+// TestNotifHrefUI runs the bell's link choice under node: a run notice opens its run (a workflow task's its execution page), a
 // paused / budget task notice the task page, amendments the task thread, and a row
 // without a usable id stays a plain row.
 func TestNotifHrefUI(t *testing.T) {
@@ -83,6 +83,8 @@ var cases = [
   [{ key: "run_failed", task_id: "tsk_1", params: { run: "run_9" } }, "#/runs/run_9"],
   [{ key: "run_failed", task_id: "tsk_1", params: {} }, "#/tasks/tsk_1"],
   [{ key: "agent_config_changed", params: { run: "run_9" } }, "#/runs/run_9"],
+  [{ key: "run_failed", task_id: "tsk_1", params: { run: "wfr_9" } }, "#/workflow-runs/wfr_9"],
+  [{ key: "run_finished", task_id: "tsk_1", params: { run: "wfr_9" } }, "#/workflow-runs/wfr_9"],
   [{ key: "breaker_tripped" }, ""],
   [{ key: "breaker_tripped", task_id: "a\"><img src=x>" }, ""],
   [{ key: "run_failed", params: { run: "../x" } }, ""],

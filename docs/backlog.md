@@ -10695,3 +10695,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 工作流任务（任务目标是工作流）整次运行结束时不发 `run_finished` / `run_failed`（节点运行被 `TriggerKind == "workflow"` 挡掉，`runTaskWorkflow` 自己也不发）：定时工作流失败只有熔断暂停时才有通知，与「工作流同样」的产品模型不符。下一轮可在 `runTaskWorkflow` 结束时按工作流运行发一条（同样经过 sink，带工作流运行链接）。
 - tidebot 退出时已排上但还没跑的重试会丢掉（重启后不补跑），手上的失败通知也随之丢失；运行页有失败记录。可考虑在 `stopPolicyRuns` 时发出这些通知。
 - 会话 / 运行对话框的失败通知正文同样受益于 `ErrorMessage`，但仍是英文原文；可考虑在正文前加分类说明（需要服务商，见 `ClassifyAt`）。
+
+## 2026-12-13 00:00 Pacific/Honolulu (HST)：工作流任务的运行结束时发通知，步骤报错带上服务商原文（BUG，与「工作流同样」的产品模型不符 / 不该重试的重试）
+
+接 12-12 上一轮的后续想法「工作流任务整次运行结束时不发 `run_finished` / `run_failed`」。
+
+- **问题 1**：任务目标是工作流时，步骤（节点）的运行在 `RunPromptEx` 里因 `TriggerKind == "workflow"` 不发任务通知（正确：工作流拥有结果），但 `runTaskWorkflow` 自己也什么都不发。定时工作流失败，铃铛 / 渠道 / 桌面 0 条，只有连续失败熔断暂停时才有一条；「成功时也通知」对工作流任务完全无效。
+- **问题 2**（写测试时发现）：`executeWorkflowNode` 在 claude 退出 1 时只返回 `exit status 1`，丢掉了 `res.ErrorMessage`（服务商原文）。于是：任务层 `policy.ClassifyAt` 把「认证失败」等不可重试的错误当成进程异常退出，定时工作流任务一次触发跑 3 次；节点层重试同样误判；执行页步骤报错只显示 `exit status 1`，按服务商解释（d636596）无从解释。
+- **改法**（不加任何限制）：
+  - `runTaskWorkflow` 拆出 `waitTaskWorkflow`，结束后 `notifyTaskWorkflow` 按工作流运行发一条：成功 `run_finished`（花费 = 各步骤运行之和，USD），失败 `run_failed`（正文带工作流的报错）；定时尝试照样经 `holdFailure` 交给重试策略，一次触发只在最终失败时发 1 条并注明重试次数。用户停止（`canceled`）、退出中断（`interrupted`）不发；跑满任务最长时长被停的算失败，与单技能任务一致。事件带 trigger，桌面「定时成功不弹」规则照旧适用。
+  - 事件 RunID 是工作流运行 `wfr_…`；铃铛 `notifHref` 按前缀打开 `#/workflow-runs/…`（执行页），其余不变。
+  - 节点出错时报错写成「服务商原文: exit status 1」，与单次运行的通知正文同一写法（原文已在 runner 里脱敏）。
+- **前后对比**（mock claude，两步工作流任务）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 手动运行成功 | 0 条通知 | 1 条 `run_finished`（链接执行页、带花费） |
+| 定时、认证失败（不可重试） | 跑 3 次工作流、0 条通知、步骤报错 `exit status 1` | 跑 1 次、1 条 `run_failed`，正文含 `authentication_failed` |
+| 定时、overloaded（可重试） | 跑 3 次、0 条通知 | 跑 3 次、1 条（「已自动重试 2 次」，链最后一次） |
+| 用户停止 | 0 条 | 0 条 |
+
+- **测试**：`internal/app/workflow_task_notice_test.go`（`TestWorkflowTaskRunNotifies` 三种场景 + 渠道消息 params.run；`TestWorkflowTaskStoppedNoNotice`），改前第一条断言即失败（`events []`）。`internal/webui/notif_task_link_test.go` 加两条 `wfr_` 用例，`notify_answer_test.go` 同步。`go test ./...` 通过；新测试与 `TestScheduledRetryNotifiesOnce`、`TestTaskRunsWorkflow` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py` + `node --check`、`check-i18n.py` 通过。
+- **界面**：只改了铃铛点击的跳转目标，没有截图。
+
+**心得**：「静音子任务、由父级负责结果」的设计要检查父级真的负责了；这里两层都以为对方会发。另外 mock 的 `TIDEBOT_MOCK_STEP_SLEEP` 交给 bash `sleep`，写 `100ms` 会让 mock 直接失败（应写 `0.1`）。
+
+**后续想法**：
+- 手动在工作流页点「运行」（不经任务）仍不发通知；长工作流跑完时用户可能已离开，可参照会话「超过 chatNotifyAfter 才通知」的做法。
+- 工作流任务的「答案没变就不通知」「通知里带回答」还不生效（`MarkAnswerSame` / `RunResult` 只看 runs 表）；可取末端步骤的输出作为工作流的「回答」。
+- 用户停止工作流任务时 `runTaskWorkflow` 返回 `workflow run canceled` 错误，定时路径会不会把它算进熔断，值得核对。

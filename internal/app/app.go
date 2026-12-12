@@ -729,7 +729,7 @@ func (a *App) runTaskTriggerOn(ctx context.Context, task db.Task, trigger, bucke
 	}
 	providerName := a.taskProviderName(ctx, task, &view)
 	if view.Spec != nil && view.Spec.WorkflowID != "" {
-		return a.runTaskWorkflow(ctx, task, *view.Spec, providerName, bucket, onStart)
+		return a.runTaskWorkflow(ctx, task, *view.Spec, providerName, bucket, trigger, onStart)
 	}
 	prompt, versionID, nextIDs, err := a.Tasks.CompilePromptView(ctx, view)
 	if err != nil {
