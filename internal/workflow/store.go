@@ -29,12 +29,15 @@ type Service struct {
 	// ProviderBaseURL maps a node's provider name ("" = the default) to its base URL,
 	// so a failed node is classified for the provider that answered (policy.ClassifyAt).
 	ProviderBaseURL func(name string) string
-	mu              sync.Mutex
-	active          map[string]context.CancelCauseFunc
-	done            map[string]chan struct{}
-	closing         bool
-	wg              sync.WaitGroup
-	retries         atomic.Uint64
+	// Finished runs after a run has ended and its outcome is stored (status, nodes),
+	// with the task that started it ("" = started by hand on the workflow page).
+	Finished func(rid, taskID string)
+	mu       sync.Mutex
+	active   map[string]context.CancelCauseFunc
+	done     map[string]chan struct{}
+	closing  bool
+	wg       sync.WaitGroup
+	retries  atomic.Uint64
 }
 
 func New(db *sql.DB, execute Executor) *Service {
@@ -268,6 +271,10 @@ func (s *Service) StartWith(ctx context.Context, o StartOptions) (string, error)
 			delete(s.active, rid)
 			delete(s.done, rid)
 			s.mu.Unlock()
+			if s.Finished != nil {
+				// the folder is free; WaitRun returns once the notice is out
+				s.Finished(rid, taskID)
+			}
 			close(finished)
 		}()
 		s.run(runCtx, rid, d, input, provider)

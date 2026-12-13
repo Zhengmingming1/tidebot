@@ -88,6 +88,8 @@ type App struct {
 	policyRuns policyRunState
 
 	retryScale float64
+	// handNotifyAfter: tests shorten chatNotifyAfter for workflow runs started by hand
+	handNotifyAfter time.Duration
 }
 
 // Open loads config, opens DB, and builds subsystems.

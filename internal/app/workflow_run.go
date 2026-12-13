@@ -28,6 +28,11 @@ func (a *App) initWorkflows() {
 	a.Workflows.OverBudget = a.workflowOverBudget
 	a.Workflows.ProviderBaseURL = a.providerBaseURL
 	a.Workflows.OnError = func(err error) { a.Log.Error("workflow persistence", "error", err) }
+	a.Workflows.Finished = func(rid, taskID string) {
+		if taskID == "" { // a task's run is notified by runTaskWorkflow
+			a.notifyHandWorkflow(rid)
+		}
+	}
 }
 func (a *App) prepareWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error) {
 	// The folder is checked like any run's (symlinks resolved, sensitive folders
