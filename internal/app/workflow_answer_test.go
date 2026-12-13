@@ -25,24 +25,24 @@ func TestWorkflowAnswerEnds(t *testing.T) {
 		return workflow.NodeRun{NodeID: id, Status: "succeeded", Output: out}
 	}
 	chain := []workflow.Node{{ID: "a", Kind: "skill"}, {ID: "b", Kind: "skill", Needs: needs("a")}}
-	if got, cut := workflowAnswer(run(chain, ok("a", "draft"), ok("b", "final\r\nline\n"))); got != "final\nline" || cut {
+	if got, cut := workflow.Answer(run(chain, ok("a", "draft"), ok("b", "final\r\nline\n"))); got != "final\nline" || cut {
 		t.Fatalf("chain: %q %v", got, cut)
 	}
 	// a branch: the condition and the skipped end don't answer
 	branch := []workflow.Node{{ID: "c", Kind: "condition"}, {ID: "yes", Kind: "skill", Needs: needs("c")}, {ID: "no", Kind: "skill", Needs: needs("c")}}
-	if got, _ := workflowAnswer(run(branch, ok("c", "true"), ok("yes", "picked"), workflow.NodeRun{NodeID: "no", Status: "skipped"})); got != "picked" {
+	if got, _ := workflow.Answer(run(branch, ok("c", "true"), ok("yes", "picked"), workflow.NodeRun{NodeID: "no", Status: "skipped"})); got != "picked" {
 		t.Fatalf("branch: %q", got)
 	}
 	// two ends: each under its step's name, in the definition's order (not finish order)
 	fan := []workflow.Node{{ID: "a", Kind: "skill"}, {ID: "x", Name: "News", Kind: "skill", Needs: needs("a")}, {ID: "y", Kind: "skill", Needs: needs("a")}}
-	if got, _ := workflowAnswer(run(fan, ok("y", "two"), ok("a", "in"), ok("x", "one"))); got != "## News\n\none\n\n## y\n\ntwo" {
+	if got, _ := workflow.Answer(run(fan, ok("y", "two"), ok("a", "in"), ok("x", "one"))); got != "## News\n\none\n\n## y\n\ntwo" {
 		t.Fatalf("fan-out: %q", got)
 	}
-	if got, _ := workflowAnswer(run(chain, ok("a", "draft"), workflow.NodeRun{NodeID: "b", Status: "failed", Output: "x"})); got != "" {
+	if got, _ := workflow.Answer(run(chain, ok("a", "draft"), workflow.NodeRun{NodeID: "b", Status: "failed", Output: "x"})); got != "" {
 		t.Fatalf("failed end: %q", got)
 	}
 	big := strings.Repeat("字", 50<<10)
-	if got, cut := workflowAnswer(run(chain[:1], ok("a", big))); !cut || len(got) > 128<<10 {
+	if got, cut := workflow.Answer(run(chain[:1], ok("a", big))); !cut || len(got) > 128<<10 {
 		t.Fatalf("cap: %d %v", len(got), cut)
 	}
 }

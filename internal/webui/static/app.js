@@ -3639,6 +3639,10 @@ var s=r.answer_same;
 if(!s||!/^[\w-]{1,64}$/.test(s.run_id||''))return '';
 return '<a class="pill plain sm wf-ans-same" href="#/workflow-runs/'+enc(s.run_id)+'" data-tip="'+esc(T('wf.ans_same_tip',{t:fmtTime(s.at)}))+'">'+ic('check','sm')+esc(T('rd.ans_same'))+'</a>';
 }
+function wfAnswerView(r){
+if(!r._ans)Object.defineProperty(r,'_ans',{value:{id:r.id,result:r.result||'',result_truncated:!!r.result_truncated,answer_prev:r.answer_prev||null,_wf:true}});
+return r._ans;
+}
 function wfLevels(nodes){
 var levels=Object.create(null),pending=nodes.slice(),count=0;
 while(pending.length&&count++<=nodes.length){
@@ -3847,8 +3851,9 @@ return api('/api/workflow-runs/'+enc(id)).then(function(r){paintWorkflowRun(id,r
 }
 function paintWorkflowRun(id,r,keep,live){
 var active=r.status==='queued'||r.status==='running',byID=Object.create(null),order=Object.create(null);r.snapshot.nodes.forEach(function(n,i){byID[n.id]=n;order[n.id]=i;});var ordered=r.nodes.slice().sort(function(a,b){return order[a.node_id]-order[b.node_id];});
-mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span>'+wfAnswerSame(r)+'<span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section><div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
+mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span>'+wfAnswerSame(r)+'<span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section>'+runAnswerHtml(wfAnswerView(r),ansMode(wfAnswerView(r)))+'<div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
 if(keep)wfRunRestore(page(),keep);
+var ansCard=$('#rd-ans',page());if(ansCard)bindRunAnswer(ansCard,wfAnswerView(r));
 var here=location.hash;
 var repaint=function(next,again){if(location.hash!==here)return;var pg=page(),y=window.scrollY,sy=pg.scrollTop;paintWorkflowRun(id,next,wfRunKeep(pg),again);window.scrollTo(0,y);pg.scrollTop=sy;};
 var fetchNext=function(){return api('/api/workflow-runs/'+enc(id));};
@@ -7241,7 +7246,7 @@ var seg='<div class="seg sm rd-ans-mode" role="radiogroup" aria-label="'+esc(T("
 var on=x===mode;
 return '<button type="button" role="radio" data-ans-mode="'+x+'" aria-checked="'+on+'" tabindex="'+(on?0:-1)+'" class="'+(on?"active":"")+'" data-tip="'+esc(tip[x])+'">'+esc(label[x])+"</button>";
 }).join("")+"</div>";
-return '<section class="card rd-ans" id="rd-ans"><div class="card-head"><span class="ico">'+ic("chat")+'</span><h3 data-tip="'+esc(meta)+'">'+esc(T("rd.answer"))+"</h3>"+
+return '<section class="card rd-ans" id="rd-ans"><div class="card-head"><span class="ico">'+ic("chat")+'</span><h3 data-tip="'+esc(r._wf?meta+" · "+T("wf.answer_tip"):meta)+'">'+esc(T("rd.answer"))+"</h3>"+
 (r.result_truncated?'<span class="pill warn sm" data-tip="'+esc(T("rd.ans_cut_tip"))+'">'+esc(T("rd.ans_cut"))+"</span>":"")+
 (r.answer_same&&/^[\w-]{1,64}$/.test(r.answer_same.run_id)?'<a class="pill plain sm rd-ans-same" href="#/runs/'+enc(r.answer_same.run_id)+'" data-tip="'+esc(T("rd.ans_same_tip",{t:when(r.answer_same.at)}))+'">'+ic("check","sm")+esc(T("rd.ans_same"))+"</a>":"")+
 '<span class="rd-acts">'+seg+
@@ -7269,7 +7274,7 @@ redraw(ms[(i+(e.key==="ArrowRight"?1:ms.length-1))%ms.length]);
 });
 var dbox=$(".rd-ans-diff",card);
 if(dbox&&!r._ansDiff){
-api("/api/runs/"+enc(r.id)+"/answer-diff").then(function(d){
+api((r._wf?"/api/workflow-runs/":"/api/runs/")+enc(r.id)+"/answer-diff").then(function(d){
 r._ansDiff=d;
 if(document.contains(dbox))dbox.innerHTML=ansDiffHtml(r,d);
 }).catch(function(e){if(document.contains(dbox))dbox.innerHTML=errorState(e.message);});
@@ -7518,7 +7523,7 @@ var ANS_CTX=3;
 function ansDiffHtml(r,d){
 if(!d.prev)return '<p class="muted">'+esc(T("rd.ans_diff_none"))+"</p>";
 var L=d.lines||[],open=r._ansOpen||{};
-var prev='<a href="#/runs/'+enc(d.prev.run_id)+'" data-tip="'+esc(T("rd.ans_diff_prev_tip",{t:when(d.prev.at)}))+'">'+esc(T("rd.ans_diff_prev"))+"</a>";
+var prev='<a href="'+(r._wf?"#/workflow-runs/":"#/runs/")+enc(d.prev.run_id)+'" data-tip="'+esc(T("rd.ans_diff_prev_tip",{t:when(d.prev.at)}))+'">'+esc(T("rd.ans_diff_prev"))+"</a>";
 if(!d.added&&!d.removed)return '<p class="diff-sum">'+ic("check","sm")+" "+esc(T("rd.ans_diff_same"))+" · "+prev+"</p>";
 var sum='<p class="diff-sum"><span class="add">+'+esc(num(d.added))+'</span> <span class="del">−'+esc(num(d.removed))+"</span> · "+prev+
 (d.same?' · <span data-tip="'+esc(T("rd.ans_diff_ws_tip"))+'">'+esc(T("rd.ans_diff_ws"))+"</span>":"")+

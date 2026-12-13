@@ -52,10 +52,15 @@ func (s *Server) answerDiff(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 500, "query failed")
 		return
 	}
+	writeJSON(w, 200, answerDiffOut(pid, at, prev, cur))
+}
+
+// answerDiffOut is the "compare with last time" view of cur against prev (run pid, finished
+// at): empty when there is nothing to compare. Shared by runs and workflow executions.
+func answerDiffOut(pid, at, prev, cur string) ansDiffDTO {
 	out := ansDiffDTO{Lines: []ansDiffLine{}}
 	if pid == "" || cur == "" {
-		writeJSON(w, 200, out)
-		return
+		return out
 	}
 	out.Prev = &answerSameDTO{RunID: pid, At: at}
 	out.Same = db.AnswerKey(prev) == db.AnswerKey(cur)
@@ -68,7 +73,7 @@ func (s *Server) answerDiff(w http.ResponseWriter, r *http.Request, id string) {
 			out.Removed++
 		}
 	}
-	writeJSON(w, 200, out)
+	return out
 }
 
 func (s *Server) prevAnswer(ctx context.Context, runID string) (id, text, at string, err error) {

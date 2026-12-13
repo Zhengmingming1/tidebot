@@ -37,6 +37,7 @@ function liveQuiet() { return quiet; }
 function enc(s) { return s; } function esc(s) { return String(s); } function T(k) { return k; }
 function ic() { return ""; } function fmtTime(s) { return s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; } function wfAnswerSame() { return ""; }
 function errInfoText(i, e) { return e; } function wfDiagram() { return ""; } function fail() {}
+function wfAnswerView() { return {}; } function runAnswerHtml() { return ""; } function ansMode() { return "preview"; } function bindRunAnswer() {}
 eval(SECTION);
 function node(id, status, out) { return { node_id: id, status: status, output: out || "" }; }
 function run(status, nodes) { return { id: "wr1", workflow_id: "wf1", workflow_version: 1, status: status, created_at: "t", provider: "p", input: "in", snapshot: { name: "W", nodes: [{ id: "a", name: "A" }, { id: "b", name: "B", skill_bindings: [{ skill_id: "s", role: "primary", version_id: "v" }] }] }, nodes: nodes }; }

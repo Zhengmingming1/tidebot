@@ -372,7 +372,7 @@
       var on = x === mode;
       return '<button type="button" role="radio" data-ans-mode="' + x + '" aria-checked="' + on + '" tabindex="' + (on ? 0 : -1) + '" class="' + (on ? "active" : "") + '" data-tip="' + esc(tip[x]) + '">' + esc(label[x]) + "</button>";
     }).join("") + "</div>";
-    return '<section class="card rd-ans" id="rd-ans"><div class="card-head"><span class="ico">' + ic("chat") + '</span><h3 data-tip="' + esc(meta) + '">' + esc(T("rd.answer")) + "</h3>" +
+    return '<section class="card rd-ans" id="rd-ans"><div class="card-head"><span class="ico">' + ic("chat") + '</span><h3 data-tip="' + esc(r._wf ? meta + " · " + T("wf.answer_tip") : meta) + '">' + esc(T("rd.answer")) + "</h3>" +
       (r.result_truncated ? '<span class="pill warn sm" data-tip="' + esc(T("rd.ans_cut_tip")) + '">' + esc(T("rd.ans_cut")) + "</span>" : "") +
       // same answer as the task's previous succeeded run: a quiet chip that opens that run
       (r.answer_same && /^[\w-]{1,64}$/.test(r.answer_same.run_id) ? '<a class="pill plain sm rd-ans-same" href="#/runs/' + enc(r.answer_same.run_id) + '" data-tip="' + esc(T("rd.ans_same_tip", { t: when(r.answer_same.at) })) + '">' + ic("check", "sm") + esc(T("rd.ans_same")) + "</a>" : "") +
@@ -401,7 +401,8 @@
     });
     var dbox = $(".rd-ans-diff", card);
     if (dbox && !r._ansDiff) {
-      api("/api/runs/" + enc(r.id) + "/answer-diff").then(function (d) {
+      // a workflow execution (r._wf) compares the same way, against its task's earlier execution
+      api((r._wf ? "/api/workflow-runs/" : "/api/runs/") + enc(r.id) + "/answer-diff").then(function (d) {
         r._ansDiff = d;
         if (document.contains(dbox)) dbox.innerHTML = ansDiffHtml(r, d);
       }).catch(function (e) { if (document.contains(dbox)) dbox.innerHTML = errorState(e.message); });
@@ -692,7 +693,7 @@
   function ansDiffHtml(r, d) {
     if (!d.prev) return '<p class="muted">' + esc(T("rd.ans_diff_none")) + "</p>";
     var L = d.lines || [], open = r._ansOpen || {};
-    var prev = '<a href="#/runs/' + enc(d.prev.run_id) + '" data-tip="' + esc(T("rd.ans_diff_prev_tip", { t: when(d.prev.at) })) + '">' + esc(T("rd.ans_diff_prev")) + "</a>";
+    var prev = '<a href="' + (r._wf ? "#/workflow-runs/" : "#/runs/") + enc(d.prev.run_id) + '" data-tip="' + esc(T("rd.ans_diff_prev_tip", { t: when(d.prev.at) })) + '">' + esc(T("rd.ans_diff_prev")) + "</a>";
     if (!d.added && !d.removed) return '<p class="diff-sum">' + ic("check", "sm") + " " + esc(T("rd.ans_diff_same")) + " · " + prev + "</p>";
     var sum = '<p class="diff-sum"><span class="add">+' + esc(num(d.added)) + '</span> <span class="del">−' + esc(num(d.removed)) + "</span> · " + prev +
       (d.same ? ' · <span data-tip="' + esc(T("rd.ans_diff_ws_tip")) + '">' + esc(T("rd.ans_diff_ws")) + "</span>" : "") +

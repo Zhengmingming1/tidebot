@@ -163,7 +163,7 @@ func TestAnswerDiffUI(t *testing.T) {
 	for _, s := range []string{
 		`function ansModes(r) { return r.answer_prev ? ["preview", "source", "diff"] : ["preview", "source"]; }`,
 		`return m === "source" || (m === "diff" && r && r.answer_prev) ? m : "preview";`,
-		`api("/api/runs/" + enc(r.id) + "/answer-diff")`,
+		`api((r._wf ? "/api/workflow-runs/" : "/api/runs/") + enc(r.id) + "/answer-diff")`,
 		`'<mark class="dx">' + esc(g.t) + "</mark>"`,
 		`runAnswerHtml(r, ansMode(r)) +`,
 	} {

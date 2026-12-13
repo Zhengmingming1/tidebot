@@ -66,6 +66,7 @@ function enc(s) { return encodeURIComponent(s); } function esc(s) { return Strin
 function T(k, p) { return k + (p ? JSON.stringify(p) : ""); }
 function ic() { return ""; } function fmtTime(s) { return "@" + s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; }
 function errInfoText(i, e) { return e; } function wfDiagram() { return ""; } function fail() {}
+function runAnswerHtml() { return ""; } function ansMode() { return "preview"; } function bindRunAnswer() {}
 eval(CHIP); eval(SECTION);
 var bad = [];
 var c = wfAnswerSame({ answer_same: { run_id: "wfr_a", at: "t1" } });

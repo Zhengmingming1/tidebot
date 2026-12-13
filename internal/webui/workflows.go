@@ -280,6 +280,14 @@ func (s *Server) handleWorkflowRunSub(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "answer-diff" {
+		if r.Method != http.MethodGet {
+			writeErr(w, 405, "GET only")
+			return
+		}
+		s.workflowAnswerDiff(w, r, parts[0])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "stop" {
 		if r.Method != http.MethodPost {
 			writeErr(w, 405, "POST only")
@@ -307,7 +315,45 @@ func (s *Server) handleWorkflowRunSub(w http.ResponseWriter, r *http.Request) {
 	}
 	out := s.workflowRunViews(r.Context(), []workflow.Run{run})[0]
 	out.AnswerSame = s.workflowAnswerSame(r.Context(), run.ID)
+	// the final answer (what a task's notice carries) once the run is over, and for a task's
+	// run the earlier answer "compare with last time" diffs it against
+	if run.Status != "queued" && run.Status != "running" {
+		out.Result, out.ResultTruncated = workflow.Answer(run)
+		if out.Result != "" && run.TaskID != "" {
+			if pid, _, err := s.deps.Workflows.PrevAnswer(r.Context(), run.TaskID, run.ID, run.CreatedAt); err == nil && pid != "" {
+				out.AnswerPrev = &answerSameDTO{RunID: pid, At: s.workflowRunAt(r.Context(), pid)}
+			}
+		}
+	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) workflowRunAt(ctx context.Context, rid string) string {
+	var at string
+	if rid == "" {
+		return ""
+	}
+	_ = s.deps.DB.QueryRowContext(ctx, `SELECT CASE WHEN finished_at<>'' THEN finished_at ELSE created_at END FROM workflow_runs WHERE id=?`, rid).Scan(&at)
+	return at
+}
+
+// workflowAnswerDiff: the execution's answer against the task's previous answer, as
+// /api/runs/{id}/answer-diff is for a skill task's run.
+func (s *Server) workflowAnswerDiff(w http.ResponseWriter, r *http.Request, rid string) {
+	run, err := s.deps.Workflows.GetRun(r.Context(), rid)
+	if err != nil {
+		workflowError(w, err)
+		return
+	}
+	cur, _ := workflow.Answer(run)
+	var pid, prev string
+	if cur != "" && run.TaskID != "" {
+		if pid, prev, err = s.deps.Workflows.PrevAnswer(r.Context(), run.TaskID, run.ID, run.CreatedAt); err != nil {
+			writeErr(w, 500, "query failed")
+			return
+		}
+	}
+	writeJSON(w, 200, answerDiffOut(pid, s.workflowRunAt(r.Context(), pid), prev, cur))
 }
 
 // workflowAnswerSame is the task's earlier workflow run whose answer this run repeated
@@ -333,6 +379,11 @@ type workflowRunDTO struct {
 	Nodes     []workflowNodeDTO `json:"nodes"`
 	// AnswerSame: only on the execution page (GET /api/workflow-runs/{id})
 	AnswerSame *answerSameDTO `json:"answer_same,omitempty"`
+	// Result: the final answer (workflow.Answer), only on the execution page once it ended;
+	// AnswerPrev: the task's earlier answer it is compared with, as on a run's page
+	Result          string         `json:"result,omitempty"`
+	ResultTruncated bool           `json:"result_truncated,omitempty"`
+	AnswerPrev      *answerSameDTO `json:"answer_prev,omitempty"`
 }
 type workflowNodeDTO struct {
 	workflow.NodeRun

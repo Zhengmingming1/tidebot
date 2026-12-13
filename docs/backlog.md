@@ -10832,3 +10832,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 执行页还没有「对比上次」（运行页的 `answer_diff`）；可把 `workflowAnswer` 暴露为执行页的「回答」卡片并复用 diff 视图。
 - 任务详情页的最近工作流执行列表、工作流页的历史列表也可加一个小 ✓ 图标（列表接口需带 `answer_same_as`，成本是一列）。
 - 工作流页手动点「运行」（不经任务）仍不发通知，长工作流可参照会话 `chatNotifyAfter`。
+
+## 2026-12-13 01:50 Pacific/Honolulu (HST)：工作流执行页显示「最终回答」并可「对比上次」（与单次运行页一致）
+
+接 12-12 21:55 那轮的后续想法「执行页还没有『对比上次』」。
+
+- **问题**：工作流任务的通知已带上回答（末端步骤的输出），执行页却只有逐步的输出折叠块：没有「最终回答」卡片，回答变了也只能自己打开上一次执行逐步比对。单次运行页早有「最终回答」卡片（预览 / 源码 / 对比上次）。
+- **改法**（不加任何限制）：
+  - `workflowAnswer` / `prevWorkflowAnswer` 从 `internal/app` 移到 `internal/workflow`（`workflow.Answer`、`(*Service).PrevAnswer`），app 的通知 / 「与上次相同」与 WebUI 共用同一套规则。
+  - `GET /api/workflow-runs/{id}`：运行结束后带 `result` / `result_truncated`（= `workflow.Answer`）；任务运行且有更早的回答时带 `answer_prev {run_id, at}`。运行中不带，轮询时不多算。
+  - 新增 `GET /api/workflow-runs/{id}/answer-diff`，与 `/api/runs/{id}/answer-diff` 同格式（共用新抽出的 `answerDiffOut`：逐行 + 改动字词标记、空白差异提示、超大改动粗粒度）。
+  - 执行页在概要卡下方复用运行页的 `runAnswerHtml` / `bindRunAnswer`（`_wf` 标记切换接口与「上一次」链接到 `#/workflow-runs/`），视图选择与运行页共用 `tb_ans_view`；标题 tooltip 说明回答取哪些步骤（新键 `wf.answer_tip`，中英）。「与上次相同」仍是概要行的小标签，卡片不重复。卡片视图对象以不可枚举属性挂在运行上，实时轮询的 JSON 签名不变（不会每 2 秒重绘）。
+  - 灵感：沿用 changedetection.io `changedetectionio/diff/__init__.py` 的嵌套行 diff（运行页已借鉴）；n8n 的 `lastNode` 结果语义（上一轮）。只借思路。
+- **前后对比**（demo + mock claude，两步工作流任务运行 2 次，第 1 次回答 7 行、第 2 次 9 行，改了 2 行、加了 1 行）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 执行页的「最终回答」 | 无（只有各步骤输出） | 卡片：预览 / 源码 / 对比上次，可复制、下载 .md |
+| 对比上次 | 无 | +3 −2，改动字词标出，「上一次成功运行」链到第 1 次执行 |
+| 运行中轮询的额外开销 | — | 0（结束后才算回答与上一次） |
+
+- **测试**：`internal/webui/workflow_answer_diff_test.go`（`TestWorkflowRunAnswerDiffAPI`：任务运行带 result + answer_prev；首次 / 手动 / 运行中不带；diff 行与计数；不存在 404；POST 拒绝。`TestWorkflowRunAnswerCardPage`：node 跑 `wfAnswerView`，视图对象复用、不改变轮询签名、运行中无回答；源码断言执行页接线与 `_wf` 分支）；`answer_diff_test.go`、`workflow_answer_same_test.go`、`workflow_run_live_test.go` 随接口补桩。`go test ./...` 通过；`go vet`（GOOS=windows/darwin）、`gofmt -l`、`build-webui.py`、`node --check`、`check-i18n.py` 通过。
+- **界面**：`/workspace/tidebot-shots/2026-12-13-0150-wf-answer-diff.png`（石墨，1024×655，「对比上次」tooltip），英文 `…-en.png`，另有潮汐 / 午夜；无横向滚动、无页面报错。截图脚本 `/workspace/tidebot-shots/2026-12-13-wf-answer-diff/shots.py`。
+
+**心得**：同一个派生概念（「回答」）先只在 app 包里为通知实现，页面一要用就得搬到两边都能引用的包；早点放在领域包（workflow）里，后面的页面、接口都是复用。复用旧页面组件时，用一个小视图对象 + 标记切换端点，比复制一份卡片代码稳；但要留意别把附加字段写进被轮询比对的对象。
+
+**后续想法**：
+- 任务详情页的最近工作流执行列表、工作流页的历史列表加一个小 ✓ 图标（列表接口需带 `answer_same_as`）。
+- 工作流页手动点「运行」（不经任务）仍不发通知，长工作流可参照会话 `chatNotifyAfter`。
+- 截图脚本里切主题用的 `mode:'system'` 在无头浏览器里落到浅色，午夜主题截图并不暗；下次截图改用明确的 `mode`。
