@@ -377,7 +377,8 @@ type workflowRunDTO struct {
 	TaskName  string            `json:"task_name,omitempty"`
 	ErrorInfo *errInfo          `json:"error_info,omitempty"`
 	Nodes     []workflowNodeDTO `json:"nodes"`
-	// AnswerSame: only on the execution page (GET /api/workflow-runs/{id})
+	// AnswerSame: the task's earlier run whose answer this one repeated (execution page and
+	// the run lists, where it is a small check mark)
 	AnswerSame *answerSameDTO `json:"answer_same,omitempty"`
 	// Result: the final answer (workflow.Answer), only on the execution page once it ended;
 	// AnswerPrev: the task's earlier answer it is compared with, as on a run's page
@@ -413,6 +414,9 @@ func (s *Server) workflowRunViews(ctx context.Context, runs []workflow.Run) []wo
 	for i, r := range runs {
 		out[i] = workflowRunView(r, base)
 		out[i].TaskName = names[r.TaskID]
+		if r.AnswerSameAs != "" {
+			out[i].AnswerSame = &answerSameDTO{RunID: r.AnswerSameAs, At: r.AnswerSameAt}
+		}
 	}
 	return out
 }

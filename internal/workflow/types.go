@@ -101,6 +101,10 @@ type Run struct {
 	FinishedAt      string     `json:"finished_at"`
 	TaskID          string     `json:"task_id"` // the task that started the run ("" = started by hand)
 	Nodes           []NodeRun  `json:"nodes"`
+	// AnswerSameAs / AnswerSameAt: the task's earlier run whose answer this one repeated
+	// and when it finished; filled by the run lists only (the WebUI shows them as answer_same)
+	AnswerSameAs string `json:"-"`
+	AnswerSameAt string `json:"-"`
 }
 type NodeRun struct {
 	NodeID     string `json:"node_id"`

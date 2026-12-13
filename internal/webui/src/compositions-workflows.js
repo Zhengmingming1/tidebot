@@ -237,6 +237,13 @@
     if (!s || !/^[\w-]{1,64}$/.test(s.run_id || '')) return '';
     return '<a class="pill plain sm wf-ans-same" href="#/workflow-runs/' + enc(s.run_id) + '" data-tip="' + esc(T('wf.ans_same_tip', { t: fmtTime(s.at) })) + '">' + ic('check', 'sm') + esc(T('rd.ans_same')) + '</a>';
   }
+  // The same fact in a run list: a small check mark beside the status (the row itself opens
+  // the run, so it is not a link); when the earlier run finished goes in the tooltip.
+  function wfSameMark(r) {
+    var s = r.answer_same;
+    if (!s || !/^[\w-]{1,64}$/.test(s.run_id || '')) return '';
+    return '<span class="wf-same-mark" role="img" aria-label="' + esc(T('rd.ans_same')) + '" data-tip="' + esc(T('wf.ans_same_list_tip', { t: fmtTime(s.at) })) + '">' + ic('check', 'sm') + '</span>';
+  }
   // the execution's final answer (its last steps' output, as a task's notice carries it) in the
   // run page's answer card: preview / source, and "compare" with the task's previous answer.
   // "Same as last time" stays the chip in the summary row, so the card leaves it out.
@@ -453,7 +460,7 @@
       $('#wf-check').onclick=function(){dependencyCheck({kind:'workflow_draft',definition:JSON.parse(JSON.stringify(read()))});};
       function save(e){if(e)e.preventDefault();if(!f.reportValidity())return;var b=$('#wf-save'),value=JSON.parse(JSON.stringify(read())),wasCreating=creating;b.disabled=true;error('');api(creating?'/api/workflows':'/api/workflows/'+enc(id),{method:creating?'POST':'PUT',body:creating?value:{expected_version:saved.version,definition:value}}).then(function(w){if(!document.contains(f))return;saved=w;baseline=JSON.stringify(value);toast(T('wf.saved'));if(wasCreating){creating=false;id=w.id;if(JSON.stringify(read())===baseline)location.hash='#/workflows/'+enc(w.id);else{history.replaceState(null,'','#/workflows/'+enc(w.id));lastHash=location.hash;}}else if(!$('#wf-run')&&JSON.stringify(read())===baseline){refresh();}}).catch(function(e){if(document.contains(f)){var pr=e.data&&e.data.problem;error(pr?T('rn.ws_'+pr+'_tip'):e.message);}}).finally(function(){b.disabled=false;});}
       f.onsubmit=save;$('#wf-save').onclick=save;
-      if(!creating){$('#wf-sched').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first_sched'));return;}wfSchedule(saved);};$('#wf-run').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first'));return;}workflowRunModal(id);};$('#wf-delete').onclick=function(){confirmDialog({title:T('wf.delete_title'),body:T('wf.delete_hint'),ok:T('btn.delete'),danger:true}).then(function(yes){if(yes)api('/api/workflows/'+enc(id),{method:'DELETE'}).then(function(){location.hash='#/workflows';}).catch(fail);});};hist.then(function(rs){var h=document.contains(f)?$('#wf-history'):null;if(h)h.innerHTML=rs.length?'<ul class="wf-history">'+rs.map(function(x){return '<li><a href="#/workflow-runs/'+enc(x.id)+'">'+esc(fmtTime(x.created_at))+'</a><span class="tag">v'+esc(x.workflow_version)+'</span>'+wfRunTask(x)+wfStatus(x.status)+'</li>';}).join('')+'</ul>':'<p class="muted">'+esc(T('wf.no_runs'))+'</p>';}).catch(fail);}
+      if(!creating){$('#wf-sched').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first_sched'));return;}wfSchedule(saved);};$('#wf-run').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first'));return;}workflowRunModal(id);};$('#wf-delete').onclick=function(){confirmDialog({title:T('wf.delete_title'),body:T('wf.delete_hint'),ok:T('btn.delete'),danger:true}).then(function(yes){if(yes)api('/api/workflows/'+enc(id),{method:'DELETE'}).then(function(){location.hash='#/workflows';}).catch(fail);});};hist.then(function(rs){var h=document.contains(f)?$('#wf-history'):null;if(h)h.innerHTML=rs.length?'<ul class="wf-history">'+rs.map(function(x){return '<li><a href="#/workflow-runs/'+enc(x.id)+'">'+esc(fmtTime(x.created_at))+'</a><span class="tag">v'+esc(x.workflow_version)+'</span>'+wfRunTask(x)+wfStatus(x.status)+wfSameMark(x)+'</li>';}).join('')+'</ul>':'<p class="muted">'+esc(T('wf.no_runs'))+'</p>';}).catch(fail);}
       baseline=JSON.stringify(read());checkWs();
       workflowDraftGuard={dirty:function(){return document.contains(f)&&JSON.stringify(read())!==baseline;}};
       // The folded settings float over the canvas: a click elsewhere on the page folds them again.

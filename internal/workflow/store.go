@@ -332,16 +332,21 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	if limit > 100 {
 		limit = 100
 	}
-	q := `SELECT id,workflow_id,workflow_version,status,substr(input,1,240),provider,error,created_at,started_at,finished_at,task_id,json_extract(snapshot_json,'$.name') FROM workflow_runs`
+	// p: the earlier run whose answer this one repeated (answer_same_as), joined on its
+	// primary key so a list row can mark "same as last time" without one query per row;
+	// a deleted earlier run joins as NULL and the row is unmarked.
+	q := `SELECT w.id,w.workflow_id,w.workflow_version,w.status,substr(w.input,1,240),w.provider,w.error,w.created_at,w.started_at,w.finished_at,w.task_id,json_extract(w.snapshot_json,'$.name'),
+		p.id,CASE WHEN p.finished_at<>'' THEN p.finished_at ELSE p.created_at END
+		FROM workflow_runs w LEFT JOIN workflow_runs p ON w.answer_same_as<>'' AND p.id=w.answer_same_as`
 	args := []any{}
 	if taskID != "" {
-		q += ` WHERE task_id=?`
+		q += ` WHERE w.task_id=?`
 		args = append(args, taskID)
 	} else if wid != "" {
-		q += ` WHERE workflow_id=?`
+		q += ` WHERE w.workflow_id=?`
 		args = append(args, wid)
 	}
-	q += ` ORDER BY created_at DESC,id DESC LIMIT ?`
+	q += ` ORDER BY w.created_at DESC,w.id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -351,11 +356,12 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	out := []Run{}
 	for rows.Next() {
 		var r Run
-		var name sql.NullString
-		if err = rows.Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID, &name); err != nil {
+		var name, sameID, sameAt sql.NullString
+		if err = rows.Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID, &name, &sameID, &sameAt); err != nil {
 			return nil, err
 		}
 		r.Snapshot.Name = name.String
+		r.AnswerSameAs, r.AnswerSameAt = sameID.String, sameAt.String
 		r.Nodes = []NodeRun{}
 		out = append(out, r)
 	}

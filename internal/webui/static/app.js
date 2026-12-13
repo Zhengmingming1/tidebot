@@ -3074,7 +3074,7 @@ return(r.snapshot&&r.snapshot.name)||T("wf.execution");
 function taskWfMini(wfRuns){
 if(!wfRuns||!wfRuns.length)return emptyState("runs",T("wf.no_runs"),"");
 return '<ul class="mini-runs">'+wfRuns.map(function(x){
-return '<li data-href="#/workflow-runs/'+enc(x.id)+'"><span class="d '+wfRunDot(x.status)+'"></span><div><strong>'+esc(wfRunName(x))+(x.workflow_version?" v"+esc(x.workflow_version):"")+"</strong><small>"+esc(when(x.created_at))+"</small></div>"+wfStatus(x.status)+'<span class="muted">'+esc(wfRunDuration(x))+"</span></li>";
+return '<li data-href="#/workflow-runs/'+enc(x.id)+'"><span class="d '+wfRunDot(x.status)+'"></span><div><strong>'+esc(wfRunName(x))+(x.workflow_version?" v"+esc(x.workflow_version):"")+"</strong><small>"+esc(when(x.created_at))+"</small></div>"+'<span class="wf-status-cell">'+wfStatus(x.status)+wfSameMark(x)+'</span><span class="muted">'+esc(wfRunDuration(x))+"</span></li>";
 }).join("")+"</ul>";
 }
 function taskWfTable(wfRuns){
@@ -3082,7 +3082,7 @@ if(!wfRuns||!wfRuns.length)return '<p class="muted">'+esc(T("wf.no_runs"))+"</p>
 return '<table class="table"><thead><tr><th>'+esc(T("td.wf_runs"))+"</th><th>"+esc(T("col.status"))+"</th><th>"+esc(T("col.started"))+'</th><th class="c-opt">'+esc(T("col.duration"))+"</th></tr></thead><tbody>"+
 wfRuns.map(function(r){
 return '<tr class="click" data-href="#/workflow-runs/'+enc(r.id)+'"><td><div class="cell-main"><span class="ico" data-hue="'+iconHue("workflows")+'">'+ic("workflows","sm")+'</span><div><a class="row-link" href="#/workflow-runs/'+enc(r.id)+'"><strong class="ell">'+esc(wfRunName(r))+'</strong></a><small class="ell">v'+esc(r.workflow_version)+(r.provider?" · "+esc(r.provider):"")+"</small></div></div></td>"+
-"<td>"+wfStatus(r.status)+'</td><td class="nowrap">'+esc(when(r.started_at||r.created_at))+'</td><td class="nowrap c-opt">'+esc(wfRunDuration(r))+"</td></tr>";
+'<td><span class="wf-status-cell">'+wfStatus(r.status)+wfSameMark(r)+'</span></td><td class="nowrap">'+esc(when(r.started_at||r.created_at))+'</td><td class="nowrap c-opt">'+esc(wfRunDuration(r))+"</td></tr>";
 }).join("")+"</tbody></table>";
 }
 function taskTab(tab,tk,items,vers,extra,wfRuns){
@@ -3639,6 +3639,11 @@ var s=r.answer_same;
 if(!s||!/^[\w-]{1,64}$/.test(s.run_id||''))return '';
 return '<a class="pill plain sm wf-ans-same" href="#/workflow-runs/'+enc(s.run_id)+'" data-tip="'+esc(T('wf.ans_same_tip',{t:fmtTime(s.at)}))+'">'+ic('check','sm')+esc(T('rd.ans_same'))+'</a>';
 }
+function wfSameMark(r){
+var s=r.answer_same;
+if(!s||!/^[\w-]{1,64}$/.test(s.run_id||''))return '';
+return '<span class="wf-same-mark" role="img" aria-label="'+esc(T('rd.ans_same'))+'" data-tip="'+esc(T('wf.ans_same_list_tip',{t:fmtTime(s.at)}))+'">'+ic('check','sm')+'</span>';
+}
 function wfAnswerView(r){
 if(!r._ans)Object.defineProperty(r,'_ans',{value:{id:r.id,result:r.result||'',result_truncated:!!r.result_truncated,answer_prev:r.answer_prev||null,_wf:true}});
 return r._ans;
@@ -3828,7 +3833,7 @@ def.nodes=[step('prepare','wf.sample_prepare','{{input}}',[]),{id:'gate',name:T(
 $('#wf-check').onclick=function(){dependencyCheck({kind:'workflow_draft',definition:JSON.parse(JSON.stringify(read()))});};
 function save(e){if(e)e.preventDefault();if(!f.reportValidity())return;var b=$('#wf-save'),value=JSON.parse(JSON.stringify(read())),wasCreating=creating;b.disabled=true;error('');api(creating?'/api/workflows':'/api/workflows/'+enc(id),{method:creating?'POST':'PUT',body:creating?value:{expected_version:saved.version,definition:value}}).then(function(w){if(!document.contains(f))return;saved=w;baseline=JSON.stringify(value);toast(T('wf.saved'));if(wasCreating){creating=false;id=w.id;if(JSON.stringify(read())===baseline)location.hash='#/workflows/'+enc(w.id);else{history.replaceState(null,'','#/workflows/'+enc(w.id));lastHash=location.hash;}}else if(!$('#wf-run')&&JSON.stringify(read())===baseline){refresh();}}).catch(function(e){if(document.contains(f)){var pr=e.data&&e.data.problem;error(pr?T('rn.ws_'+pr+'_tip'):e.message);}}).finally(function(){b.disabled=false;});}
 f.onsubmit=save;$('#wf-save').onclick=save;
-if(!creating){$('#wf-sched').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first_sched'));return;}wfSchedule(saved);};$('#wf-run').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first'));return;}workflowRunModal(id);};$('#wf-delete').onclick=function(){confirmDialog({title:T('wf.delete_title'),body:T('wf.delete_hint'),ok:T('btn.delete'),danger:true}).then(function(yes){if(yes)api('/api/workflows/'+enc(id),{method:'DELETE'}).then(function(){location.hash='#/workflows';}).catch(fail);});};hist.then(function(rs){var h=document.contains(f)?$('#wf-history'):null;if(h)h.innerHTML=rs.length?'<ul class="wf-history">'+rs.map(function(x){return '<li><a href="#/workflow-runs/'+enc(x.id)+'">'+esc(fmtTime(x.created_at))+'</a><span class="tag">v'+esc(x.workflow_version)+'</span>'+wfRunTask(x)+wfStatus(x.status)+'</li>';}).join('')+'</ul>':'<p class="muted">'+esc(T('wf.no_runs'))+'</p>';}).catch(fail);}
+if(!creating){$('#wf-sched').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first_sched'));return;}wfSchedule(saved);};$('#wf-run').onclick=function(){if(JSON.stringify(read())!==baseline){error(T('wf.save_first'));return;}workflowRunModal(id);};$('#wf-delete').onclick=function(){confirmDialog({title:T('wf.delete_title'),body:T('wf.delete_hint'),ok:T('btn.delete'),danger:true}).then(function(yes){if(yes)api('/api/workflows/'+enc(id),{method:'DELETE'}).then(function(){location.hash='#/workflows';}).catch(fail);});};hist.then(function(rs){var h=document.contains(f)?$('#wf-history'):null;if(h)h.innerHTML=rs.length?'<ul class="wf-history">'+rs.map(function(x){return '<li><a href="#/workflow-runs/'+enc(x.id)+'">'+esc(fmtTime(x.created_at))+'</a><span class="tag">v'+esc(x.workflow_version)+'</span>'+wfRunTask(x)+wfStatus(x.status)+wfSameMark(x)+'</li>';}).join('')+'</ul>':'<p class="muted">'+esc(T('wf.no_runs'))+'</p>';}).catch(fail);}
 baseline=JSON.stringify(read());checkWs();
 workflowDraftGuard={dirty:function(){return document.contains(f)&&JSON.stringify(read())!==baseline;}};
 var opts=$('.wf-options',f),optsAway=function(e){if(!document.contains(f)){document.removeEventListener('pointerdown',optsAway,true);return;}if(opts.open&&!opts.contains(e.target)&&!e.target.closest('.modal-bg,.tip-layer,.select-popup'))opts.open=false;};

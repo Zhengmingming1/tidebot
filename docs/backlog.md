@@ -10889,3 +10889,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 成功的手动运行（单技能 / 工作流）在纯 WebUI / 服务器模式下没有桌面通知可收；可考虑「超过 1 分钟的手动运行成功也进铃铛」（需与任务的「成功时也通知」区分，先观察）。
 - 任务详情页的最近工作流执行列表、工作流页的历史列表加一个小 ✓ 图标（列表接口需带 `answer_same_as`）。
+
+## 2026-12-13 09:57 Pacific/Honolulu (HST)：任务页「工作流运行」与工作流页「运行历史」标出「与上次相同」（✓ 图标，与执行页一致）
+
+接 12-12 21:55 / 12-13 01:50 两轮的后续想法「任务详情页的最近工作流执行列表、工作流页的历史列表加一个小 ✓ 图标」。
+
+- **问题**：`workflow_runs.answer_same_as` 已在运行结束时写好，但只有打开某一次执行才看得到「与上次相同」。想知道定时工作流任务这几天有没有新结果，得一条条点开；列表接口（`/api/workflow-runs?workflow_id=`、`/api/tasks/{id}/workflow-runs`）根本不带这一列。
+- **改法**（不加任何限制）：
+  - `workflow.listRuns` 用一次 `LEFT JOIN workflow_runs p ON p.id = w.answer_same_as`（主键）带出上一次的 id 和结束时间，填进 `Run.AnswerSameAs / AnswerSameAt`（`json:"-"`，不改 `workflow.Run` 的 JSON 形状）；被删的上一次 JOIN 为 NULL，不标。执行页仍走原来的 `workflowAnswerSame`。
+  - webui `workflowRunViews` 把它转成与执行页相同的 `answer_same {run_id, at}`。
+  - 前端新增 `wfSameMark`：状态胶囊旁一个绿色 ✓（`--ok`），时间放 tooltip，`role="img"` + `aria-label`；行本身已能点开执行，所以 ✓ 不是链接（避免嵌套点击目标）。用于任务概览的迷你列表、任务的「工作流运行」表格、工作流页的运行历史三处。
+  - 灵感：Gitea `models/actions/run_list.go` 的 `RunList.LoadTriggerUser` / `LoadRepos`——列表的关联数据整批取（一次 IN 查询），不逐行回查；这里关联的是同表主键，直接 JOIN。只借鉴思路。
+- **前后对比**（mock claude，同一工作流任务连跑 3 次，回答相同）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 列表接口带 `answer_same` | 0 / 3 | 2 / 3（第一次没有可比的） |
+| 列表上看出「与上次相同」 | 需逐条打开执行页（2 次额外请求） | 一眼可见，0 次额外请求；列表仍是 1 条 SQL |
+
+- **测试**：`internal/webui/workflow_run_list_same_test.go`：`TestWorkflowRunListAnswerSame`（工作流列表与按任务列表：相同的带 run_id + 结束时间，第一次 / 回答变了 / 上一次已删的不带；内部字段不进 JSON）、`TestWorkflowRunListSameMark`（node 跑真实 `wfSameMark` / `taskWfMini` / `taskWfTable`：只在相同行出现、在状态旁、tooltip 带时间、不是链接、不安全 id 不渲染，并检查工作流页历史接上）。旧代码上编译即失败（无 `AnswerSameAs`）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py`、`node --check` 通过。
+- **界面**：`/workspace/tidebot-screenshots-out/2026-12-13-0956-wf-list-same-{task,workflow}{,-en,-tide,-midnight}.png`（1024×655，含 tooltip；午夜主题用明确的 `mode:'dark'`，确实是暗色）；无横向滚动、无页面报错。
+
+**心得**：派生信息一旦存成列，就该顺手让列表也带上——用一次主键 JOIN 而不是在 webui 里逐行查；内部字段用 `json:"-"` 挂在领域结构体上，由 DTO 决定对外形状，避免详情页和列表出现两套字段名。
+
+**后续想法**：
+- 单技能任务的「最近运行」/ 运行页列表同样没有「与上次相同」标记（`runs.answer_same_as` 已有），可用同样的 JOIN 补上。
+- 截图中无头浏览器时区为 UTC，「今天 3:57」与 tooltip 日期按浏览器时区显示，属预期；以后截图可给 context 设 `timezone_id` 与用户一致。

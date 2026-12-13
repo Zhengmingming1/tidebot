@@ -3638,6 +3638,9 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale { min-width: 0; }
 .wf-execution details { margin-top: 12px; }
 .wf-history { list-style: none; padding: 0; margin: 0; }
 .wf-history li { padding: 10px 0; border-top: 1px solid var(--border); }
+/* "same answer as last time" in run lists: the status pill plus a quiet check mark */
+.wf-status-cell { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.wf-same-mark { display: inline-flex; align-items: center; color: var(--ok); cursor: default; }
 .dep-finding { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 12px 0; overflow-wrap: anywhere; }
 .dep-summary { font-size: 15px; line-height: 1.7; white-space: pre-wrap; }
 #dep-result { margin: 18px 0; }
