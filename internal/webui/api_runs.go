@@ -288,9 +288,9 @@ func (s *Server) handleRunSub(w http.ResponseWriter, r *http.Request) {
 		// file_changes: files an edit run changed in its folder (git work trees only)
 		// changes_undone_at: when "Undo changes" took them back out of the folder ('' = in place)
 		// changes_undone_files: files taken back one by one (while the run isn't wholly undone)
-		var detail, result, sameID, changes, undoneAt, undoneFiles string
+		var detail, result, changes, undoneAt, undoneFiles string
 		var cut int
-		_ = s.deps.DB.QueryRowContext(r.Context(), `SELECT cost_detail, result_text, result_truncated, answer_same_as, file_changes, changes_undone_at, changes_undone_files FROM runs WHERE id=?`, id).Scan(&detail, &result, &cut, &sameID, &changes, &undoneAt, &undoneFiles)
+		_ = s.deps.DB.QueryRowContext(r.Context(), `SELECT cost_detail, result_text, result_truncated, file_changes, changes_undone_at, changes_undone_files FROM runs WHERE id=?`, id).Scan(&detail, &result, &cut, &changes, &undoneAt, &undoneFiles)
 		out := struct {
 			runDTO
 			SkillBindings       []tasksvc.SkillBinding   `json:"skill_bindings"`
@@ -341,12 +341,7 @@ func (s *Server) handleRunSub(w http.ResponseWriter, r *http.Request) {
 		if s.deps.DB.QueryRowContext(r.Context(), `SELECT agent_config_changes FROM runs WHERE id=?`, id).Scan(&acc) == nil && acc != "" && json.Valid([]byte(acc)) {
 			out.AgentConfigChanges = json.RawMessage(acc)
 		}
-		if sameID != "" {
-			var at string
-			if s.deps.DB.QueryRowContext(r.Context(), `SELECT COALESCE(finished_at, created_at) FROM runs WHERE id=?`, sameID).Scan(&at) == nil {
-				out.AnswerSame = &answerSameDTO{RunID: sameID, At: at}
-			}
-		}
+		out.AnswerSame = runs[0].AnswerSame // joined by runSelect, as the lists have it
 		// answer_prev: the answer this one is compared with on the page ("compare with last time")
 		if result != "" {
 			if pid, _, at, err := s.prevAnswer(r.Context(), id); err == nil && pid != "" {

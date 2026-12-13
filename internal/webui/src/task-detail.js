@@ -304,7 +304,7 @@
       var t = r[0], items = r[1] || [], vers = r[2], runs = r[3] || [], wfRuns = r[4] || [];
       var mini = runs.length ? '<ul class="mini-runs">' + runs.map(function (x) {
         var d = x.status === "succeeded" ? "" : (x.status === "running" || x.status === "queued") ? "run" : "bad";
-        return '<li data-href="#/runs/' + enc(x.id) + '"><span class="d ' + d + '"></span><div><strong>' + (x.version_no ? "v" + esc(x.version_no) : "#" + esc(shortId(x.id))) + "</strong><small>" + esc(when(x.created_at)) + '</small></div><span class="muted">' + esc(dur(x.duration_ms)) + "</span><strong>" + esc(usd(x.cost_usd, 3)) + "</strong></li>";
+        return '<li data-href="#/runs/' + enc(x.id) + '"><span class="d ' + d + '"></span><div><strong>' + (x.version_no ? "v" + esc(x.version_no) : "#" + esc(shortId(x.id))) + wfSameMark(x) + "</strong><small>" + esc(when(x.created_at)) + '</small></div><span class="muted">' + esc(dur(x.duration_ms)) + "</span><strong>" + esc(usd(x.cost_usd, 3)) + "</strong></li>";
       }).join("") + "</ul>" : emptyState("runs", T("runs.none"), "");
       var wfCard = taskShowsWfRuns(t, wfRuns) ? '<section class="card"><div class="card-head"><span class="ico">' + ic("workflows") + '</span><h3>' + esc(T("td.wf_runs")) + '</h3><a class="link" href="#/tasks/' + enc(t.id) + '/runs">' + esc(T("td.view_all")) + "</a></div>" + taskWfMini(wfRuns) + "</section>" : "";
       var tabs = [["overview", T("td.tab_overview")], ["thread", T("td.tab_req")], ["runs", T("nav.runs")], ["history", T("td.tab_versions")]];

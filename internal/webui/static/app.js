@@ -2004,6 +2004,10 @@ else if(c.undone_n>0)tip=T("runs.chg_partly_tip",{n:num(c.undone_n)})+" · "+tip
 return '<a class="chg-badge'+(c.undone?" undone":c.undone_n>0?" partly":"")+'" href="#/runs/'+enc(r.id)+'" data-chg-jump data-tip="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+ic("git","sm")+
 '<span class="n">'+esc(num(c.files))+"</span>"+(c.add?'<span class="add">+'+esc(num(c.add))+"</span>":"")+(c.del?'<span class="del">−'+esc(num(c.del))+"</span>":"")+"</a>";
 }
+function runStatusCell(r){
+var mark=wfSameMark(r);
+return mark?'<span class="wf-status-cell">'+statusPill(r.status,r.queue_pos,r.error)+mark+"</span>":statusPill(r.status,r.queue_pos,r.error);
+}
 function runsTable(runs,rerun,q){
 var lq=(q||"").trim().toLowerCase();
 if(!runs.length)return emptyState("runs",T("runs.none"),T("runs.none_sub"));
@@ -2012,7 +2016,7 @@ runs.map(function(r){
 var running=r.status==="running",active=running||r.status==="queued";
 return '<tr class="click" data-href="#/runs/'+enc(r.id)+'"><td><div class="cell-main"><span class="ico" data-hue="'+iconHue(runIcon(r))+'">'+ic(runIcon(r),"sm")+"</span><div>"+'<div class="run-line"><a class="row-link" href="#/runs/'+enc(r.id)+'"><strong class="ell">'+hlText(runTitle(r),lq)+"</strong></a>"+runChgBadge(r)+"</div>"+(runHitHtml(r.match)||'<small class="ell">'+esc(runCtxText(r))+(r.version_no?" · v"+esc(r.version_no):"")+"</small>")+"</div></div></td>"+
 '<td class="run-prov"><span class="ell">'+esc(r.provider||"—")+"</span>"+(r.model?'<small class="ell">'+esc(r.model)+"</small>":"")+"</td>"+
-"<td>"+statusPill(r.status,r.queue_pos,r.error)+'</td><td class="nowrap">'+esc(when(r.started_at||r.created_at))+'</td><td class="nowrap c-opt">'+esc(running?dur(Date.now()-new Date(r.started_at).getTime()):dur(r.duration_ms))+
+"<td>"+runStatusCell(r)+'</td><td class="nowrap">'+esc(when(r.started_at||r.created_at))+'</td><td class="nowrap c-opt">'+esc(running?dur(Date.now()-new Date(r.started_at).getTime()):dur(r.duration_ms))+
 '</td><td class="right"><strong>'+esc(usd(r.cost_usd))+'</strong></td><td class="right nowrap">'+(rerun&&active?'<button class="icon-btn sm row-act" data-stop="'+esc(r.id)+'" data-st="'+esc(r.status)+'" data-tip="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'" aria-label="'+esc(T(r.status==="queued"?"run.dequeue":"run.stop"))+'">'+ic("stop","sm")+"</button>":"")+(rerun&&!r.task_deleted&&/failed|timeout|canceled/.test(r.status)?'<button class="icon-btn sm row-act" data-rerun="'+esc(r.id)+'" data-tip="'+esc(T("runs.rerun"))+'" aria-label="'+esc(T("runs.rerun"))+'">'+ic("refresh","sm")+"</button>":"")+"</td></tr>";
 }).join("")+"</tbody></table>";
 }
@@ -3238,7 +3242,7 @@ var shown=JSON.parse(JSON.stringify(r));
 var t=r[0],items=r[1]||[],vers=r[2],runs=r[3]||[],wfRuns=r[4]||[];
 var mini=runs.length?'<ul class="mini-runs">'+runs.map(function(x){
 var d=x.status==="succeeded"?"":(x.status==="running"||x.status==="queued")?"run":"bad";
-return '<li data-href="#/runs/'+enc(x.id)+'"><span class="d '+d+'"></span><div><strong>'+(x.version_no?"v"+esc(x.version_no):"#"+esc(shortId(x.id)))+"</strong><small>"+esc(when(x.created_at))+'</small></div><span class="muted">'+esc(dur(x.duration_ms))+"</span><strong>"+esc(usd(x.cost_usd,3))+"</strong></li>";
+return '<li data-href="#/runs/'+enc(x.id)+'"><span class="d '+d+'"></span><div><strong>'+(x.version_no?"v"+esc(x.version_no):"#"+esc(shortId(x.id)))+wfSameMark(x)+"</strong><small>"+esc(when(x.created_at))+'</small></div><span class="muted">'+esc(dur(x.duration_ms))+"</span><strong>"+esc(usd(x.cost_usd,3))+"</strong></li>";
 }).join("")+"</ul>":emptyState("runs",T("runs.none"),"");
 var wfCard=taskShowsWfRuns(t,wfRuns)?'<section class="card"><div class="card-head"><span class="ico">'+ic("workflows")+'</span><h3>'+esc(T("td.wf_runs"))+'</h3><a class="link" href="#/tasks/'+enc(t.id)+'/runs">'+esc(T("td.view_all"))+"</a></div>"+taskWfMini(wfRuns)+"</section>":"";
 var tabs=[["overview",T("td.tab_overview")],["thread",T("td.tab_req")],["runs",T("nav.runs")],["history",T("td.tab_versions")]];

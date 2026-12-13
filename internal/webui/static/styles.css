@@ -2732,6 +2732,7 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale{min-width:0;}
 .wf-history li{padding:10px 0;border-top:1px solid var(--border);}
 .wf-status-cell{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;}
 .wf-same-mark{display:inline-flex;align-items:center;color:var(--ok);cursor:default;}
+.mini-runs strong .wf-same-mark{margin-left:4px;vertical-align:-2px;}
 .dep-finding{border:1px solid var(--border);border-radius:12px;padding:14px;margin:12px 0;overflow-wrap:anywhere;}
 .dep-summary{font-size:15px;line-height:1.7;white-space:pre-wrap;}
 #dep-result{margin:18px 0;}

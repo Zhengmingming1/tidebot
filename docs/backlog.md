@@ -10915,3 +10915,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 单技能任务的「最近运行」/ 运行页列表同样没有「与上次相同」标记（`runs.answer_same_as` 已有），可用同样的 JOIN 补上。
 - 截图中无头浏览器时区为 UTC，「今天 3:57」与 tooltip 日期按浏览器时区显示，属预期；以后截图可给 context 设 `timezone_id` 与用户一致。
+
+## 2026-12-13 14:00 Pacific/Honolulu (HST)：运行页、任务「运行」页签、首页最近运行与任务概览的最近运行标出「与上次相同」（与工作流列表同一个 ✓）
+
+接 12-13 09:57 轮的后续想法「单技能任务的『最近运行』/ 运行页列表同样没有『与上次相同』标记（`runs.answer_same_as` 已有），可用同样的 JOIN 补上」。
+
+- **问题**：单技能任务的 `runs.answer_same_as` 早在运行结束时写好，但只有打开某一次运行页才看得到「与上次相同」；运行列表接口（`/api/runs`、`/api/tasks/{id}/runs`、首页最近运行）不带这一列。工作流列表上一轮已有 ✓，单技能列表没有，两边不一致。
+- **改法**（不加任何限制）：
+  - `runSelect` 多一次 `LEFT JOIN runs p ON r.answer_same_as<>'' AND p.id = r.answer_same_as`（主键），带出上一次的 id 与 `COALESCE(finished_at, created_at)`；`runDTO.AnswerSame`（`answer_same {run_id, at}`，与运行页 / 工作流列表同形）。被删的上一次 JOIN 为 NULL，不标。运行列表的分页子查询不变，JOIN 只作用于这一页的行。
+  - 运行详情页改用同一字段，去掉原来单独的一次回查（少 1 条 SQL）。
+  - 前端：`runsTable` 的状态列改用 `runStatusCell`（有标记时才包一层 `wf-status-cell`，没有标记的行 HTML 不变）；任务概览「最近运行」在版本号后加 ✓。复用上一轮的 `wfSameMark`（tooltip 带上次时间，`role="img"`，不是链接，不安全 id 不渲染）与文案 `wf.ans_same_list_tip`（措辞本就不限工作流），无新增 i18n。
+  - 灵感：同上一轮，Gitea `models/actions/run_list.go` 的 `RunList.LoadTriggerUser`——列表的关联数据整批取，不逐行回查。只借思路。
+- **前后对比**（demo 数据，9 条运行，其中 3 条回答与上次相同）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| `/api/runs` 带 `answer_same` | 0 / 3 | 3 / 3 |
+| 运行列表上看出「与上次相同」 | 需逐条打开运行页（3 次额外请求） | 一眼可见，0 次额外请求；列表仍 1 条 SQL |
+| 运行详情页取 `answer_same` | 主查询 + 1 次回查 | 主查询内 JOIN，0 次回查 |
+
+- **测试**：`internal/webui/run_list_same_test.go`：`TestRunListAnswerSame`（列表：相同的带 run_id + 结束时间，第一次 / 回答变了 / 上一次已删的不带；详情页同字段同值、上一次已删时不带）、`TestRunListSameMark`（node 跑真实 `runStatusCell` / `wfSameMark`：有标记时在状态旁、无标记行原样、不安全 id 不渲染；检查运行表格与任务概览接上）。旧代码上 `TestRunListAnswerSame` 失败。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过；`TestRunsPage*`（分页同结果 / 查询计划）照常通过。
+- **界面**：`/workspace/tidebot-screenshots-out/2026-12-14-0805-run-list-same-{runs,task}{,-en,-tide,-midnight}.png`（1024×655，含 tooltip，浏览器时区设为与服务一致）；无横向滚动、无页面报错。
+
+**心得**：上一轮把「派生列顺手进列表」做在工作流上，这一轮补单技能时发现详情页本来就为同一个值单独回查一次；把 JOIN 放进共用的 `runSelect` 后，列表、首页、导出、详情一次到位，详情反而少一条 SQL。共用 SELECT 的好处是改一处全对齐，代价是每个用它的地方都多一个 JOIN——主键查找、只作用于已分好的页，可以接受。
+
+**后续想法**：
+- 运行页筛选可加「回答有变化」（`answer_same_as=''` 且成功）一项，用来只看定时任务出新结果的那几次。
+- 导出 CSV 目前不含「与上次相同」列，JSON 导出已随 `runDTO` 带上；需要时可在 CSV 加一列。

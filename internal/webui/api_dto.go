@@ -185,6 +185,10 @@ type runDTO struct {
 	// read from the recorded file list; nil when nothing was recorded (not an edit run,
 	// not a git work tree, still running). The file list itself is only on the detail.
 	Changes *runChangeSum `json:"changes,omitempty"`
+	// AnswerSame: the task's earlier run whose final answer this one repeated (runs.answer_same_as,
+	// whitespace ignored) and when it finished, so lists can mark "same as last time" without
+	// opening each run. Joined on the earlier run's primary key; nil when it was deleted.
+	AnswerSame *answerSameDTO `json:"answer_same,omitempty"`
 }
 
 // runChangeSum is the size of an edit run's changes, for list rows and exports.
@@ -217,9 +221,11 @@ func (s *Server) runSelect() string {
  r.cost_amount, r.cost_currency, r.cost_source, r.cache_read_tokens, r.cache_write_tokens, r.requests,
  CASE WHEN r.run_mode<>'' THEN r.workspace_dir ELSE '' END, r.skill_id, COALESCE(sk.name,''), COALESCE(sv.version_no,0), r.skill_version_id, r.run_mode, r.effort,
  CASE WHEN COALESCE(r.task_id,'')<>'' AND COALESCE(t.status,'archived')='archived' THEN 1 ELSE 0 END,
- ` + runChangeCols + `
+ ` + runChangeCols + `,
+ COALESCE(p.id,''), COALESCE(p.finished_at, p.created_at, '')
 FROM runs r LEFT JOIN tasks t ON t.id = r.task_id LEFT JOIN versions v ON v.id = r.task_version_id
- LEFT JOIN skills sk ON r.skill_id<>'' AND sk.id = r.skill_id LEFT JOIN versions sv ON r.skill_version_id<>'' AND sv.id = r.skill_version_id`
+ LEFT JOIN skills sk ON r.skill_id<>'' AND sk.id = r.skill_id LEFT JOIN versions sv ON r.skill_version_id<>'' AND sv.id = r.skill_version_id
+ LEFT JOIN runs p ON r.answer_same_as<>'' AND p.id = r.answer_same_as`
 }
 
 // listPromptMax: lists carry a preview of each run's prompt (cut on a character boundary);
@@ -362,13 +368,17 @@ func scanRun(rows *sql.Rows) (runDTO, error) {
 	var files, add, del int
 	var undone bool
 	var undoneN int
+	var sameID, sameAt string
 	err := rows.Scan(&d.ID, &d.TaskID, &d.TaskName, &d.Status, &d.Trigger, &d.Provider, &d.Model,
 		&d.CostUSD, &d.InputTokens, &d.OutputTokens, &d.DurationMS, &d.StartedAt, &d.FinishedAt,
 		&d.CreatedAt, &d.Error, &d.Prompt, &d.VersionNo, &d.Bucket,
 		&d.CostAmount, &d.CostCurrency, &d.CostSource, &d.CacheRead, &d.CacheWrite, &d.Requests,
-		&d.Workspace, &d.SkillID, &d.SkillName, &d.SkillVersion, &d.SkillVerID, &d.RunMode, &d.Effort, &d.TaskDeleted, &files, &add, &del, &undone, &undoneN)
+		&d.Workspace, &d.SkillID, &d.SkillName, &d.SkillVersion, &d.SkillVerID, &d.RunMode, &d.Effort, &d.TaskDeleted, &files, &add, &del, &undone, &undoneN, &sameID, &sameAt)
 	if err == nil && files >= 0 {
 		d.Changes = &runChangeSum{Files: files, Add: add, Del: del, Undone: undone, UndoneN: undoneN}
+	}
+	if err == nil && sameID != "" {
+		d.AnswerSame = &answerSameDTO{RunID: sameID, At: sameAt}
 	}
 	return d, err
 }
