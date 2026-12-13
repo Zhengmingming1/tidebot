@@ -10767,7 +10767,7 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 | 渠道 / 邮件 | 0 | 1（免打扰时段内为 held） |
 | 再次 Close | — | 0 条新增（不重复） |
 
-- **测试**：`internal/app/retry_quit_notice_test.go`（`TestRetryDroppedAtQuitStillNotifies` 走真实 `StartDaemon` + `Stop`，改前测得 0 条；`TestDroppedRetryNoticeCountsRetries` 不带通知的重试不发、带的发 1 条且 `retries=1`）。`go test ./...` 通过；新测试与 `TestScheduledRetryNotifiesOnce`、`TestRetryThenBreaker`、`TestWorkflowTask*`、`TestPolicyShutdown*` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l` 干净。
+- **测试**：`internal/app/retry_quit_notice_test.go`（`TestRetryDroppedAtQuitStillNotifies` 走真实 `StartDaemon` + `Stop`（socket 放短路径，macOS 上测试临时目录太长会 bind 失败），改前测得 0 条；`TestDroppedRetryNoticeCountsRetries` 不带通知的重试不发、带的发 1 条且 `retries=1`）。`go test ./...` 通过；新测试与 `TestScheduledRetryNotifiesOnce`、`TestRetryThenBreaker`、`TestWorkflowTask*`、`TestPolicyShutdown*` `-race -count=3` 通过；`go vet`（app 另跑 GOOS=windows/darwin）、`gofmt -l` 干净。
 - **界面**：无改动，没有截图。
 
 **心得**：「退出时」的通知要看退出顺序：`Daemon.Stop` 先停后台循环，之后才收尾运行，所以退出路径上发到总线的事件全都没人收。凡是在收尾阶段产生、又必须送达的东西，要么同步写，要么在关库前专门冲一次。

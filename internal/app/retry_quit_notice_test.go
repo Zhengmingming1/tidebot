@@ -22,6 +22,7 @@ func TestRetryDroppedAtQuitStillNotifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evaluationTestIPC(t, a) // short socket path (macOS)
 	d, err := a.StartDaemon(ctx)
 	if err != nil {
 		t.Fatal(err)
