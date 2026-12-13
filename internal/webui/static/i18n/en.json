@@ -2436,6 +2436,7 @@
   "wf.execution": "Workflow execution",
   "wf.snapshot_hint": "This run uses frozen workflow and skill versions. Later edits do not affect it.",
   "wf.open_log": "View run details",
+  "wf.ans_same_tip": "Same answer (its last steps' output) as this task's previous successful run ({t}), spaces and line breaks ignored · click to open that run",
   "wf.from_task_tip": "The task that started this run",
   "wf.task_gone": "Task deleted",
   "wf.task_gone_tip": "The task that started this run is no longer here",

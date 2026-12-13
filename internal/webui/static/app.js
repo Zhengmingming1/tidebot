@@ -3634,6 +3634,11 @@ if(!r.task_id)return '';
 if(r.task_name)return '<a class="tag" href="#/tasks/'+enc(r.task_id)+'" data-tip="'+esc(T('wf.from_task_tip'))+'">'+esc(r.task_name)+'</a>';
 return '<span class="tag muted" data-tip="'+esc(T('wf.task_gone_tip'))+'">'+esc(T('wf.task_gone'))+'</span>';
 }
+function wfAnswerSame(r){
+var s=r.answer_same;
+if(!s||!/^[\w-]{1,64}$/.test(s.run_id||''))return '';
+return '<a class="pill plain sm wf-ans-same" href="#/workflow-runs/'+enc(s.run_id)+'" data-tip="'+esc(T('wf.ans_same_tip',{t:fmtTime(s.at)}))+'">'+ic('check','sm')+esc(T('rd.ans_same'))+'</a>';
+}
 function wfLevels(nodes){
 var levels=Object.create(null),pending=nodes.slice(),count=0;
 while(pending.length&&count++<=nodes.length){
@@ -3840,18 +3845,21 @@ $$('details[data-wf-d]',box).forEach(function(d){var s=k[d.getAttribute('data-wf
 function renderWorkflowRun(id){
 return api('/api/workflow-runs/'+enc(id)).then(function(r){paintWorkflowRun(id,r,null);});
 }
-function paintWorkflowRun(id,r,keep){
+function paintWorkflowRun(id,r,keep,live){
 var active=r.status==='queued'||r.status==='running',byID=Object.create(null),order=Object.create(null);r.snapshot.nodes.forEach(function(n,i){byID[n.id]=n;order[n.id]=i;});var ordered=r.nodes.slice().sort(function(a,b){return order[a.node_id]-order[b.node_id];});
-mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span><span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section><div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
+mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span>'+wfAnswerSame(r)+'<span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section><div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
 if(keep)wfRunRestore(page(),keep);
-if(!active){stopPoll();return;}
-var here=location.hash,sig=JSON.stringify(r),held=null;
-var repaint=function(next){if(location.hash!==here)return;var pg=page(),y=window.scrollY,sy=pg.scrollTop;paintWorkflowRun(id,next,wfRunKeep(pg));window.scrollTo(0,y);pg.scrollTop=sy;};
+var here=location.hash;
+var repaint=function(next,again){if(location.hash!==here)return;var pg=page(),y=window.scrollY,sy=pg.scrollTop;paintWorkflowRun(id,next,wfRunKeep(pg),again);window.scrollTo(0,y);pg.scrollTop=sy;};
 var fetchNext=function(){return api('/api/workflow-runs/'+enc(id));};
-$('#wf-stop').onclick=function(){var b=this;b.disabled=true;api('/api/workflow-runs/'+enc(id)+'/stop',{method:'POST',body:{}}).then(fetchNext).then(repaint).catch(function(e){b.disabled=false;fail(e);});};
+if(!active){stopPoll();
+if(live&&r.status==='succeeded'&&r.task_id&&!r.answer_same)setTimeout(function(){if(location.hash===here)fetchNext().then(function(next){if(next.answer_same&&liveQuiet(page()))repaint(next,false);}).catch(function(){});},1500);
+return;}
+var sig=JSON.stringify(r),held=null;
+$('#wf-stop').onclick=function(){var b=this;b.disabled=true;api('/api/workflow-runs/'+enc(id)+'/stop',{method:'POST',body:{}}).then(fetchNext).then(function(n){repaint(n,true);}).catch(function(e){b.disabled=false;fail(e);});};
 livePoll(function(){
-if(held){if(liveQuiet(page())){var d=held;held=null;repaint(d);}return;}
-return fetchNext().then(function(next){if(location.hash!==here)return;var s=JSON.stringify(next);if(s===sig)return;sig=s;if(liveQuiet(page()))repaint(next);else held=next;});
+if(held){if(liveQuiet(page())){var d=held;held=null;repaint(d,true);}return;}
+return fetchNext().then(function(next){if(location.hash!==here)return;var s=JSON.stringify(next);if(s===sig)return;sig=s;if(liveQuiet(page()))repaint(next,true);else held=next;});
 },2000);
 }
 function dependencyFindingHTML(items){

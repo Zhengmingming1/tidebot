@@ -10804,3 +10804,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 工作流执行页还不显示「与上次回答相同」（单次运行页有 `answer_same`）；`workflow_runs` 可加 `answer_same_as` 列并在执行页标出，「对比上次」也可复用 `answer_diff`。
 - 工作流页手动点「运行」（不经任务）仍不发通知，长工作流可参照会话 `chatNotifyAfter`。
 - 熔断计数是否只计定时尝试（手动立即运行失败不计），可加测试锁住。
+
+## 2026-12-12 21:55 Pacific/Honolulu (HST)：工作流执行页标出「与上次相同」，点击打开上一次执行（与单次运行页一致）
+
+接 12-12 17:58 那轮的后续想法「工作流执行页还不显示『与上次回答相同』」。
+
+- **问题**：工作流任务的运行结束时 `markWorkflowAnswer` 已经算出「回答与这个任务上一次成功运行相同」，但只用于通知，算完就丢；执行页无从得知。单次运行页有 `answer_same` 小标签，同一任务换成工作流就没有，用户要逐步展开输出自己比对。
+- **改法**（不加任何限制）：
+  - 迁移 `055_workflow_answer_same.sql`：`workflow_runs` 加 `answer_same_as`（与 `runs.answer_same_as` 同义）。`markWorkflowAnswer` 比较后写入（参数化 SQL），与通知设置无关；之后才按任务的「仅回答变化时通知 / 附上回答」处理通知。
+  - `GET /api/workflow-runs/{id}` 带 `answer_same: {run_id, at}`（那次执行已删则不带）；列表接口不带。
+  - 执行页在版本 / 任务 / 时间后显示「✓ 与上次相同」标签（复用 `rd.ans_same`，样式同运行页 `pill plain sm`），tooltip 说明比较的是末端步骤的输出（新键 `wf.ans_same_tip`，中英），点击打开那次执行；只接受安全 id。
+  - 比较在运行结束后才写入，页面看着运行结束时会差一拍：结束后若是任务运行、成功且还没有 `answer_same`，1.5 秒后再取一次（只一次，有选中文字时不重绘）；打开已结束的执行、非任务运行不多发请求。
+- **前后对比**（demo + mock claude，两步工作流任务连续运行 2 次，回答相同）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 第 2 次执行页 | 无标记 | 「与上次相同」，链到第 1 次 |
+| `workflow_runs.answer_same_as`（未开任何通知设置） | 无此列 | 第 1 次 ''、第 2 次 = 第 1 次 id |
+| 看着运行结束的额外请求 | — | 至多 1 次 |
+
+- **测试**：`internal/app/workflow_answer_same_test.go`（`TestWorkflowRunAnswerSameStored`：相同 / 换行空行不同 / 变化三次，默认通知设置下也写入）；`internal/webui/workflow_answer_same_test.go`（`TestWorkflowRunAnswerSameAPI` 带 / 不带 / 对方已删；`TestWorkflowRunAnswerSamePage` node 跑标签渲染与不安全 id、看着结束补取一次并重绘、已结束 / 非任务运行不补取）；`workflow_run_live_test.go` 补桩。`go test ./...` 通过；`gofmt -l`、`build-webui.py`、`node --check`、`check-i18n.py` 通过。
+- **界面**：`/workspace/tidebot-shots/2026-12-13-1554-wf-answer-same-zh-CN.png`（石墨，1024×655，含 tooltip），英文 `…-graphite-en.png`；无横向滚动，无页面报错。
+
+**心得**：为通知算出来的派生信息（这里是「回答相同」）往往页面也要，算完就存，比让页面再算一遍便宜；但「运行结束」与「派生信息写入」之间有先后，轮询停在结束那一刻就会错过，要么在结束前写，要么补取一次。
+
+**后续想法**：
+- 执行页还没有「对比上次」（运行页的 `answer_diff`）；可把 `workflowAnswer` 暴露为执行页的「回答」卡片并复用 diff 视图。
+- 任务详情页的最近工作流执行列表、工作流页的历史列表也可加一个小 ✓ 图标（列表接口需带 `answer_same_as`，成本是一列）。
+- 工作流页手动点「运行」（不经任务）仍不发通知，长工作流可参照会话 `chatNotifyAfter`。

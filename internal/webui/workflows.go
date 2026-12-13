@@ -305,7 +305,22 @@ func (s *Server) handleWorkflowRunSub(w http.ResponseWriter, r *http.Request) {
 		workflowError(w, err)
 		return
 	}
-	writeJSON(w, 200, s.workflowRunViews(r.Context(), []workflow.Run{run})[0])
+	out := s.workflowRunViews(r.Context(), []workflow.Run{run})[0]
+	out.AnswerSame = s.workflowAnswerSame(r.Context(), run.ID)
+	writeJSON(w, 200, out)
+}
+
+// workflowAnswerSame is the task's earlier workflow run whose answer this run repeated
+// (whitespace ignored; stored when the run finished), with when that run finished.
+func (s *Server) workflowAnswerSame(ctx context.Context, rid string) *answerSameDTO {
+	var same, at string
+	if s.deps.DB.QueryRowContext(ctx, `SELECT answer_same_as FROM workflow_runs WHERE id=?`, rid).Scan(&same) != nil || same == "" {
+		return nil
+	}
+	if s.deps.DB.QueryRowContext(ctx, `SELECT CASE WHEN finished_at<>'' THEN finished_at ELSE created_at END FROM workflow_runs WHERE id=?`, same).Scan(&at) != nil {
+		return nil // that run was deleted
+	}
+	return &answerSameDTO{RunID: same, At: at}
 }
 
 // workflowRunDTO adds error codes to an execution, so the page can show stored
@@ -316,6 +331,8 @@ type workflowRunDTO struct {
 	TaskName  string            `json:"task_name,omitempty"`
 	ErrorInfo *errInfo          `json:"error_info,omitempty"`
 	Nodes     []workflowNodeDTO `json:"nodes"`
+	// AnswerSame: only on the execution page (GET /api/workflow-runs/{id})
+	AnswerSame *answerSameDTO `json:"answer_same,omitempty"`
 }
 type workflowNodeDTO struct {
 	workflow.NodeRun
