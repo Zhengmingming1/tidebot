@@ -383,6 +383,8 @@ func (a *App) notifyTaskWorkflow(ctx context.Context, task db.Task, rid, trigger
 		if r.Error != "" && !strings.Contains(ev.Detail, r.Error) {
 			ev.Detail = r.Error + ": " + ev.Detail
 		}
+	} else {
+		a.markWorkflowAnswer(rctx, &ev, r)
 	}
 	if ev.Kind == EventRunFailed && holdFailure(ctx, ev) {
 		return // a scheduled attempt: runWithPolicy sends it only if no retry follows
