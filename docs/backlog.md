@@ -11007,3 +11007,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 任务详情页「运行」页签加「有变化」切换（`/api/runs?task_id=…&status=changed` 已支持）。
 - 工作流运行历史加「有变化」筛选（`workflow_runs.answer_same_as` 已有），以及工作流运行的导出。
 - 5 万条全部导出约 0.7 s，主要花在 `scanRun` 与 CSV 编码；如有需要可按需裁掉不导出的列（workspace、skill 等）。
+
+## 2026-12-14 05:56 Pacific/Honolulu (HST)：工作流任务的节点运行不再算「有变化」，节点运行页不再拿别的节点的回答「对比上次」（BUG，筛选 / 计数 / 导出 / 对比错误）
+
+接上一轮「有变化」筛选与导出。核对「哪些运行会被比较」时发现定义漏了一类：带任务 id 却不是任务回答的运行。
+
+- **问题**：工作流任务的每个节点运行都写了 `task_id`（`app/workflow_run.go`，`TriggerKind: "workflow"`），但节点运行是静音的，从不调用 `MarkAnswerSame`（工作流的回答比较在 `workflow_runs.answer_same_as`），所以 `answer_same_as` 永远为空。结果：
+  - 运行页「有变化」把每个成功的节点运行都列出来并计数；一个两步工作流任务定时跑 3 次、输出完全相同，「有变化」多出 6 条；导出的「回答」列这 6 条都写「有变化」。
+  - 节点运行页的「对比上次」拿同一任务上一个节点运行（往往是另一个节点、甚至同一次执行的上一步）的回答来比，显示满屏改动。
+  - 需求整理（`TIDEBOT_AMEND_AI=1` 时的 `amend_structure`，也带任务 id）会被比较并算「有变化」，而且下一次定时运行会拿它的 JSON 当「上一次回答」：明明与真正的上一次相同，却记成有变化（「仅回答变化时通知」因此多发一条）。
+- **改法**（不加任何限制）：
+  - `db.NotTaskAnswerKinds = 'workflow', 'amend_structure'`：这些运行既不被比较（`MarkAnswerSame`、`PrevAnswer` 直接返回空），也不作为别人的「上一次」（`prevAnswer` 跳过）。任务从工作流改成技能后，也只和自己的技能运行比。
+  - 运行页「有变化」条件 `runChangedTerms` 加上 `r.trigger_kind NOT IN (…)`；迁移 057 重建部分索引 `idx_runs_changed`，WHERE 逐字相同，列表、计数、导出的 id 集合仍只读这个索引。
+- **前后对比**（测试数据：技能任务 2 次运行 + 1 次需求整理，工作流任务两步 × 3 次执行）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 「有变化」列表 / 计数 | 8 条（6 个节点 + 1 次需求整理 + 1 次真正的首次回答） | 1 条 |
+| 工作流任务的「有变化」计数 | 6 | 0（工作流任务的回答在工作流运行历史里） |
+| 导出「回答」列 | 7 条误写「有变化」 | 只有技能运行有值 |
+| 节点运行页 `answer_prev` / 对比 | 指向另一个节点，+1 −1 | 无（不显示「对比上次」） |
+| 需求整理之后的定时运行 | 与 JSON 比 → 「有变化」 | 与上一次真正的运行比 → 「与上次相同」 |
+
+- **性能**（`go test ./internal/webui -run '^$' -bench 'RunsChanged$' -benchtime 30x -count 3`，5 万条，三次均值）：`/counts` 6.27 → 5.97 ms，`/counts?task_id` 6.63 → 6.29 ms，`status=changed` 列表 2.24 → 2.51 ms，按任务 2.40 → 2.35 ms，均在噪声范围内（同一个部分索引，多一个条件）。
+- **测试**：`internal/db/answer_node_runs_test.go`（`TestAnswerSameSkipsNodeRuns`：技能运行跳过节点 / 需求整理找到自己的上一次；节点与需求整理运行不比较、不被标记；不存在的运行不报错）；`internal/webui/runs_changed_nodes_test.go`（`TestRunsChangedSkipsNodeRuns`：列表、计数、导出、运行详情 `answer_prev`、`/answer-diff`、查询计划仍走 `idx_runs_changed`）。去掉改动后两个测试都失败（列表 8 条、计数 8 / 6、导出 7 条误标、`answer_prev` 指向另一节点、r2 未标相同）。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
+- **界面**：无改动，没有截图。
+
+**心得**：「有没有任务 id」不等于「是不是任务的回答」。一个派生标记（`answer_same_as` 为空 = 有变化）只有在写它的路径覆盖所有会被读到的行时才成立；静音路径（节点运行）不写，就会被读成「有变化」。下次加这类派生列，先列出所有写入 `task_id` 的触发类型，再决定读的一侧要排除哪些。
+
+**后续想法**：
+- `amend_structure` 运行成功 / 失败仍走任务通知（「运行完成」带 JSON、「运行失败」），可像节点运行一样静音（由需求对话框负责结果）。
+- 工作流运行历史加「有变化」筛选（`workflow_runs.answer_same_as` 已有），作为工作流任务的「有变化」入口；任务详情页「运行」页签加「有变化」切换。

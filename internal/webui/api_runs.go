@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/auth"
+	"github.com/Zhengmingming1/tidebot/internal/db"
 
 	"github.com/Zhengmingming1/tidebot/internal/skillstore"
 	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
@@ -39,8 +40,10 @@ var runStatusGroups = map[string][]string{
 // (runs.answer_same_as is empty). Idea: changedetection.io blueprint/watchlist (the
 // "Unread" status filter, its count from the same test as the filter, filters.py shared by
 // the list and the bulk actions): list, count and export share runsFilter. The terms match
-// idx_runs_changed's WHERE (migration 056) so the filter and its count read that index.
-const runChangedTerms = " AND r.status = 'succeeded' AND r.task_id <> '' AND r.answer_same_as = '' AND r.result_text <> ''"
+// idx_runs_changed's WHERE (migration 057) so the filter and its count read that index.
+// A workflow task's node runs and the amendment structurer's runs carry the task id but are
+// never compared (db.NotTaskAnswerKinds): before, every succeeded node run counted as changed.
+const runChangedTerms = " AND r.status = 'succeeded' AND r.task_id <> '' AND r.answer_same_as = '' AND r.result_text <> '' AND r.trigger_kind NOT IN (" + db.NotTaskAnswerKinds + ")"
 
 // runsFilter builds the WHERE part shared by the list and its counts: task, search text
 // and (unless withStatus is false) the status filter. Everything goes in as a parameter.

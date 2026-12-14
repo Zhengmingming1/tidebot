@@ -54,13 +54,24 @@ func (s *Store) RunResult(ctx context.Context, runID string) (string, bool, erro
 // processors/text_json_diff/processor.py (ChecksumCalculator with ignore_whitespace).
 func AnswerKey(text string) string { return strings.Join(strings.Fields(text), " ") }
 
+// NotTaskAnswerKinds are the trigger kinds of runs that carry a task id but are not an
+// answer of the task: a workflow task's node runs (the task's answer is its workflow run's,
+// workflow_runs.answer_same_as) and the amendment structurer's JSON. They are neither
+// compared nor compared with, and never count as "changed". SQL list, used as
+// "trigger_kind NOT IN (" + NotTaskAnswerKinds + ")" here, in the runs list's "changed"
+// filter and in idx_runs_changed (migration 057).
+const NotTaskAnswerKinds = "'workflow', 'amend_structure'"
+
 // MarkAnswerSame compares a finished run's final answer with the task's previous succeeded
 // run that has one, stores the earlier run's id on this run when they match and returns it
 // ("" when the answer changed, is the task's first, is empty, or the run has no task).
 func (s *Store) MarkAnswerSame(ctx context.Context, runID string) (string, error) {
 	var taskID sql.NullString
 	var created, text string
-	if err := s.DB.QueryRowContext(ctx, `SELECT task_id, created_at, result_text FROM runs WHERE id=?`, runID).Scan(&taskID, &created, &text); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT task_id, created_at, result_text FROM runs WHERE id=? AND trigger_kind NOT IN (`+NotTaskAnswerKinds+`)`, runID).Scan(&taskID, &created, &text); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil // a node / structurer run, or gone
+		}
 		return "", err
 	}
 	key := AnswerKey(text)
@@ -81,11 +92,12 @@ func (s *Store) MarkAnswerSame(ctx context.Context, runID string) (string, error
 
 // PrevAnswer returns the run the given run's answer is compared with: the task's previous
 // succeeded run that has an answer (its id, answer and finish time). Empty id when there is
-// none (first answer, a quick run without a task, or the run does not exist).
+// none (first answer, a quick run without a task, a workflow node or structurer run, or the
+// run does not exist).
 func (s *Store) PrevAnswer(ctx context.Context, runID string) (id, text, at string, err error) {
 	var taskID sql.NullString
 	var created string
-	if err = s.DB.QueryRowContext(ctx, `SELECT task_id, created_at FROM runs WHERE id=?`, runID).Scan(&taskID, &created); err != nil {
+	if err = s.DB.QueryRowContext(ctx, `SELECT task_id, created_at FROM runs WHERE id=? AND trigger_kind NOT IN (`+NotTaskAnswerKinds+`)`, runID).Scan(&taskID, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
 		}
@@ -100,10 +112,12 @@ func (s *Store) PrevAnswer(ctx context.Context, runID string) (id, text, at stri
 // prevAnswer: "previous" is by start order, the same order as the runs list (created_at, then
 // the time-ordered id for runs started in the same second). Before, a run started in the
 // same second but later could count as this run's previous one, so the earlier of two
-// "Run now" clicks that finished last was marked "same as" the newer run.
+// "Run now" clicks that finished last was marked "same as" the newer run. Node and
+// structurer runs are skipped: a skill task that used to be a workflow task is compared with
+// its own last answer, not a node's.
 func (s *Store) prevAnswer(ctx context.Context, taskID, runID, created string) (id, text, at string, err error) {
 	err = s.DB.QueryRowContext(ctx, `SELECT id, result_text, COALESCE(finished_at, created_at) FROM runs
-WHERE task_id=? AND status='succeeded' AND result_text<>'' AND (created_at<? OR (created_at=? AND id<?))
+WHERE task_id=? AND status='succeeded' AND result_text<>'' AND trigger_kind NOT IN (`+NotTaskAnswerKinds+`) AND (created_at<? OR (created_at=? AND id<?))
 ORDER BY created_at DESC, id DESC LIMIT 1`, taskID, created, created, runID).Scan(&id, &text, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", nil
