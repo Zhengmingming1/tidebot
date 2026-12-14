@@ -1,12 +1,14 @@
   // ---------- RUNS ----------
   // Filter chips carry their counts (same task + search as the list). "Failed" includes
   // timeouts; "Stopped" is runs stopped by hand or skipped (budget / paused task), which
-  // aren't faults. The list loads RUNS_PAGE at a time with "Load more"; for the time sorts
+  // aren't faults. "Changed" is the succeeded task runs whose answer differs from the
+  // task's previous one (the first included): the runs a scheduled check found something
+  // new in, without opening each one. The list loads RUNS_PAGE at a time with "Load more"; for the time sorts
   // the next page starts after the last run shown (keyset cursor, so runs starting
   // meanwhile don't shift it), the other sorts page by offset. Pages already loaded stay
   // when the list refreshes live or re-renders. Idea: n8n findManyAndCount (lastId + count).
   var RUNS_PAGE = 100, RUNS_MAX = 1000;
-  var RUN_FILTERS = [["", "runs.all_f", "all"], ["running", "st.running", "running"], ["succeeded", "st.succeeded", "succeeded"], ["failed", "st.failed", "failed", "runs.f_failed_tip"], ["stopped", "runs.f_stopped", "stopped", "runs.f_stopped_tip"]];
+  var RUN_FILTERS = [["", "runs.all_f", "all"], ["running", "st.running", "running"], ["succeeded", "st.succeeded", "succeeded"], ["changed", "runs.f_changed", "changed", "runs.f_changed_tip"], ["failed", "st.failed", "failed", "runs.f_failed_tip"], ["stopped", "runs.f_stopped", "stopped", "runs.f_stopped_tip"]];
   var runsView = { q: "", sort: "new", seq: 0, key: "", n: RUNS_PAGE };
   function runsQuery(st, task, v, rg) { return "sort=" + enc(v.sort) + (st ? "&status=" + enc(st) : "") + (task ? "&task_id=" + enc(task) : "") + (v.q ? "&q=" + enc(v.q) : "") + rangeQuery(rg); }
   function runsHash(st, task, rg) { var p = []; if (st) p.push("status=" + enc(st)); if (task) p.push("task=" + enc(task)); var r = rangeQuery(rg).slice(1); if (r) p.push(r); return "#/runs" + (p.length ? "?" + p.join("&") : ""); }

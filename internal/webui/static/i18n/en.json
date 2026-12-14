@@ -1738,6 +1738,8 @@
   "rd.waiting": "Waiting…",
   "rd.queued_at": "Queued {t}",
   "rd.never_started": "Never started",
+  "runs.f_changed": "Changed",
+  "runs.f_changed_tip": "Succeeded runs whose answer changed from the task's previous one (first answers included); repeats are marked ✓ by the status",
   "runs.f_stopped": "Stopped",
   "runs.f_stopped_tip": "Stopped by hand, or skipped (budget used up or task paused)",
   "runs.f_failed_tip": "Failed or timed out",

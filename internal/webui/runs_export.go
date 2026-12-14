@@ -95,7 +95,8 @@ func (s *Server) handleRunsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "tidebot-runs_" + exportSpan(q, loc, now) + "." + format
-	rows, err := s.deps.DB.QueryContext(r.Context(), s.runSelect()+" "+where+" ORDER BY "+order+" LIMIT ?", append(args, maxExportRows)...)
+	// the same inner query as the list (runsPageWhere), so a filter reads the same index
+	rows, err := s.deps.DB.QueryContext(r.Context(), s.runSelect()+" "+runsPageWhere(runsFrom(q), where, order, " LIMIT ?"), append(args, maxExportRows)...)
 	if err != nil {
 		writeErr(w, 500, "query failed")
 		return

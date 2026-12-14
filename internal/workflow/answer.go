@@ -54,8 +54,8 @@ func Answer(r Run) (string, bool) {
 // PrevAnswer is the answer a workflow task run is compared with: the task's
 // previous succeeded workflow run that has one (as db.PrevAnswer is for a skill task).
 func (s *Service) PrevAnswer(ctx context.Context, taskID, rid, created string) (string, string, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM workflow_runs WHERE task_id=? AND id<>? AND status='succeeded' AND created_at<=?
-ORDER BY created_at DESC, id DESC LIMIT 20`, taskID, rid, created)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM workflow_runs WHERE task_id=? AND status='succeeded' AND (created_at<? OR (created_at=? AND id<?))
+ORDER BY created_at DESC, id DESC LIMIT 20`, taskID, created, created, rid)
 	if err != nil {
 		return "", "", err
 	}

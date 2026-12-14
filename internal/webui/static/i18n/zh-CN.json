@@ -1738,6 +1738,8 @@
   "rd.waiting": "等待中…",
   "rd.queued_at": "排队于 {t}",
   "rd.never_started": "未开始",
+  "runs.f_changed": "有变化",
+  "runs.f_changed_tip": "成功且回答与该任务上一次不同的运行（含第一次回答）；与上次相同的在状态旁标 ✓",
   "runs.f_stopped": "已停止",
   "runs.f_stopped_tip": "手动停止，或被跳过（预算用完或任务已暂停）",
   "runs.f_failed_tip": "失败或超时",

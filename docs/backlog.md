@@ -10942,3 +10942,35 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 运行页筛选可加「回答有变化」（`answer_same_as=''` 且成功）一项，用来只看定时任务出新结果的那几次。
 - 导出 CSV 目前不含「与上次相同」列，JSON 导出已随 `runDTO` 带上；需要时可在 CSV 加一列。
+
+## 2026-12-14 15:56 Pacific/Honolulu (HST)：运行页新增「有变化」筛选，只看定时任务出了新结果的那几次；同一秒开始的两次运行不再把旧的标成「与上一次（更新的那次）相同」
+
+接上一轮后续想法「运行页筛选可加『回答有变化』」。
+
+- **问题**：定时监控类任务（每天查价格 / 公告 / 仓库动态）大多数运行的回答与上次相同，列表上已有 ✓，但想看「哪几次出了新结果」只能在全部成功运行里逐行找 ✓ 以外的行（50 000 条运行、2/3 重复时要翻 430+ 页）。另外 `prevAnswer` 用 `created_at<=?` 找「上一次」：同一秒开始的两次运行（定时触发 + 手动「立即运行」，或连点两次），先开始、后结束的那次会被比成「与上次（其实是更新的那次）相同」，执行页 / 运行页链向一次更晚的运行。
+- **改法**（不加任何限制）：
+  - 筛选条多一个「有变化 / Changed」：成功、属于任务、有回答、`answer_same_as=''` 的运行（任务的第一次回答也算），tooltip 说明与 ✓ 的关系；`/api/runs?status=changed`、`/api/runs/counts` 多一个 `changed` 计数，导出（CSV / JSONL）同样认这个筛选。其余筛选、计数不变。
+  - 新迁移 `056_runs_changed_index.sql`：部分索引 `idx_runs_changed ON runs(created_at, id, task_id) WHERE status='succeeded' AND task_id<>'' AND answer_same_as='' AND result_text<>''`。实测 SQLite 在有 ANALYZE 统计时仍会选 `idx_runs_status_created` 再逐行读带回答（最大 128 KB）的行，所以列表内层查询和计数用 `INDEXED BY idx_runs_changed`（新 `runsFrom(q)` 统一生成 FROM，搜索时才 JOIN tasks）；导出改用与列表同一个内层查询 `runsPageWhere`，筛选也走同一索引。
+  - `db.prevAnswer` / `workflow.PrevAnswer`：「上一次」按开始顺序 `(created_at<? OR (created_at=? AND id<?))`，与运行列表的排序一致（id 按毫秒时间有序）。
+  - 1024×655 下英文六个筛选加搜索框太挤（搜索框只剩约 60 px 可见），运行页筛选按钮内边距 10→8 px（8px 网格），英文标签用 Changed；搜索框约 150 px。
+  - 借鉴：dgtlmoon/changedetection.io `changedetectionio/blueprint/watchlist/__init__.py`（状态筛选 All / Unread …，Unread = 有变化且未看，计数与点开筛选用同一判断）与 `blueprint/watchlist/filters.py`（筛选函数是唯一来源，列表与批量操作共用，避免两边不一致）。tidebot 照此让列表、计数、导出共用 `runsFilter` + `runsPageWhere`。只借思路，未抄代码。
+- **前后对比**（`BenchmarkRunsChanged`，50 000 条运行、20 个任务、回答约 2 KB，`-benchtime 50x -count 3`，取中位）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 只看出新结果的运行 | 无筛选，需在 43 000 条成功运行里人工找没有 ✓ 的 | 一键筛出 14 000 条，带计数，可导出 |
+| `GET /api/runs?status=changed&limit=100` | — | 1.97 ms（与「成功」筛选 2.0 ms 相同） |
+| 同上不用部分索引（SQLite 自选状态索引） | — | 计数 67 ms、列表约 10 ms |
+| `GET /api/runs/counts` | 4.51 ms | 5.18 ms（+0.67 ms，多一个 changed 计数，只读部分索引） |
+| `GET /api/runs/counts?task_id=…` | 4.84 ms | 6.34 ms |
+| 同一秒开始的两次运行，旧的那次标「与上次相同」并链到更新的那次 | 会 | 不会（`TestAnswerSameStartedSameSecond`，改前失败） |
+
+- **测试**：`internal/webui/runs_changed_test.go`：`TestRunsChangedFilter`（第一次 / 变化 / 相同 / 失败 / 停止 / 无回答 / 快速运行；按任务、今天、搜索任务名、时长排序、keyset 翻页；计数与列表一致、其余计数不变；JSONL 导出同筛选；内层查询与计数的计划走 `idx_runs_changed` 且无 TEMP B-TREE）、`TestRunsChangedChip`（芯片位置、中英文案）；`internal/app/answersame_tie_test.go`；基准 `runs_changed_bench_test.go`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
+- **界面**：`/workspace/tidebot-shots/2026-12-14-runs-changed{,-en,-tide,-midnight}.png`（1024×655，「有变化」选中并显示 tooltip）；无横向滚动、无页面报错。
+
+**心得**：部分索引在 SQLite 里不一定被选中——有 ANALYZE 统计时，planner 对「status=succeeded」的估算比部分索引更乐观，结果去读每一行的大字段。凡是靠部分索引撑住的查询，测试要直接断言计划，必要时 `INDEXED BY`（索引由迁移保证存在）。另：「上一次」这类按时间找前驱的查询，要和列表用同一个全序（时间 + 有序 id），否则同一秒内会出现前驱比自己还新。
+
+**后续想法**：
+- 任务详情页「运行」页签也可以加同样的「有变化」切换（接口已支持 `task_id` + `status=changed`）。
+- 工作流运行历史可同样加「有变化」筛选（`workflow_runs.answer_same_as` 已有）。
+- 导出 CSV 仍不含「与上次相同」列。

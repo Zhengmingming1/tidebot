@@ -140,7 +140,7 @@ func TestRunsPagePlan(t *testing.T) {
 		if !strings.Contains(p, tc.index) || strings.Contains(p, "TEMP B-TREE") {
 			t.Fatalf("%q: inner plan %s", tc.raw, p)
 		}
-		full := c.s.runSelect() + " " + runsPageWhere(false, where, c.s.runsOrder(q.Get("sort")), " LIMIT ?")
+		full := c.s.runSelect() + " " + runsPageWhere(runsFrom(q), where, c.s.runsOrder(q.Get("sort")), " LIMIT ?")
 		if p := planOf(t, c, full, append(args, 50)...); !strings.Contains(p, "INTEGER PRIMARY KEY") || !strings.Contains(p, tc.index) {
 			t.Fatalf("%q: page plan %s", tc.raw, p)
 		}

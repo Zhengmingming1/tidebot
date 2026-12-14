@@ -97,10 +97,14 @@ func (s *Store) PrevAnswer(ctx context.Context, runID string) (id, text, at stri
 	return s.prevAnswer(ctx, taskID.String, runID, created)
 }
 
+// prevAnswer: "previous" is by start order, the same order as the runs list (created_at, then
+// the time-ordered id for runs started in the same second). Before, a run started in the
+// same second but later could count as this run's previous one, so the earlier of two
+// "Run now" clicks that finished last was marked "same as" the newer run.
 func (s *Store) prevAnswer(ctx context.Context, taskID, runID, created string) (id, text, at string, err error) {
 	err = s.DB.QueryRowContext(ctx, `SELECT id, result_text, COALESCE(finished_at, created_at) FROM runs
-WHERE task_id=? AND id<>? AND status='succeeded' AND result_text<>'' AND created_at<=?
-ORDER BY created_at DESC, id DESC LIMIT 1`, taskID, runID, created).Scan(&id, &text, &at)
+WHERE task_id=? AND status='succeeded' AND result_text<>'' AND (created_at<? OR (created_at=? AND id<?))
+ORDER BY created_at DESC, id DESC LIMIT 1`, taskID, created, created, runID).Scan(&id, &text, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", nil
 	}
