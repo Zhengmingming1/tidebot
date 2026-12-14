@@ -10974,3 +10974,36 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 任务详情页「运行」页签也可以加同样的「有变化」切换（接口已支持 `task_id` + `status=changed`）。
 - 工作流运行历史可同样加「有变化」筛选（`workflow_runs.answer_same_as` 已有）。
 - 导出 CSV 仍不含「与上次相同」列。
+
+## 2026-12-14 01:50 Pacific/Honolulu (HST)：运行导出（CSV / JSONL）带上「回答」对比上次：与上次相同 / 有变化
+
+接上一轮的后续想法「导出 CSV 仍不含『与上次相同』列」。
+
+- **问题**：运行页列表在状态旁标 ✓（与上次相同），也能用「有变化」筛选；但「导出」出来的 CSV / JSONL 没有这一信息。想在表格里统计「这个月定时检查有几次出了新结果」，只能整页导出「有变化」再和全部导出对照，或逐条点开运行。列表能看到、导出看不到，与「导出即列表所见」的约定不一致。
+- **改法**（不加任何限制）：
+  - CSV 在「状态」后新增一列「回答」/ Answer：`与上次相同` / `有变化`（Same as last / Changed），快速运行、失败 / 停止、没有回答文本的运行留空。JSONL 新增 `answer`（`same` / `changed`，不适用时省略）与 `answer_same_as`（被重复的上一次运行 id）。
+  - 「与上次相同」直接来自列表同一条查询已 JOIN 出的上一次运行；「有变化」与「有变化」筛选同一个定义：在列表查询之前，用导出的其余筛选（时间、任务、搜索）对部分索引 `idx_runs_changed` 查一次 id 集合（`INDEXED BY`，不读带 128 KB 回答的行）。状态筛选为「有变化」时全部是、为失败 / 运行中 / 停止时都不是，这两种不查。
+  - 坑：store 只有一个连接，这次 id 查询必须放在列表查询**之前**——放在 `rows` 打开期间会互相等待（第一版就这么写的，编译通过，跑起来才会卡住）。
+  - 灵感：changedetection.io `changedetectionio/blueprint/watchlist/`（列表的 "Unread" 状态与导出 / 批量操作共用同一筛选定义）；只借鉴思路。
+- **前后对比**：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| CSV 列 | 23 列，无「回答」 | 24 列，「状态」后为「回答」 |
+| JSONL | 无 | `answer` / `answer_same_as` |
+| 5 万条运行，全部导出 CSV | 671 ms | 690 ms（+3%，多一次只读部分索引的 id 查询） |
+| 全部导出 JSONL | 714 ms | 750 ms |
+| 单任务导出 CSV | 37.1 ms | 39.8 ms |
+| 失败筛选导出 | 65.7 ms | 67.8 ms（不查 id 集合，噪声） |
+
+（`go test ./internal/webui -run '^$' -bench RunsExportAnswer -benchtime 10x -count 3` 的均值，seed 同上一轮 `seedRunsBench`。）
+
+- **测试**：`internal/webui/runs_export_answer_test.go`：`TestRunsExportAnswer`（首次 / 相同 / 失败 / 变化 / 无回答 / 快速运行 / 停止；全部、成功、有变化、失败、按任务、搜索任务名、按日期范围各筛选下的中英文 CSV 值；JSONL 的 `answer` 与 `answer_same_as`，不适用时字段省略；id 查询的计划走 `idx_runs_changed`）；`TestRunsExport`、`TestRunChangeSumList` 的列序号随新列后移；基准 `runs_export_bench_test.go`。`go test ./...`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l`、`build-webui.py --check`、`check-i18n.py` 通过。
+- **界面**：无改动（导出按钮不变，新列自动出现），没有截图。
+
+**心得**：插入 CSV 列会让依赖列序号的测试一起变；表格是给人看的（本地化表头），脚本该用 JSONL 的稳定键，所以这次把列放在语义上最近的「状态」后，而不是为了序号兼容硬塞到末尾。单连接的 SQLite 池里，「先查辅助集合、再开主游标」要写成规矩。
+
+**后续想法**：
+- 任务详情页「运行」页签加「有变化」切换（`/api/runs?task_id=…&status=changed` 已支持）。
+- 工作流运行历史加「有变化」筛选（`workflow_runs.answer_same_as` 已有），以及工作流运行的导出。
+- 5 万条全部导出约 0.7 s，主要花在 `scanRun` 与 CSV 编码；如有需要可按需裁掉不导出的列（workspace、skill 等）。

@@ -56,7 +56,7 @@ line two',800,10,2,?,?,?),
 
 	// all runs, newest first, Chinese
 	recs := read("/api/runs/export?lang=zh-CN")
-	if len(recs) != 5 || recs[0][0] != "日期" || len(recs[0]) != 23 {
+	if len(recs) != 5 || recs[0][0] != "日期" || len(recs[0]) != 24 {
 		t.Fatalf("all: %d rows, head %v", len(recs), recs[0])
 	}
 	if recs[1][4] != "xr3" || recs[4][4] != "xr4" {
@@ -67,17 +67,17 @@ line two',800,10,2,?,?,?),
 		byID[r[4]] = r
 	}
 	r1, r2, r3 := byID["xr1"], byID["xr2"], byID["xr3"]
-	if !strings.HasPrefix(r1[3], "'=") || r1[5] != "成功" || r1[6] != "定时" || r1[10] != "12.3" || r1[12] != "1000" || r1[13] != "500" {
+	if !strings.HasPrefix(r1[3], "'=") || r1[5] != "成功" || r1[7] != "定时" || r1[11] != "12.3" || r1[13] != "1000" || r1[14] != "500" {
 		t.Fatalf("xr1 %v", r1)
 	}
 	if want := now.Add(-3 * time.Minute).In(c.s.loc()).Format("15:04:05"); r1[1] != want || r1[2] == "" {
 		t.Fatalf("xr1 times %q %q want %q", r1[1], r1[2], want)
 	}
-	if r2[5] != "失败" || r2[6] != "手动" || r2[21] != "boom line two" {
+	if r2[5] != "失败" || r2[6] != "" || r2[7] != "手动" || r2[22] != "boom line two" {
 		t.Fatalf("xr2 %v", r2)
 	}
-	if r3[3] != "快速运行" || r3[5] != "超时" || r3[2] != "" || r3[10] != "" || !strings.HasSuffix(r3[22], "…") || len(r3[22]) > exportPromptMax+len("…") {
-		t.Fatalf("xr3 len %d %v", len(r3[22]), r3[:12])
+	if r3[3] != "快速运行" || r3[5] != "超时" || r3[2] != "" || r3[11] != "" || !strings.HasSuffix(r3[23], "…") || len(r3[23]) > exportPromptMax+len("…") {
+		t.Fatalf("xr3 len %d %v", len(r3[23]), r3[:12])
 	}
 
 	// the list's filters: failed chip (failed + timeout), today, search, task, sort

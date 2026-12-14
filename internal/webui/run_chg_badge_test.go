@@ -65,12 +65,12 @@ func TestRunChangeSumList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := recs[0]; h[18] != "Files changed" || h[19] != "Lines added" || h[20] != "Lines removed" {
+	if h := recs[0]; h[19] != "Files changed" || h[20] != "Lines added" || h[21] != "Lines removed" {
 		t.Fatalf("head %v", h)
 	}
 	cells := map[string][]string{}
 	for _, r := range recs[1:] {
-		cells[r[4]] = r[18:21]
+		cells[r[4]] = r[19:22]
 	}
 	if strings.Join(cells["cs1"], ",") != "4,40,3" || strings.Join(cells["cs2"], ",") != "0,0,0" || strings.Join(cells["cs5"], ",") != ",," || strings.Join(cells["cs3"], ",") != ",," {
 		t.Fatalf("csv %v", cells)
