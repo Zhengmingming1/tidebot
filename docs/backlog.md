@@ -11038,3 +11038,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - `amend_structure` 运行成功 / 失败仍走任务通知（「运行完成」带 JSON、「运行失败」），可像节点运行一样静音（由需求对话框负责结果）。
 - 工作流运行历史加「有变化」筛选（`workflow_runs.answer_same_as` 已有），作为工作流任务的「有变化」入口；任务详情页「运行」页签加「有变化」切换。
+
+## 2026-12-14 09:50 Pacific/Honolulu (HST)：需求整理、AI 生成插件、依赖检查这些辅助运行不再发「运行完成 / 运行失败」通知（BUG，通知误报）
+
+接上一轮后续想法「`amend_structure` 运行成功 / 失败仍走任务通知，可像节点运行一样静音」。核对 `RunPromptEx` 的所有调用方后发现同类问题还有两个。
+
+- **问题**：`RunPromptEx` 结束时，除 `workflow`、`skill_set_eval` 外的每次运行都会发 `run_finished` / `run_failed` 事件。但有三类辅助运行的结果由发起它的界面自己展示：
+  - 需求整理（`TIDEBOT_AMEND_AI=1` 时的 `amend_structure`，带任务 id）：任务开了「成功也通知」时，结构化 JSON 被当作任务的「运行完成」发到铃铛 / 渠道 / 桌面；调用失败时以任务名发「运行失败」（需求对话框本身已显示错误），定时失败的熔断语义与这条无关，却像任务失败了一样。
+  - AI 生成 / 迭代插件（`plugin_ai`）、依赖检查（`dependency_check`）：没有任务 id，成功时桌面每次弹「快速任务 运行完成」，失败时铃铛和所有渠道收到「快速任务 运行失败」——而 AI 抽屉 / 依赖检查面板已经显示了结果和报错。
+- **改法**（不加任何限制）：`app.outcomeOwnedTriggers`（workflow、skill_set_eval、amend_structure、plugin_ai、dependency_check）取代原来的两个硬编码判断；这些运行不再上总线。运行记录、花费入账、错误展示都不变。用户自己发起的运行（quick、button、session、dry_run、manual）和后台的优化器（optimization）照旧通知。
+- **前后对比**（`TestAssistRunsSendNoNotice`，mock claude，任务开「成功也通知」）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 需求整理成功 / 失败 | 各 1 条（任务「运行完成」带 JSON / 任务「运行失败」） | 0 |
+| AI 生成插件成功 / 失败 | 各 1 条（桌面「快速任务 运行完成」/ 全渠道「快速任务 运行失败」） | 0 |
+| 依赖检查成功 / 失败 | 各 1 条 | 0 |
+| 任务手动运行、快速运行、优化器 成功 / 失败 | 各 1 条 | 各 1 条（不变） |
+
+- **测试**：`internal/app/assist_notice_test.go`（`TestAssistRunsSendNoNotice`，改前 6 处失败）。`go test ./...`、`go vet ./...`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+
+**心得**：「谁展示结果，谁负责通知」。新增一种 `TriggerKind` 时要同时决定它是否进通知总线；把静音名单集中在一个 map 里，比在 `RunPromptEx` 末尾逐个加 `||` 更容易在评审时被看到。
+
+**后续想法**：
+- `amend_structure` / `dependency_check` / `plugin_ai` 仍带硬编码的 `--max-budget-usd`（0.03 / 1.00 / 由生成调用传入）与超时（2 / 3 / 15 分钟）；它们是 tidebot 自己的辅助调用而非用户运行，暂不算违反「默认不限」，但应在设置里可见或说明。
+- 运行页可按触发类型把这些辅助运行默认折叠（目前与用户运行混在列表里）。

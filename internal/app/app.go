@@ -490,8 +490,8 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		// notice. A long one (they may have left) and one that could not run do.
 		return res, err
 	}
-	if opts.TriggerKind == "workflow" || opts.TriggerKind == "skill_set_eval" {
-		// The workflow owns the outcome; node answers must not trigger task notices.
+	if outcomeOwnedTriggers[opts.TriggerKind] {
+		// Whoever started it shows the outcome: no task / quick-run notice for it.
 		return res, err
 	}
 	if errors.Is(err, runner.ErrShuttingDown) || errors.Is(err, runner.ErrStoppedByUser) || errors.Is(err, runner.ErrSkipped) {
@@ -521,6 +521,17 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 	a.Events.Emit(ev)
 	return res, err
 }
+
+// outcomeOwnedTriggers are runs whose outcome is shown by what started them, so they
+// send no run notice of their own: a workflow's node runs (the workflow run notifies),
+// a skill-set evaluation, and the helper runs behind a dialog: structuring a requirement
+// (its JSON is not the task's answer, a failure is shown in the requirement dialog),
+// generating a plugin (the AI drawer) and the dependency check (its report panel).
+// Before, those helpers reached the bell, channels and desktop as the task's
+// "Run finished / failed" or as a "Quick task" run. The optimizer is background work
+// and still notifies.
+var outcomeOwnedTriggers = map[string]bool{"workflow": true, "skill_set_eval": true,
+	"amend_structure": true, "plugin_ai": true, "dependency_check": true}
 
 // errTaskInactive: a scheduled run's task was paused, archived or deleted while
 // the run waited for a slot. Not the task's failure: no retry, no breaker strike.
