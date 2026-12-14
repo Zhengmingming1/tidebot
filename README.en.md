@@ -40,7 +40,7 @@ The task list. Each row ends with a strip of the last 10 runs, tags sit next to 
 
 ![Task list](docs/images/tasks.png)
 
-Task detail. The conversation with the task lives in the Requirements tab. What you say gets split into individual requirements, and nothing changes until you confirm. Items from the same message can be confirmed together as a single version; uncheck the ones you don't want. If the task starts a workflow, the Runs tab lists the workflow runs rather than just the individual nodes, and a workflow run shows which task started it.
+Task detail. The conversation with the task lives in the Requirements tab. What you say gets split into individual requirements, and nothing changes until you confirm. Items from the same message can be confirmed together as a single version; uncheck the ones you don't want. If the task starts a workflow, the Runs tab lists the workflow runs rather than just the individual nodes, and a workflow run shows which task started it. In the Runs tab, a run whose answer matches the previous one gets a ✓ next to its status; hover to see when that previous run was.
 
 ![Task detail](docs/images/task-detail.png)
 
@@ -52,7 +52,7 @@ Live run log. Output is pushed as soon as it's written, so new lines show up alm
 
 ![Live log](docs/images/run-live.png)
 
-A finished run gets a "Final answer" card: the Markdown is rendered, and you can switch to the source, copy it or download it as .md. "Compare" diffs it line by line against the task's previous successful answer, and an identical answer is marked "Same as last time". If the run changed files in your folder, they're listed below and can be reverted in one go. At the bottom of the page a run can be rerun with one click; quick runs can also be edited and rerun (press `e`), or saved as a scheduled task.
+A finished run gets a "Final answer" card: the Markdown is rendered, and you can switch to the source, copy it or download it as .md. "Compare" diffs it line by line against the task's previous successful answer, and an identical answer is marked "Same as last time"; the runs list and the recent runs on Home and the task overview show a ✓ next to the status too. Workflow run pages have the same card, compared against the previous run. If the run changed files in your folder, they're listed below and can be reverted in one go. At the bottom of the page a run can be rerun with one click; quick runs can also be edited and rerun (press `e`), or saved as a scheduled task.
 
 ![Run details](docs/images/run-detail.png)
 
@@ -100,7 +100,7 @@ The UI speaks English and Simplified Chinese. It follows your browser by default
 
 Scheduled tasks you can keep talking to. Tasks have a cron schedule or run on demand. You change requirements in plain language; tidebot splits them into add / modify / delete items and marks each as permanent or next-run-only. "Keep backups for 10 days this time" only affects the next run and leaves the task itself alone. If something conflicts with an existing requirement, it asks whether to replace or keep both.
 
-Skill sets and visual workflows. Combine one primary skill with supporting skills, drag them onto a canvas, connect conditional and parallel steps, and inspect each step's output and logs. The canvas fills the window, the workflow settings and the step settings pane both collapse, and "Fit" zooms to the visible area. See the [design and usage guide](docs/skills-workflows.md).
+Skill sets and visual workflows. Combine one primary skill with supporting skills, drag them onto a canvas, connect conditional and parallel steps, and inspect each step's output and logs. The canvas fills the window, the workflow settings and the step settings pane both collapse, and "Fit" zooms to the visible area. If a step's skill has been deleted, the workflow card and the canvas say so right away instead of waiting for a run to fail. See the [design and usage guide](docs/skills-workflows.md).
 
 Skill package maintenance (v0.2.1). Declare required or optional skill dependencies in `tidebot.json`, preview additions before adopting them, and run a local preflight without model calls. Optional AI analysis and primary-versus-composition text evaluations incur model usage. Package versions retain documentation and examples; explicit upgrade previews protect locally edited task and node bindings. Loaded skill material is not proof of model execution. See the [dependency, upgrade and evaluation guide (Chinese)](docs/skill-manifests.md).
 
@@ -118,7 +118,7 @@ Keeping lots of tasks in order. Tasks take tags, which you can filter by and add
 
 Schedules you can trust. Schedules follow the timezone you set (searchable in Settings → General), and the day clocks change for DST nothing is skipped or run twice. On a laptop running on battery, low-priority tasks can wait; when the disk is nearly full no new runs start, and they pick up again once there's space.
 
-Notifications that don't nag. Success notifications include the first few lines of the answer, and email gets the whole thing. You can also notify only when the answer changed, so a daily report that says the same thing every day stays quiet. Each channel shows whether its last message went out, and you get a heads-up after 3 failures in a row.
+Notifications that don't nag. Success notifications include the first few lines of the answer, and email gets the whole thing. You can also notify only when the answer changed, so a daily report that says the same thing every day stays quiet; that works for workflow tasks too. When a scheduled run fails and retries, you get one notice only if the last attempt fails as well, saying how many retries it took and quoting the provider's message. Notifications held during quiet hours (desktop banners included) go out as one summary when the window ends; urgent ones like over-budget or breaker pauses still go out right away. Each channel shows whether its last message went out, and you get a heads-up after 3 failures in a row.
 
 Quick runs and reruns. If you don't want a task yet, type a sentence in the home composer and go, or hit Chat to open a session. Not happy with the result? Rerun it as is, or edit the prompt and run again, and save it as a scheduled task once it's right. A running run can be stopped at any time, a queued one can be taken out of the queue, and the page shows where it is in line.
 
@@ -128,7 +128,7 @@ Priced per model. Each run is priced from its actual token usage at that model's
 
 Data doesn't pile up. Settings → Data & backup shows how much space tidebot uses (sessions, Claude Code transcripts, extensions, skill repositories and run temp folders included), lets you change how long logs, runs and workflow runs are kept, and previews what a clean-up would delete. Empty sessions that were never used are removed once they pass the retention window. Backups live here too: the list follows the backups folder, you can delete ones you don't need (in the backups folder the file goes too; one saved elsewhere only leaves the list), and a new backup never overwrites an existing file. You get a warning when the disk holding the data folder is running low. After restoring a backup on another machine, tasks and workflows whose folder doesn't exist there are listed once.
 
-Any model provider. Anything with an Anthropic-compatible endpoint works. Built in: Anthropic, Kimi (including Coding Plan), DeepSeek, Zhipu GLM / Z.AI, Qwen DashScope, and the local magpie gateway. Keys are injected only into the `claude` child process environment. They never go into the database or the logs.
+Any model provider. Anything with an Anthropic-compatible endpoint works. Built in: Anthropic, Kimi (including Coding Plan), DeepSeek, Zhipu GLM / Z.AI, Qwen DashScope, and the local magpie gateway. Keys are injected only into the `claude` child process environment. They never go into the database or the logs. Provider errors are explained by category: used-up quota, low balance, no access to the model, content filtering and a too-long conversation won't get better on retry, so the run stops after one attempt and shows the provider's own message; rate limits and network errors still retry.
 
 Small footprint. Measured on 2026-11-12 on a Linux x86_64 box (`go build -trimpath -ldflags="-s -w"`, i.e. `make build`; `scripts/measure.sh` reproduces it):
 
@@ -206,7 +206,7 @@ Whichever you pick, you still need the `claude` CLI installed to actually run ta
 - **Desktop app**: `.dmg` on macOS (universal, Intel and Apple silicon), `-Windows-x64-Setup.exe` on Windows (per-user, no admin),
   `.deb` or `.AppImage` on Linux (the AppImage doesn't bundle WebKitGTK; you need `libwebkit2gtk-4.1` on the system).
   Unsigned builds: on macOS right-click → Open the first time; Windows shows a SmartScreen prompt.
-- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.11`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
+- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.12`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
 
 Auto-update: the desktop app and the server check for a new version once a day (you can turn that off in Settings → About → Updates). By hand it's `agentctl update check` / `agentctl update apply`: the update manifest's signature and the package's sha256 are verified, the binaries are swapped in place (the old ones stay as `.prev`), and if the new version doesn't come up within 90 seconds it rolls back. Installs owned by a package manager, like `.deb` or Docker, only get a notification. If GitHub is slow or blocked where you are, Settings → Network has proxy and download mirror options.
 
@@ -325,7 +325,7 @@ CLI messages come in English and Chinese too. They follow your system locale, or
 `cmd/tidebot-desktop` is a tray app. The core runs in the same process and the window reads the WebUI through the webview's in-process asset handler, so no port is opened.
 The window has a 1024×655 minimum and reopens at its last size, position and maximized state. Closing the window just hides it to the tray; scheduled tasks keep running. The tray menu, top to bottom: a problems section that only shows up when something is wrong (core not responding, today's budget used up, failures in the last hour), how many tasks are running, your first 5 buttons, "Pause all schedules", LAN access, open, quit.
 The icon has three states: idle, running, needs attention. If the core dies, the tray shows it within about 3 seconds.
-You get native notifications when a run finishes, fails, needs approval or hits the budget. The menu language follows the WebUI language setting, or the OS if you never set one.
+You get native notifications when a run fails, needs approval, hits the budget or gets paused by the breaker. Scheduled successes stay quiet unless the task has "Notify on success too" on; runs you start yourself still tell you when they finish. During quiet hours nothing pops up, and you get one summary when they end. The menu language follows the WebUI language setting, or the OS if you never set one.
 CSV exports, log and skill downloads go through the native Save dialog, with "Show in folder" afterwards; Settings → Data & backup can open the data folder directly. The browser tab icon gets a small badge, so you can see at a glance when something is running or just failed.
 
 ```bash
@@ -343,14 +343,14 @@ This is a personal project maintained by one person, and it's early.
 Works today:
 
 - Scheduling (configurable scheduling timezone, DST-safe), manual runs, quick runs, concurrency limit, timeouts; timed pause for everything or one task; runs deferred on battery or when the disk is nearly full; stop a running run or drop a queued one; retries with backoff, a breaker after 3 failures in a row, catch-up after downtime, overlap rules; quitting lets running runs finish
-- The run page shows the final answer and can diff it against the last one; rerun, edit-and-rerun and save-as-task; duplicate a task; prompt drafts are saved automatically
+- The run page and workflow run pages show the final answer and can diff it against the last one, with a ✓ in the lists when it's unchanged; rerun, edit-and-rerun and save-as-task; duplicate a task; prompt drafts are saved automatically
 - Task tags, last-10-runs strips and a "Failing" filter; task export/import; runs filtered by date, search snippets, CSV / JSONL export
 - Immutable task versions, rollback, version tree
 - Plain-language amendments: structured items, conflict detection, batch confirm; it offers to consolidate once items pile up
 - Skill import, versions, pinning, rollback; auto-optimization (off / suggest / canary), and a canary that does worse gets withdrawn automatically
 - A global daily spend cap (no cap set means no limit) plus per-task per-run / daily caps, reset at local midnight; per-model pricing with a weekly price catalog sync; spend export to CSV
 - Execution guard: read-only / can edit / can run commands; commands run in an OS sandbox (macOS Seatbelt, Linux bubblewrap), with fixed denies for editing Claude Code or other agents' config, reading credential folders such as `~/.ssh`, `sudo`, force-push and `curl | sh`; agent config is checked after each run; external input wrapped as data
-- Sessions: bind a skill and iterate, edit skill drafts in the session (several skills at once), try it, save it as a version, adopt it by hand, then save as a task; the history column updates live from other windows; pick reasoning effort per turn, and each turn shows the provider and model it actually used
+- Sessions: bind a skill and iterate, edit skill drafts in the session (several skills at once), try it, save it as a version, adopt it by hand, then save as a task; the history column updates live from other windows; pick reasoning effort per turn, and each turn shows the provider and model it actually used; a session that outgrew the model's context can start a fresh one and carry on
 - Change tracking and undo: files changed by each run and session turn are recorded, with a pre-check before reverting
 - Capability packages: install proposals, dependency plans, risk scans, credential forms, remote MCP OAuth, per-tool MCP approval, update / rollback / uninstall
 - Plugins: separate processes speaking JSON-RPC over stdio, versioned installs, permissions approved item by item, a breaker after 3 crashes; they can add MCP tools and triggers
