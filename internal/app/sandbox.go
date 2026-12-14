@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
-	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/cost"
 	"github.com/Zhengmingming1/tidebot/internal/guard"
@@ -19,15 +19,14 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/tasksvc"
 )
 
-// DryRunBudgetUSD caps a sandbox run.
-const DryRunBudgetUSD = 0.5
-
 // dryRunMaxCopy limits how much of the workspace is copied into the sandbox.
 const dryRunMaxCopy = 200 << 20
 
 // DryRun is a sandboxed trial of a task: the workspace is copied to a temp dir, the run is
 // billed to the dry_run bucket, side-effect plugin connectors are removed, and the diff
 // against the real workspace is reported. The real workspace is never touched.
+// Otherwise it runs as the task would: the task's provider, permission level,
+// effort and (optional) time limit; no cap or time limit of its own (unlimited first).
 type DryRun struct {
 	ID       string   `json:"id"`
 	TaskID   string   `json:"task_id"`
@@ -53,9 +52,21 @@ func (a *App) StartDryRun(taskID string) (*DryRun, error) {
 	if err != nil {
 		return nil, errors.New("task not found")
 	}
+	if v.Spec != nil && v.Spec.WorkflowID != "" {
+		return nil, errors.New("dry run: workflow tasks are not supported")
+	}
 	prompt, versionID, _, err := a.Tasks.CompilePromptView(ctx, v)
 	if err != nil {
 		return nil, err
+	}
+	if prompt == "" {
+		prompt = v.Task.Prompt
+	}
+	providerName := a.taskProviderName(ctx, v.Task, &v)
+	timeout := taskTimeout(v.Task, &v)
+	mode, effort := "", ""
+	if v.Spec != nil {
+		mode, effort = v.Spec.RunMode, v.Spec.Effort
 	}
 	src := v.Task.WorkspaceDir
 	if v.Spec != nil && v.Spec.WorkspaceDir != "" {
@@ -96,6 +107,9 @@ func (a *App) StartDryRun(taskID string) (*DryRun, error) {
 	if explicit {
 		prompt = st.Invoke(modern, prompt)
 	}
+	if mode == "read" {
+		args = append(args, "--disallowedTools", strings.Join(readOnlyDeny, ","))
+	}
 	dr := &DryRun{ID: id.New("dry"), TaskID: taskID, Status: "running"}
 	dryRuns.Lock()
 	dryRuns.m[dr.ID] = dr
@@ -104,7 +118,7 @@ func (a *App) StartDryRun(taskID string) (*DryRun, error) {
 		defer os.RemoveAll(box)
 		defer st.Close()
 		res, err := a.RunPromptEx(ctx, runner.Options{Prompt: prompt, WorkspaceDir: box, TriggerKind: "dry_run", TaskID: taskID,
-			TaskVersionID: versionID, CostBucket: cost.BucketDryRun, ContextArgs: args, ContextRequest: st.contextRequest(modern, explicit), OnStart: a.skillStart(st, a.sourceStart(source, declared, nil))}, "", 15*time.Minute)
+			TaskVersionID: versionID, CostBucket: cost.BucketDryRun, RunMode: mode, Effort: effort, ContextArgs: args, ContextRequest: st.contextRequest(modern, explicit), OnStart: a.skillStart(st, a.sourceStart(source, declared, nil))}, providerName, timeout)
 		after := hashTree(box)
 		dryRuns.Lock()
 		defer dryRuns.Unlock()

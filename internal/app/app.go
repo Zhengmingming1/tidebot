@@ -598,9 +598,6 @@ func (a *App) admitRun(ctx context.Context, taskID, bucket string, prof provider
 		sources = chk.LimitSources
 	}
 	f := a.cachedFX()
-	if bucket == cost.BucketDryRun {
-		runMax = minPositiveAmount(runMax, f.Convert(DryRunBudgetUSD, pricing.USD, f.Display))
-	}
 	if callerCap > 0 {
 		runMax = minPositiveAmount(runMax, f.Convert(callerCap, pricing.USD, f.Display))
 	}
@@ -731,6 +728,15 @@ func (a *App) providerBaseURL(name string) string {
 	return p.BaseURL
 }
 
+// taskTimeout is a task run's optional time limit: its spec's, else the legacy
+// column's; 0 = none.
+func taskTimeout(task db.Task, view *tasksvc.TaskView) time.Duration {
+	if view != nil && view.Spec != nil {
+		return time.Duration(view.Spec.TimeoutMinutes) * time.Minute
+	}
+	return time.Duration(task.TimeoutMinutes) * time.Minute
+}
+
 func (a *App) runTaskTrigger(ctx context.Context, task db.Task, trigger, bucket string) error {
 	return a.runTaskTriggerOn(ctx, task, trigger, bucket, nil)
 }
@@ -817,10 +823,7 @@ func (a *App) runTaskTriggerOn(ctx context.Context, task db.Task, trigger, bucke
 			prompt = st.Invoke(modern, prompt)
 		}
 	}
-	timeout := time.Duration(task.TimeoutMinutes) * time.Minute
-	if view.Spec != nil {
-		timeout = time.Duration(view.Spec.TimeoutMinutes) * time.Minute
-	}
+	timeout := taskTimeout(task, &view)
 	// Permission level: "" (saved before the three levels) runs as "edit" always did.
 	mode := ""
 	effort := ""

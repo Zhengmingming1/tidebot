@@ -11064,3 +11064,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - `amend_structure` / `dependency_check` / `plugin_ai` 仍带硬编码的 `--max-budget-usd`（0.03 / 1.00 / 由生成调用传入）与超时（2 / 3 / 15 分钟）；它们是 tidebot 自己的辅助调用而非用户运行，暂不算违反「默认不限」，但应在设置里可见或说明。
 - 运行页可按触发类型把这些辅助运行默认折叠（目前与用户运行混在列表里）。
+
+## 2026-12-14 13:53 Pacific/Honolulu (HST)：任务试运行按任务本身的设置跑，去掉隐藏的 $0.50 上限与 15 分钟超时（BUG，与「先不设限」矛盾 / 试运行不代表真实运行）
+
+核对上一轮后续想法里「辅助调用的硬编码上限」时，顺着 `RunPromptEx` 的调用方发现试运行（`sandbox.run` RPC，`app.StartDryRun`）不是辅助调用，而是用户对任务本身的试跑，却带着两条隐藏限制，并且没按任务设置运行。
+
+- **问题**：
+  - `admitRun` 对 `dry_run` 成本桶固定收紧到 `DryRunBudgetUSD = 0.5`（`--max-budget-usd 0.5`），`StartDryRun` 固定 15 分钟超时：任务本身没设任何上限，试运行却会在 $0.50 / 15 分钟处被截断，与「默认无单次费用上限或超时」矛盾。
+  - 服务商传的是空串（走默认服务商），不带任务的权限级别和推理强度：一个 Qwen、只读、推理强度 high 的任务，试运行用的是默认服务商、按旧的 edit 运行、强度交给 Claude Code；试出来的结果与真正运行不是一回事，运行记录里 `run_mode` / `effort` 也是空的。
+  - 工作流任务没有单独的提示词，试运行会拿空提示词跑一次。
+- **改法**（不加任何限制）：
+  - 试运行与任务运行同源：`taskProviderName` 取服务商，spec 的 `run_mode` / `effort` 传给运行（只读追加同一份 `readOnlyDeny`），超时用任务自己的可选时长（新抽出的 `taskTimeout`，任务运行同用；0 = 不限）。提示词为空时回退到任务行的提示词，与任务运行一致。
+  - 删除 `DryRunBudgetUSD` 及 `admitRun` 里对 `dry_run` 的收紧；任务自己的单次上限、全局每日预算照常生效（`CheckBeforeRunPolicy`）。
+  - 工作流任务明确拒绝（`dry run: workflow tasks are not supported`），不再空跑。
+  - 仍在复制出的临时目录里跑、记到 `dry_run` 成本桶、去掉有副作用的插件连接器，真实工作目录不动。
+- **前后对比**（`TestDryRunRunsAsTheTask`：任务 deepseek + 只读 + high，先正常运行一次，再试运行，对比两次的命令行和运行记录）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 试运行的单次上限 | $0.50（隐藏） | 无（只受任务自己的上限 / 全局每日预算） |
+| 试运行超时 | 15 分钟（隐藏） | 任务的可选时长，默认不限 |
+| 服务商（运行记录） | 默认服务商（测试里 kimi-coding） | 任务的 deepseek |
+| `--effort` / 运行记录 effort | 无 / 空 | high / high（与任务运行一致） |
+| 只读任务的 `--disallowedTools` | 不含 Edit,Write… | 与任务运行完全相同 |
+| 工作流任务试运行 | 空提示词跑一次 | 直接报错 |
+
+- **测试**：`internal/app/dryrun_spec_test.go`（`TestDryRunRunsAsTheTask`、`TestTaskTimeout`）；去掉改动后 6 处失败（effort、只读规则、服务商 / run_mode / effort 记录、0.5 上限、工作流）。`go test ./...`、`go vet ./...`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动（试运行目前只有 RPC 入口），没有截图。
+
+**心得**：「试运行」的价值全在于和真实运行一致；它和真实运行各自拼参数，就会在新增任务字段（服务商、权限级别、强度）时漏掉一边。这次把超时抽成 `taskTimeout` 共用，下一步应该把整个「任务 → runner.Options」也收成一个函数，两条路径只差工作目录与成本桶。
+
+**后续想法**：
+- 把 `runTaskTriggerOn` 与 `StartDryRun` 的选项拼装合并（技能版本选择、外部输入、Agent 配置检查等目前只在任务运行里）。
+- 试运行带 `task_id`，结束时也参与「与上次相同」的比较，并会成为下一次定时运行的「上一次」；试运行在副本里、可能是未采用的改动，是否应加进 `db.NotTaskAnswerKinds`（需迁移重建 `idx_runs_changed`），待定。
+- 试运行目前只有 RPC，WebUI / 桌面端没有入口；任务页可加「试运行」按钮（结果显示新增 / 修改 / 删除的文件）。
