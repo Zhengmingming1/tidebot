@@ -13,7 +13,8 @@ import (
 // its workflow run's), and neither are the amendment structurer's runs. The runs page's
 // "Changed" filter, its count and the export's answer column used to list every succeeded
 // node run as changed, and a node run's page offered "compare with last time" against
-// another node's answer.
+// another node's answer. Dry runs (a copy of the work folder, maybe an edit not adopted yet)
+// were listed as changed too.
 func TestRunsChangedSkipsNodeRuns(t *testing.T) {
 	c := login(t)
 	db := c.s.deps.DB
@@ -34,7 +35,8 @@ func TestRunsChangedSkipsNodeRuns(t *testing.T) {
 	ins("r01", "tsk_s", "cron", "v1", "", at(-9))    // first answer: changed
 	ins("r02", "tsk_s", "cron", "v1", "r01", at(-8)) // same
 	ins("a01", "tsk_s", "amend_structure", "{}", "", at(-7))
-	for i, m := range []int{-6, -5, -4} { // three executions of a two-step workflow, same outputs
+	ins("d01", "tsk_s", "dry_run", "v2 from an edit not adopted", "", at(-3)) // a dry run in a copy: not an answer
+	for i, m := range []int{-6, -5, -4} {                                     // three executions of a two-step workflow, same outputs
 		ins("n"+string(rune('a'+i))+"1", "tsk_w", "workflow", "fetched", "", at(m))
 		ins("n"+string(rune('a'+i))+"2", "tsk_w", "workflow", "summary", "", at(m))
 	}
@@ -47,7 +49,7 @@ func TestRunsChangedSkipsNodeRuns(t *testing.T) {
 		t.Fatalf("list: %d %s", rr.Code, rr.Body.String())
 	}
 	if len(list) != 1 || list[0].ID != "r01" {
-		t.Errorf("changed list: %+v (want only r01; node / structurer runs are not answers)", list)
+		t.Errorf("changed list: %+v (want only r01; node / structurer / dry runs are not answers)", list)
 	}
 	for _, q := range []string{"", "task_id=tsk_w"} {
 		rr = c.do(http.MethodGet, "/api/runs/counts?"+q, "", nil)
@@ -79,7 +81,7 @@ func TestRunsChangedSkipsNodeRuns(t *testing.T) {
 		}
 	}
 	// a node run's page: nothing to compare with (before: the other node's answer)
-	for _, id := range []string{"na2", "nb1"} {
+	for _, id := range []string{"na2", "nb1", "d01"} {
 		rr = c.do(http.MethodGet, "/api/runs/"+id, "", nil)
 		if rr.Code != 200 || strings.Contains(rr.Body.String(), `"answer_prev"`) {
 			t.Errorf("run %s: %d answer_prev shown: %s", id, rr.Code, rr.Body.String())

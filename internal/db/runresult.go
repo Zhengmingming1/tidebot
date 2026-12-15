@@ -56,11 +56,13 @@ func AnswerKey(text string) string { return strings.Join(strings.Fields(text), "
 
 // NotTaskAnswerKinds are the trigger kinds of runs that carry a task id but are not an
 // answer of the task: a workflow task's node runs (the task's answer is its workflow run's,
-// workflow_runs.answer_same_as) and the amendment structurer's JSON. They are neither
-// compared nor compared with, and never count as "changed". SQL list, used as
+// workflow_runs.answer_same_as), the amendment structurer's JSON and dry runs (run in a
+// copy of the work folder, maybe with an edit not adopted yet: before, the next scheduled
+// run was compared with the dry run's answer). They are neither compared nor compared with,
+// and never count as "changed". SQL list, used as
 // "trigger_kind NOT IN (" + NotTaskAnswerKinds + ")" here, in the runs list's "changed"
-// filter and in idx_runs_changed (migration 057).
-const NotTaskAnswerKinds = "'workflow', 'amend_structure'"
+// filter and in idx_runs_changed (migration 058).
+const NotTaskAnswerKinds = "'workflow', 'amend_structure', 'dry_run'"
 
 // MarkAnswerSame compares a finished run's final answer with the task's previous succeeded
 // run that has one, stores the earlier run's id on this run when they match and returns it
