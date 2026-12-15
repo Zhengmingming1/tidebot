@@ -488,7 +488,7 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 	}
 	if err == nil && (res.Status == "" || res.Status == "succeeded") && rescuesRetry(opts.TaskID, opts.TriggerKind) {
 		// the task is fine again: a retry of an earlier failed slot would only run it twice
-		a.cancelPendingRetries(ctx, opts.TaskID)
+		a.taskRecovered(ctx, opts.TaskID)
 	}
 	if opts.TriggerKind == "session" && res.DurationMS < chatNotifyAfter.Milliseconds() && err == nil {
 		// The owner is usually watching the session page: a quick turn needs no

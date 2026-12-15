@@ -95,21 +95,38 @@ func (a *App) retrySuperseded(ctx context.Context, taskID string, since time.Tim
 	if a.DB == nil {
 		return "", false
 	}
-	at := since.UTC().Format(time.RFC3339Nano)
-	var n int
-	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE task_id=? AND status='succeeded'
-AND trigger_kind NOT IN (`+notRescueSQL+`) AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
-	if err == nil && n > 0 {
-		return "a later run succeeded", true
-	}
-	// a workflow task's run is a workflow run (its node runs are not the task's)
-	err = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'
-AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
-	if err == nil && n > 0 {
+	if a.taskSucceededSince(ctx, taskID, since) {
 		return "a later run succeeded", true
 	}
 	if a.scheduledRunSince(ctx, taskID, since) {
 		return "a later scheduled run started", false
 	}
 	return "", false
+}
+
+// taskSucceededSince reports whether a run of the task that counts as its own
+// (rescuesRetry) finished successfully after since.
+func (a *App) taskSucceededSince(ctx context.Context, taskID string, since time.Time) bool {
+	if a.DB == nil {
+		return false
+	}
+	at := since.UTC().Format(time.RFC3339Nano)
+	var n int
+	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE task_id=? AND status='succeeded'
+AND trigger_kind NOT IN (`+notRescueSQL+`) AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
+	if err == nil && n > 0 {
+		return true
+	}
+	// a workflow task's run is a workflow run (its node runs are not the task's)
+	err = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'
+AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
+	return err == nil && n > 0
+}
+
+// taskRecovered is called when a run of the task that counts as its own
+// succeeded: whatever tidebot had promised to run again for an earlier slot (a
+// pending retry, a run held back to save battery) has nothing left to do.
+func (a *App) taskRecovered(ctx context.Context, taskID string) {
+	a.cancelPendingRetries(ctx, taskID)
+	a.dropPowerHold(ctx, taskID)
 }

@@ -28,6 +28,9 @@ import (
 // The waiting tasks are kept in settings (power.deferred), so quitting or
 // restarting tidebot while they wait doesn't drop them: the cron slot was already
 // used, so nothing else would run them before the next one.
+// A run of the task that succeeds while it waits (you pressed "Run now", a
+// button, a webhook, a later slot) ends the wait: catching up after it would only
+// run the task twice (same rule as a pending retry, retry_supersede.go).
 //
 // Idea from Duplicati (Library/Main/Options.cs "disable-on-battery": only scheduled
 // backups are skipped, manual ones run; Library/Utility/Power/*: unknown power source
@@ -215,6 +218,23 @@ func (a *App) restorePowerDeferred(ctx context.Context) {
 	}
 }
 
+// dropPowerHold forgets the task's held-back run because one of its own runs
+// succeeded since (a manual run, a button, a webhook, a later slot on mains
+// power): catching up once power is back would only run it a second time. The
+// watcher stops by itself at its next check when nothing else waits.
+func (a *App) dropPowerHold(ctx context.Context, taskID string) {
+	w := &a.power
+	w.mu.Lock()
+	_, had := w.deferred[taskID]
+	delete(w.deferred, taskID)
+	w.mu.Unlock()
+	if !had {
+		return
+	}
+	a.Log.Info("held-back run dropped: a later run succeeded", "task_id", taskID)
+	a.savePowerDeferred(ctx)
+}
+
 // PowerWaiting is the number of tasks that will run once power is back.
 func (a *App) PowerWaiting() int {
 	a.power.mu.Lock()
@@ -287,6 +307,12 @@ func (a *App) powerTick(ctx context.Context, now time.Time) int {
 func (a *App) catchUpAfterPower(ctx context.Context, taskID string, first, now time.Time) {
 	t, err := a.Store.GetTask(ctx, taskID)
 	if err != nil || t.Status != "active" {
+		return
+	}
+	// The task already succeeded since it was held back (also covers a success
+	// before a restart, or one that finished while the watcher was releasing).
+	if a.taskSucceededSince(ctx, taskID, first) {
+		a.Log.Info("held-back run not caught up: a later run succeeded", "task_id", taskID)
 		return
 	}
 	// held on through quiet hours: the catch-up window counts from when they ended

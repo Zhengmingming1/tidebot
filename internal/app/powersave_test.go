@@ -107,6 +107,12 @@ func TestPowerSavingHoldsScheduledRuns(t *testing.T) {
 	if msg != "skipped: power saving: battery 80" || countRuns(t, a, never.ID, "succeeded") != 1 {
 		t.Fatalf("at 80%%: bg %q, normal ran %d", msg, countRuns(t, a, never.ID, "succeeded"))
 	}
+	// The manual success ended normal's wait (no second run once power is back);
+	// hold it again, as its next slot on battery would.
+	if a.PowerWaiting() != 1 {
+		t.Fatalf("waiting after the manual success %d, want 1 (bg)", a.PowerWaiting())
+	}
+	a.deferForPower(ctx, normal.ID, time.Now())
 	a.deferForPower(ctx, never.ID, time.Now()) // as if held earlier; its catch-up is "skip"
 	if a.PowerWaiting() != 3 {
 		t.Fatalf("waiting %d", a.PowerWaiting())
