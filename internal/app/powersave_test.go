@@ -107,7 +107,7 @@ func TestPowerSavingHoldsScheduledRuns(t *testing.T) {
 	if msg != "skipped: power saving: battery 80" || countRuns(t, a, never.ID, "succeeded") != 1 {
 		t.Fatalf("at 80%%: bg %q, normal ran %d", msg, countRuns(t, a, never.ID, "succeeded"))
 	}
-	a.deferForPower(never.ID, time.Now()) // as if held earlier; its catch-up is "skip"
+	a.deferForPower(ctx, never.ID, time.Now()) // as if held earlier; its catch-up is "skip"
 	if a.PowerWaiting() != 3 {
 		t.Fatalf("waiting %d", a.PowerWaiting())
 	}
@@ -140,7 +140,7 @@ func TestPowerSavingHoldsScheduledRuns(t *testing.T) {
 	}
 
 	// Outside the catch-up window: forgotten without a run.
-	a.deferForPower(bg.ID, time.Now().Add(-7*time.Hour)) // default window 6 h
+	a.deferForPower(ctx, bg.ID, time.Now().Add(-7*time.Hour)) // default window 6 h
 	if left := a.powerTick(ctx, time.Now()); left != 0 {
 		t.Fatal("old deferral kept")
 	}

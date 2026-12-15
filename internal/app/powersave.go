@@ -25,6 +25,9 @@ import (
 // with the reason (no retry, no failure strike) and the task is remembered; once
 // power is back, each remembered task runs once, unless its "missed runs" policy is
 // "skip" or the catch-up window has passed (the same rules as a missed schedule).
+// The waiting tasks are kept in settings (power.deferred), so quitting or
+// restarting tidebot while they wait doesn't drop them: the cron slot was already
+// used, so nothing else would run them before the next one.
 //
 // Idea from Duplicati (Library/Main/Options.cs "disable-on-battery": only scheduled
 // backups are skipped, manual ones run; Library/Utility/Power/*: unknown power source
@@ -32,9 +35,10 @@ import (
 
 const (
 	setPowerMode     = "power.mode"
-	PowerModeOff     = "off"     // never hold runs back
-	PowerModeLow     = "low"     // default: background waits on battery, normal when low
-	PowerModeBattery = "battery" // on battery only urgent tasks run
+	setPowerDeferred = "power.deferred" // task id → first held-back run (RFC 3339 UTC)
+	PowerModeOff     = "off"            // never hold runs back
+	PowerModeLow     = "low"            // default: background waits on battery, normal when low
+	PowerModeBattery = "battery"        // on battery only urgent tasks run
 	DefaultPowerMode = PowerModeLow
 	lowBatteryPct    = 20
 	powerCacheFor    = 15 * time.Second
@@ -47,6 +51,7 @@ var errPowerSaving = errors.New("power saving")
 
 type powerWatch struct {
 	mu       sync.Mutex
+	saveMu   sync.Mutex         // orders writes of deferred to settings
 	read     func() power.State // tests swap this
 	cached   power.State
 	at       time.Time
@@ -136,25 +141,77 @@ func (a *App) powerStartCheck(ctx context.Context, taskID, trigger string) error
 		return nil
 	}
 	a.Log.Info("run held back to save battery", "task_id", taskID, "why", why, "percent", st.Percent)
-	a.deferForPower(taskID, time.Now())
+	a.deferForPower(ctx, taskID, time.Now())
 	return fmt.Errorf("%w: %s %d", errPowerSaving, why, st.Percent)
 }
 
-// deferForPower remembers the task and starts the (one) watcher, which checks the
-// power once a minute and stops as soon as nothing waits: no polling otherwise.
-func (a *App) deferForPower(taskID string, at time.Time) {
+// deferForPower remembers the task (in memory and in settings) and starts the
+// (one) watcher, which checks the power once a minute and stops as soon as
+// nothing waits: no polling otherwise.
+func (a *App) deferForPower(ctx context.Context, taskID string, at time.Time) {
+	if a.holdForPower(taskID, at) {
+		a.savePowerDeferred(ctx)
+	}
+}
+
+// holdForPower adds the task to the waiting set (keeping an earlier first
+// hold) and makes sure the watcher runs; it reports whether the set changed.
+func (a *App) holdForPower(taskID string, at time.Time) bool {
 	w := &a.power
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.deferred == nil {
 		w.deferred = map[string]time.Time{}
 	}
-	if _, ok := w.deferred[taskID]; !ok {
+	_, had := w.deferred[taskID]
+	if !had {
 		w.deferred[taskID] = at
 	}
 	if !w.watching {
 		w.watching = true
 		go a.watchPower()
+	}
+	return !had
+}
+
+// savePowerDeferred writes the waiting set to settings. The snapshot is taken
+// under saveMu, so the last write always holds the latest set.
+func (a *App) savePowerDeferred(ctx context.Context) {
+	w := &a.power
+	w.saveMu.Lock()
+	defer w.saveMu.Unlock()
+	w.mu.Lock()
+	m := make(map[string]string, len(w.deferred))
+	for id, at := range w.deferred {
+		m[id] = at.UTC().Format(time.RFC3339)
+	}
+	w.mu.Unlock()
+	if err := a.saveJSONSetting(context.WithoutCancel(ctx), setPowerDeferred, m); err != nil {
+		a.Log.Warn("save held-back runs", "error", err)
+	}
+}
+
+// restorePowerDeferred takes back the tasks a previous core held back to save
+// battery (called at startup). The watcher's first check is a minute later, by
+// when the scheduler runs; each task then follows the usual catch-up rules, the
+// window counting from its first hold, so a long-gone one is dropped.
+func (a *App) restorePowerDeferred(ctx context.Context) {
+	m := map[string]string{}
+	a.loadJSONSetting(ctx, setPowerDeferred, &m)
+	n := 0
+	for id, s := range m {
+		at, err := time.Parse(time.RFC3339, s)
+		if id == "" || err != nil {
+			continue
+		}
+		a.holdForPower(id, at)
+		n++
+	}
+	if n != len(m) {
+		a.savePowerDeferred(ctx) // drop unreadable entries
+	}
+	if n > 0 {
+		a.Log.Info("held-back runs restored", "tasks", n)
 	}
 }
 
@@ -199,15 +256,23 @@ func (a *App) powerTick(ctx context.Context, now time.Time) int {
 	}
 	w.mu.Unlock()
 	sort.Strings(ids)
+	released := false
 	for _, id := range ids {
 		if powerHold(mode, a.taskPriority(ctx, id), st) != "" {
 			continue
 		}
 		w.mu.Lock()
-		first := w.deferred[id]
+		first, ok := w.deferred[id]
 		delete(w.deferred, id)
 		w.mu.Unlock()
+		if !ok {
+			continue
+		}
+		released = true
 		a.catchUpAfterPower(ctx, id, first, now)
+	}
+	if released {
+		a.savePowerDeferred(ctx)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

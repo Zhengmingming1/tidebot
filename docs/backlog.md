@@ -11126,3 +11126,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 历史上「与上次相同」指向试运行的定时运行（`answer_same_as` 是某个 dry_run 的 id）没有重算：SQL 里做不了 `AnswerKey` 的空白折叠，需要时可在启动后用 Go 一次性重算。
 - 新增 `TriggerKind` 时最好在一张表里同时决定：是否通知（`handTriggers` / 静音名单）、是否算任务回答（`NotTaskAnswerKinds`），避免再漏。
 - 仍待做：把 `runTaskTriggerOn` 与 `StartDryRun` 的选项拼装合并；WebUI / 桌面端的「试运行」入口。
+
+## 2026-12-14 21:56 Pacific/Honolulu (HST)：省电挂起的定时运行在退出 / 重启 tidebot 后不再丢失，接上电源后照常补跑一次（BUG，定时运行静默丢失）
+
+换个方向（最近几轮都在「运行比较 / 有变化 / 试运行」），查了笔记本省电（`internal/app/powersave.go`）。
+
+- **问题**：电池模式下被挂起的定时运行（普通任务电量 ≤ 20 % / 系统省电，后台任务一直在电池上）以 skipped 结束，等电源恢复后补跑一次。但「等着补跑」的任务只存在内存里（`powerWatch.deferred`），而这次 cron 时段已经用掉（`next_run_at` 已前移）。笔记本最常见的路径恰好是：电量低 → 合盖 / 退出 → 插上电重新打开：重启后等待集合为空，设置页「接上电源后运行」显示 0，任务直到下一个时段才跑（每天一次的任务整整少一天），没有任何提示。
+- **改法**（不加任何限制）：等待集合写进 settings（`power.deferred`：任务 id → 第一次挂起时间，RFC 3339 UTC），挂起新任务和补跑放行时各写一次；写入在 `saveMu` 下取快照，保证最后一次写的是最新集合。启动时 `restorePowerDeferred` 读回并启动观察者（第一次检查在 1 分钟后，调度器已运行）；补跑仍走原规则：任务需仍为 active、错过策略不是 skip、补跑窗口从**第一次挂起**算（不是从重启算），超出窗口的直接丢弃。读不懂的条目忽略并清掉。思路同 30236ed（免打扰攒下的通知存 settings）。
+- **前后对比**（`TestPowerHeldRunsSurviveRestart`：电量 15 %，普通 + 后台任务各被挂起 1 次，然后模拟重启）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 重启后等待补跑的任务（设置页「等待」） | 0 | 2 |
+| 接上电源后补跑 | 0 次（等下一个 cron 时段） | 各 1 次 |
+| 补跑后再重启 | — | 0（不会重复补跑） |
+| 挂起 7 小时后才重启并接电（默认窗口 6 h） | — | 丢弃、不跑 |
+
+- **测试**：`internal/app/powersave_restart_test.go`（`TestPowerHeldRunsSurviveRestart`、`TestPowerHeldRestoreRules`）；去掉恢复后 2 处失败（重启后等待 0 / 1）。`go test ./...`、`go vet ./...`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+
+**心得**：任何「已经消耗掉调度时段、承诺稍后补做」的状态都必须落盘，否则重启就是静默丢失；这类内存集合可以用 `grep 'map\[string\]time.Time'` 一类的模式定期排查。
+
+**后续想法**：
+- 同类排查：重试等待（`policyRuns`）已在退出时补发通知，但重试本身在重启后不再进行，是否应同样落盘、启动时按剩余等待时间续上，待查。
+- 设置页「接上电源后运行 N 个任务」可列出任务名，便于用户知道哪些在等。

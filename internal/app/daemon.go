@@ -56,6 +56,7 @@ func (a *App) StartDaemon(ctx context.Context) (*Daemon, error) {
 	a.purgeRunMCP()
 	a.purgeRunSandbox()
 	a.recoverChatSessions(ctx)
+	a.restorePowerDeferred(ctx)
 	a.recoverCapabilityProposals(ctx)
 	a.recoverBackups(ctx)
 	a.purgeRunSnaps()
