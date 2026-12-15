@@ -390,6 +390,9 @@ func (a *App) notifyTaskWorkflow(ctx context.Context, task db.Task, rid, trigger
 		}
 	} else {
 		a.markWorkflowAnswer(rctx, &ev, r)
+		if rescuesRetry(task.ID, trigger) {
+			a.cancelPendingRetries(rctx, task.ID)
+		}
 	}
 	if ev.Kind == EventRunFailed && holdFailure(ctx, ev) {
 		return // a scheduled attempt: runWithPolicy sends it only if no retry follows

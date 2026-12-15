@@ -79,6 +79,15 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 					break // the ledger is written (a busy folder is checked by trying)
 				}
 			}
+			if since, ok := ctx.Value(retrySinceKey{}).(time.Time); ok {
+				// a retry that waited: the run the folder was busy with may be
+				// the owner's, and it may have succeeded
+				if why, rescued := a.retrySuperseded(ctx, task.ID, since); why != "" {
+					a.Log.Info("pending retry moot", "task_id", task.ID, "why", why)
+					succeeded = rescued // a rescued failure sends no notice
+					return
+				}
+			}
 			err = a.runTaskTrigger(ctx, task, trigger, bucket)
 			if waitsOut(err) {
 				a.setPolicyWaitReason(task.ID, policyWaitReason(err))
@@ -126,8 +135,9 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 		// the retry's own context, without this attempt's sink
 		rctx := context.WithValue(ctx, failureSinkKey{}, (*failureSink)(nil))
 		delay := a.retryDelay(wait)
-		keep := newStoredRetry(task.ID, attempt+1, bucket, time.Now(), delay)
-		if a.schedulePolicyRetry(rctx, delay, next, &keep, func() { a.runPolicyAttempt(rctx, task, "retry", bucket, attempt+1, next) }) {
+		since := time.Now()
+		keep := newStoredRetry(task.ID, attempt+1, bucket, since, delay)
+		if a.schedulePolicyRetry(rctx, delay, next, &keep, func() { a.runRetry(rctx, task, bucket, attempt+1, next, since) }) {
 			passed = true
 		}
 		return

@@ -1,0 +1,115 @@
+package app
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Zhengmingming1/tidebot/internal/db"
+)
+
+// A scheduled run that failed waits 1–5 minutes for its automatic retry. If the
+// task succeeds meanwhile (the owner pressed "Run now" after seeing the failure,
+// a button or webhook ran it, or its next slot came), the retry has nothing left
+// to fix. Before, it ran anyway: one more full run (and its cost) right after the
+// owner's successful one, and the task page kept showing "retry at HH:MM" until it
+// did. Now a run of the task that succeeds cancels the pending retry at once, and a
+// retry checks again when it fires and before it starts after waiting for a busy
+// folder (the owner's run may still have been going then). A retry made moot by a
+// success sends no failure notice: the task recovered, as when the retry itself
+// succeeds. One made moot by a later scheduled run that has not succeeded yet still
+// sends the earlier failure's notice; the later run reports its own outcome.
+//
+// Same idea as uptime-kuma's monitor loop (louislam/uptime-kuma
+// server/model/monitor.js, beat(): an UP beat sets retries = 0, and
+// isImportantBeat treats PENDING -> UP as not worth a notice): a success while
+// retries are pending ends the retrying and the pending failure stays unsent. The
+// rules for which runs count are tidebot's own.
+
+// notRescueKinds are the trigger kinds whose success says nothing about the task's
+// own run: runs of a not-yet-adopted copy (dry run, optimizer variant), a workflow's
+// node runs, helper runs behind a dialog, session turns.
+var notRescueKinds = map[string]bool{"workflow": true, "amend_structure": true, "dry_run": true,
+	"optimization": true, "skill_set_eval": true, "plugin_ai": true, "dependency_check": true, "session": true}
+
+// notRescueSQL is notRescueKinds as an SQL list ('a', 'b', …), sorted.
+var notRescueSQL = func() string {
+	kinds := make([]string, 0, len(notRescueKinds))
+	for k := range notRescueKinds {
+		kinds = append(kinds, "'"+k+"'")
+	}
+	sort.Strings(kinds)
+	return strings.Join(kinds, ", ")
+}()
+
+// rescuesRetry reports whether a run of this trigger that succeeded makes the
+// task's pending retry moot.
+func rescuesRetry(taskID, trigger string) bool {
+	return taskID != "" && !notRescueKinds[trigger]
+}
+
+// cancelPendingRetries stops the task's pending retries after one of its runs
+// succeeded (see above). Their failure notices are dropped with them. A retry
+// whose timer already fired is caught by retrySuperseded when it goes to start.
+func (a *App) cancelPendingRetries(ctx context.Context, taskID string) {
+	s := &a.policyRuns
+	s.mu.Lock()
+	n := 0
+	for timer, r := range s.kept {
+		if r.TaskID != taskID || !timer.Stop() {
+			continue
+		}
+		delete(s.kept, timer)
+		delete(s.timers, timer)
+		n++
+	}
+	s.mu.Unlock()
+	if n == 0 {
+		return
+	}
+	a.Log.Info("pending retry canceled: a later run succeeded", "task_id", taskID, "count", n)
+	a.savePolicyRetries(ctx)
+}
+
+// retrySinceKey carries, on a retry's context, when the failed attempt gave up.
+type retrySinceKey struct{}
+
+// runRetry is a pending retry firing: it runs the attempt unless a later run made
+// it moot (retrySuperseded).
+func (a *App) runRetry(ctx context.Context, task db.Task, bucket string, attempt int, held *Event, since time.Time) {
+	ctx = context.WithValue(ctx, retrySinceKey{}, since)
+	if why, rescued := a.retrySuperseded(ctx, task.ID, since); why != "" {
+		a.Log.Info("pending retry moot", "task_id", task.ID, "why", why)
+		if !rescued && held != nil {
+			a.emitPolicyNotice(*held)
+		}
+		return
+	}
+	a.runPolicyAttempt(ctx, task, "retry", bucket, attempt, held)
+}
+
+// retrySuperseded says why the task's retry of a failure at since is moot ("" =
+// it is not), and whether that is because a later run succeeded.
+func (a *App) retrySuperseded(ctx context.Context, taskID string, since time.Time) (string, bool) {
+	if a.DB == nil {
+		return "", false
+	}
+	at := since.UTC().Format(time.RFC3339Nano)
+	var n int
+	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE task_id=? AND status='succeeded'
+AND trigger_kind NOT IN (`+notRescueSQL+`) AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
+	if err == nil && n > 0 {
+		return "a later run succeeded", true
+	}
+	// a workflow task's run is a workflow run (its node runs are not the task's)
+	err = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'
+AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > julianday(?)`, taskID, at).Scan(&n)
+	if err == nil && n > 0 {
+		return "a later run succeeded", true
+	}
+	if a.scheduledRunSince(ctx, taskID, since) {
+		return "a later scheduled run started", false
+	}
+	return "", false
+}

@@ -14,8 +14,8 @@ import (
 // settings (policy.retries) and resumed at startup, by the same rules as a missed
 // schedule: the task must still be active, its missed-runs policy not "skip", and
 // the catch-up window (counted from when the retry was due) not passed. A
-// scheduled run that started after the failure (the next slot, a catch-up) makes
-// the retry moot.
+// scheduled run that started after the failure (the next slot, a catch-up), or any
+// run of the task that succeeded after it, makes the retry moot (retrySuperseded).
 //
 // Same idea as Sidekiq's retry set (sidekiq/sidekiq lib/sidekiq/job_retry.rb):
 // a job waiting for its retry lives in the store with its due time, not in the
@@ -106,11 +106,7 @@ func (a *App) restorePolicyRetries(ctx context.Context) {
 		keep := newStoredRetry(task.ID, attempt, bucket, since, now.Add(delay).Sub(since))
 		rctx := context.WithValue(context.Background(), failureSinkKey{}, (*failureSink)(nil))
 		if a.schedulePolicyRetry(rctx, delay, nil, &keep, func() {
-			if a.scheduledRunSince(rctx, task.ID, since) {
-				a.Log.Info("pending retry moot: a later scheduled run started", "task_id", task.ID)
-				return
-			}
-			a.runPolicyAttempt(rctx, task, "retry", bucket, attempt, nil)
+			a.runRetry(rctx, task, bucket, attempt, nil, since)
 		}) {
 			resumed++
 		}
