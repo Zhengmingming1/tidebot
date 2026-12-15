@@ -9,14 +9,14 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/power"
 )
 
-// restartPower drops what the core keeps in memory about held-back runs, as
-// quitting and reopening tidebot does (the database stays).
+// restartPower drops the waiting set the core keeps in memory, as quitting and
+// reopening tidebot does (the database stays). The struct itself stays: the
+// test's watcher goroutine (sleeping an hour) still reads it.
 func restartPower(a *App) {
 	w := &a.power
 	w.mu.Lock()
-	read, every := w.read, w.every
+	w.deferred = nil
 	w.mu.Unlock()
-	a.power = powerWatch{read: read, every: every}
 }
 
 // TestPowerHeldRunsSurviveRestart: scheduled runs held back to save battery still
