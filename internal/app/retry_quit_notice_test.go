@@ -62,10 +62,10 @@ func TestDroppedRetryNoticeCountsRetries(t *testing.T) {
 	a := newTestApp(t)
 	ch := a.Events.Subscribe(8)
 	held := &Event{Kind: EventRunFailed, TaskID: "t1", RunID: "r2", Detail: "API Error: overloaded_error", Trigger: "retry", Retries: 1}
-	if !a.schedulePolicyRetry(context.Background(), time.Hour, held, func() { t.Error("retry ran after quit") }) {
+	if !a.schedulePolicyRetry(context.Background(), time.Hour, held, nil, func() { t.Error("retry ran after quit") }) {
 		t.Fatal("not scheduled")
 	}
-	a.schedulePolicyRetry(context.Background(), time.Hour, nil, func() {}) // carries nothing
+	a.schedulePolicyRetry(context.Background(), time.Hour, nil, nil, func() {}) // carries nothing
 	a.stopPolicyRuns()
 	select {
 	case e := <-ch:

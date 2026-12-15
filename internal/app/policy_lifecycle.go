@@ -28,6 +28,10 @@ type policyRunState struct {
 	waits   map[string]*policyWait
 	// timers: pending retries, each with the "run failed" notice it carries (nil if none)
 	timers map[*time.Timer]*Event
+	// kept: the pending retries as stored in settings (policy.retries), so a
+	// restart resumes them (see restorePolicyRetries); saveMu orders the writes
+	kept   map[*time.Timer]storedRetry
+	saveMu sync.Mutex
 	// dropped: failure notices whose retry will never run because tidebot is
 	// quitting; flushPolicyNotices writes them before the database closes
 	dropped []Event
@@ -178,11 +182,13 @@ func (a *App) policyRunsClosing() bool {
 // schedulePolicyRetry runs fn after delay unless tidebot starts quitting first.
 // held is the failure notice the retry carries: a retry dropped at quit still
 // sends it (see stopPolicyRuns), as a firing that failed must not end silently.
-func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, held *Event, fn func()) bool {
+// keep (nil in tests) is the retry as stored in settings: quitting or
+// restarting before it fires no longer loses it (restorePolicyRetries).
+func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, held *Event, keep *storedRetry, fn func()) bool {
 	s := &a.policyRuns
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closing || ctx.Err() != nil {
+		s.mu.Unlock()
 		return false
 	}
 	if s.timers == nil {
@@ -193,9 +199,14 @@ func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, held
 		s.mu.Lock()
 		_, mine := s.timers[timer]
 		delete(s.timers, timer)
+		_, stored := s.kept[timer]
+		delete(s.kept, timer)
 		s.mu.Unlock()
 		if !mine {
 			return // stopPolicyRuns took it, notice included
+		}
+		if stored {
+			a.savePolicyRetries(ctx)
 		}
 		if ctx.Err() != nil {
 			if held != nil {
@@ -206,6 +217,16 @@ func (a *App) schedulePolicyRetry(ctx context.Context, delay time.Duration, held
 		fn()
 	})
 	s.timers[timer] = held
+	if keep != nil {
+		if s.kept == nil {
+			s.kept = map[*time.Timer]storedRetry{}
+		}
+		s.kept[timer] = *keep
+	}
+	s.mu.Unlock()
+	if keep != nil {
+		a.savePolicyRetries(ctx)
+	}
 	return true
 }
 

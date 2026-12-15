@@ -11,9 +11,9 @@ import (
 func TestPolicyShutdownCancelsPendingRetries(t *testing.T) {
 	a := newTestApp(t)
 	var fired atomic.Bool
-	a.schedulePolicyRetry(context.Background(), time.Hour, nil, func() { fired.Store(true) })
+	a.schedulePolicyRetry(context.Background(), time.Hour, nil, nil, func() { fired.Store(true) })
 	a.stopPolicyRuns()
-	a.schedulePolicyRetry(context.Background(), 0, nil, func() { fired.Store(true) })
+	a.schedulePolicyRetry(context.Background(), 0, nil, nil, func() { fired.Store(true) })
 	a.policyRuns.mu.Lock()
 	remaining := len(a.policyRuns.timers)
 	a.policyRuns.mu.Unlock()
