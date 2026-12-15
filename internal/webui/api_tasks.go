@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"strings"
+	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/auth"
 
@@ -381,27 +382,53 @@ func (s *Server) nameTaskWorkflows(ctx context.Context, out []taskDTO) {
 }
 
 // applyPolicyWait sets d.PolicyWait from the in-memory wait map (no run row yet).
+// It also sets the pending retry / power hold (applyTaskHold).
 func (s *Server) applyPolicyWait(d *taskDTO) {
-	if d == nil || s.deps.PolicyWaits == nil {
+	if d == nil {
 		return
 	}
-	if r := s.deps.PolicyWaits()[d.ID]; r != "" {
-		d.PolicyWait = r
+	if s.deps.PolicyWaits != nil {
+		if r := s.deps.PolicyWaits()[d.ID]; r != "" {
+			d.PolicyWait = r
+		}
+	}
+	if s.deps.TaskHolds != nil {
+		applyTaskHold(d, s.deps.TaskHolds())
 	}
 }
 
 func (s *Server) applyPolicyWaits(out []taskDTO) {
-	if s.deps.PolicyWaits == nil || len(out) == 0 {
+	if len(out) == 0 {
 		return
 	}
-	waits := s.deps.PolicyWaits()
-	if len(waits) == 0 {
-		return
+	var waits map[string]string
+	if s.deps.PolicyWaits != nil {
+		waits = s.deps.PolicyWaits()
+	}
+	var holds map[string]TaskHold
+	if s.deps.TaskHolds != nil {
+		holds = s.deps.TaskHolds()
 	}
 	for i := range out {
 		if r := waits[out[i].ID]; r != "" {
 			out[i].PolicyWait = r
 		}
+		applyTaskHold(&out[i], holds)
+	}
+}
+
+// applyTaskHold sets the pending retry and power hold of an active task (a
+// paused task's retry or catch-up does not run, so it is not shown).
+func applyTaskHold(d *taskDTO, holds map[string]TaskHold) {
+	h, ok := holds[d.ID]
+	if !ok || d.Status != "active" {
+		return
+	}
+	if !h.RetryAt.IsZero() {
+		d.RetryAt, d.RetryAttempt = h.RetryAt.UTC().Format(time.RFC3339), h.RetryAttempt
+	}
+	if !h.PowerSince.IsZero() {
+		d.PowerHeldSince = h.PowerSince.UTC().Format(time.RFC3339)
 	}
 }
 

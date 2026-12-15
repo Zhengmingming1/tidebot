@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,13 +113,18 @@ func revWithWait(changes int64, now time.Time, wait string) string {
 	return tok
 }
 
-// policyWaitSig is a short, stable fingerprint of the in-memory wait map.
+// policyWaitSig is a short, stable fingerprint of the in-memory wait map and
+// the task holds (pending retries, runs held back until power is back).
 func (s *Server) policyWaitSig() string {
-	if s.deps.PolicyWaits == nil {
-		return ""
+	var waits map[string]string
+	if s.deps.PolicyWaits != nil {
+		waits = s.deps.PolicyWaits()
 	}
-	waits := s.deps.PolicyWaits()
-	if len(waits) == 0 {
+	var holds map[string]TaskHold
+	if s.deps.TaskHolds != nil {
+		holds = s.deps.TaskHolds()
+	}
+	if len(waits) == 0 && len(holds) == 0 {
 		return ""
 	}
 	ids := make([]string, 0, len(waits))
@@ -126,11 +132,20 @@ func (s *Server) policyWaitSig() string {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var b string
+	var b strings.Builder
 	for _, id := range ids {
-		b += id + "=" + waits[id] + ";"
+		b.WriteString(id + "=" + waits[id] + ";")
 	}
-	return shortHash(b)
+	ids = ids[:0]
+	for id := range holds {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		h := holds[id]
+		fmt.Fprintf(&b, "h%s=%d.%d.%d;", id, h.RetryAt.Unix(), h.RetryAttempt, h.PowerSince.Unix())
+	}
+	return shortHash(b.String())
 }
 
 // shortHash keeps the bell token short and opaque (FNV-1a, 64 bit).

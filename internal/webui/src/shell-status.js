@@ -77,6 +77,19 @@
     var label = T("td.wait_" + w), tip = T("td.wait_" + w + "_tip");
     return '<span class="pill info' + (small ? " sm" : "") + ' pw-pill" tabindex="0" data-tip="' + esc(tip) + '" aria-label="' + esc(label) + '">' + esc(label) + "</span>";
   }
+  // A failed scheduled run waiting for its automatic retry, or one held back to
+  // save battery until power is back: next to only "next: tomorrow 09:00" the
+  // slot read as lost. Shown on active tasks (a paused task's retry does not run).
+  function taskHoldPills(t, small) {
+    if (!t || t.status !== "active") return "";
+    var out = "";
+    var pill = function (cls, label, tip) {
+      return '<span class="pill ' + cls + (small ? " sm" : "") + ' pw-pill" tabindex="0" data-tip="' + esc(tip) + '" aria-label="' + esc(label + " · " + tip) + '">' + esc(label) + "</span>";
+    };
+    if (t.retry_at) out += pill("info th-retry", T("td.hold_retry", { t: clock(t.retry_at) }), T("td.hold_retry_tip", { t: when(t.retry_at), n: t.retry_attempt || 1 }));
+    if (t.power_held_since) out += pill("warn th-power", T("td.hold_power"), T("td.hold_power_tip", { t: when(t.power_held_since) }));
+    return out;
+  }
   // a workflow task's skills live in the workflow's nodes: a missing one is fixed there
   function wfOf(t) { return (t && t.workflow && t.workflow.id) || ""; }
   // Task page: an automatic pause (failures, budget, plugin) gets one line saying what

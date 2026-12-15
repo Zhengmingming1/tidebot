@@ -72,6 +72,12 @@ type taskDTO struct {
 	// PolicyWait: a scheduled run is waiting to start before it has a run row
 	// ("dir_busy" or "accounting_pending"); omitted when it is not waiting.
 	PolicyWait string `json:"policy_wait,omitempty"`
+	// RetryAt / RetryAttempt: a failed scheduled run is retried automatically then
+	// (RFC 3339 UTC); PowerHeldSince: a scheduled run held back to save battery
+	// (since then, RFC 3339 UTC) runs once power is back. Omitted when none.
+	RetryAt        string `json:"retry_at,omitempty"`
+	RetryAttempt   int    `json:"retry_attempt,omitempty"`
+	PowerHeldSince string `json:"power_held_since,omitempty"`
 	// SkipRuns: upcoming fire times skipped by hand (RFC 3339 UTC, oldest first); the
 	// schedule stays on and next_run_at is already the run after them.
 	SkipRuns []string `json:"skip_runs,omitempty"`

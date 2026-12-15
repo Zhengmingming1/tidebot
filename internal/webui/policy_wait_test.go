@@ -148,7 +148,7 @@ func TestPolicyWaitUI(t *testing.T) {
 	for _, want := range []string{
 		`var POLICY_WAITS = ["dir_busy", "accounting_pending"];`,
 		`function policyWaitPill(t, small) {`,
-		`taskPill(t.status, t) + policyWaitPill(t) + idChip(T("td.task_id"), t.id)`,
+		`taskPill(t.status, t) + policyWaitPill(t) + taskHoldPills(t) + idChip(T("td.task_id"), t.id)`,
 		`"</td><td>" + taskPill(t.status, t) + policyWaitPill(t, true) + `,
 		`taskPill(t.status, t, true) + policyWaitPill(t, true)`,
 	} {

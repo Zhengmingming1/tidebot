@@ -140,7 +140,7 @@ func TestTaskListSkillMissing(t *testing.T) {
 func TestTaskSkillGoneUI(t *testing.T) {
 	src := liveSrc(t)
 	for _, want := range []string{
-		`taskPill(t.status, t) + policyWaitPill(t, true) + taskSkillPill(t) + '</td>`,
+		`taskPill(t.status, t) + policyWaitPill(t, true) + taskHoldPills(t, true) + taskSkillPill(t) + '</td>`,
 		`T("tf.wf_follow")) + "</span>" + taskSkillPill(tk, true) :`,
 		`tk.skills.map(esc).join(", ") + taskSkillPill(tk) :`,
 	} {

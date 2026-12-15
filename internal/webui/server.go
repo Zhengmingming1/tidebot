@@ -108,6 +108,17 @@ type Deps struct {
 	// (busy folder or a pending ledger write). There is no run row yet, so the
 	// task APIs and the change stream read this in-memory map.
 	PolicyWaits func() map[string]string
+	// TaskHolds (optional): tasks tidebot will run again before their next slot
+	// (a pending automatic retry, a run held back until power is back). In
+	// memory too, so the task APIs and the change stream read it like PolicyWaits.
+	TaskHolds func() map[string]TaskHold
+}
+
+// TaskHold is a promised run of a task outside its schedule. Zero times = none.
+type TaskHold struct {
+	RetryAt      time.Time // a failed scheduled run is retried then
+	RetryAttempt int       // which retry that is (1 = first)
+	PowerSince   time.Time // a scheduled run held back to save battery since then
 }
 
 // Server is a togglable HTTP listener.
