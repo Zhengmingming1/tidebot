@@ -58,6 +58,7 @@ type CleanupRecord struct {
 }
 
 func (a *App) runCleanup(ctx context.Context, now time.Time, auto bool) (RetentionReport, error) {
+	defer a.dataSize.invalidate() // the dashboard's data folder size is out of date
 	p := a.RetentionSettings(ctx)
 	rep, err := a.ApplyRetention(ctx, p, now)
 	if err != nil {
@@ -391,6 +392,7 @@ func (a *App) otherUsage() UsagePart {
 
 // ShrinkDatabase runs VACUUM and truncates the WAL; returns bytes saved on disk.
 func (a *App) ShrinkDatabase(ctx context.Context) (int64, error) {
+	defer a.dataSize.invalidate() // the dashboard's data folder size is out of date
 	size := func() int64 {
 		var n int64
 		for _, suf := range []string{"", "-wal"} {

@@ -537,12 +537,7 @@ func (a *App) BuildDashboard(ctx context.Context) Dashboard {
 	d.Sandbox = a.SandboxStatus()
 	_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM plugins`).Scan(&d.PluginsInstalled)
 	_ = a.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at),'') FROM backups`).Scan(&d.LastBackup)
-	_ = filepath.Walk(a.Cfg.DataDir, func(_ string, fi os.FileInfo, err error) error {
-		if err == nil && fi.Mode().IsRegular() {
-			d.DiskBytes += fi.Size()
-		}
-		return nil
-	})
+	d.DiskBytes = a.dataDirBytes()
 	return d
 }
 

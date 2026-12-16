@@ -58,6 +58,7 @@ func (a *App) backupDir() string { return filepath.Join(a.Cfg.HomeDir, "backups"
 
 // CreateBackup writes an .agentbak with a consistent DB snapshot (VACUUM INTO).
 func (a *App) CreateBackup(ctx context.Context, o BackupOptions) (string, error) {
+	defer a.dataSize.invalidate() // the dashboard's data folder size is out of date
 	backupID := id.New("bak")
 	if o.Kind == "" {
 		o.Kind = "manual"
@@ -322,6 +323,7 @@ type BackupDeleted struct {
 // would be adopted again at the next start). Anything else (a backup saved
 // elsewhere, a symlink or folder under a backup's name) only loses its row.
 func (a *App) DeleteBackup(ctx context.Context, backupID string) (BackupDeleted, error) {
+	defer a.dataSize.invalidate() // the dashboard's data folder size is out of date
 	var out BackupDeleted
 	if strings.TrimSpace(backupID) == "" {
 		return out, capError(400, "invalid_id", "backup id required")

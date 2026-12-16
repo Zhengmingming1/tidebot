@@ -11335,3 +11335,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 设置页「N 个任务在等电源」列出任务名，仍待做。
 - 免打扰期间的待重试是否也该等到免打扰结束？目前重试计时器不看免打扰，首页按实际行为显示重试时间；若要改需另定规则。
 - 暂停全部定时期间同样有「已到点、恢复后补跑」的时段，首页目前只显示暂停横幅，可考虑同样列出。
+
+## 2026-12-16 01:57 Pacific/Honolulu (HST)：插件页「运行状况」与 /metrics 的数据目录大小不再每次全盘遍历（性能）
+
+- **问题**：`BuildDashboard`（插件页 `rpc("dashboard")` 与 Prometheus `/metrics` 共用）每次调用都 `filepath.Walk` 整个数据目录求 `disk_bytes`。运行日志、会话、托管工具环境（npm / Python 环境）、能力快照加起来很容易 10 万+ 文件：每次打开插件页、每次抓取 `/metrics` 都要全量遍历一遍，几个调用方同时来就各遍历一遍。macOS / Windows 的 stat 更慢，冷缓存时更久。
+- **改法**（`internal/app/datasize.go`）：
+  - 同一时刻只跑一次遍历，并发调用共享结果。
+  - 1 分钟内直接复用；1–10 分钟先返回上次的值，同时后台刷新一次（抓取方永不等待）；超过 10 分钟或从未算过则先遍历再回答，界面上不会出现 10 分钟以上的旧值。
+  - 清理（自动 / 手动）、压缩数据库、创建 / 删除备份后作废缓存；作废前已开始的遍历结果不算新鲜，等待方会再算一次。
+  - 遍历改用 `filepath.WalkDir`，不跟随符号链接，只统计普通文件（与原口径一致）；Windows 上目录项自带大小，少一次 stat。
+  - 不加任何限制，数值口径不变；无界面改动。
+- **前后对比**（Linux，15 万个小文件的数据目录，页面缓存已热）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 每次 `dashboard` / `/metrics` | ~280 ms（每次全量遍历） | 首次 ~300 ms，之后 0.13 ms |
+| 8 个并发冷调用 | 8 次遍历 | 1 次遍历 |
+| 每 15 秒抓取一次 `/metrics`，1 小时内遍历次数 | 240 | ≤60（后台刷新，抓取不等待） |
+| 显示值最大陈旧度 | 0 | ≤10 分钟；清理 / 备份后立即重算 |
+
+- **测试**：`internal/app/datasize_test.go`：`TestDataDirBytesCache`（首次遍历且与 `walkSize` 一致；新鲜期内不遍历；过期先返回旧值、后台刷新一次后拿到新值；超过 10 分钟同步重算；`runCleanup`、`ShrinkDatabase` 后重新遍历）、`TestDataDirBytesSingleWalk`（16 个并发调用只遍历 1 次；作废前开始的遍历不算新鲜）、`TestWalkSize`（只算普通文件、不跟随目录 / 文件符号链接、目录不存在为 0）。`go test ./...`、`go test -race`（新测试 ×10）、`go vet`（GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+- **灵感**：moby/moby `daemon/disk_usage.go`（`containerDiskUsage` / `imageDiskUsage`：「makes sure that only one calculation is performed at the same time」，并发的 `docker system df` 共享一次计算）。只借思路；在此之上加了短时复用与「先给旧值、后台刷新」。
+
+**心得**：给「状态 / 指标」类接口算的东西要看调用频率而不是看页面打开频率：同一个函数同时服务人点开的页面和每 15 秒一次的抓取，全盘遍历就从「偶尔慢一下」变成持续的 IO 负载。
+
+**后续想法**：
+- 设置 › 数据（`StorageUsage`）同样每次打开都分段遍历（日志、会话、能力、其他），且清理预览又遍历一次；可共用一次遍历的分段结果。
+- `BuildDashboard` 的 7 天耗时 p50 / p95 把 7 天内所有 `duration_ms` 读进内存排序，运行量大时可改为 SQL `ORDER BY … LIMIT 1 OFFSET n`（走索引）。
