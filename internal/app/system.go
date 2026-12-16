@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -497,26 +498,75 @@ type Dashboard struct {
 	DiskBytes        int64               `json:"disk_bytes"`
 }
 
-func (a *App) countRuns(ctx context.Context, since time.Time) map[string]int {
-	out := map[string]int{}
-	rows, err := a.DB.QueryContext(ctx, `SELECT status, COUNT(*) FROM runs WHERE created_at >= ? GROUP BY status`, since.UTC().Format(time.RFC3339))
+// runCountsSQL counts runs per status since two cut-offs (24 hours, 7 days).
+// GROUP BY status over a time range would scan every run's entry in
+// idx_runs_status_created; instead the distinct statuses are walked with one
+// index seek each (a loose index scan) and each count is a range of the same
+// index, so the cost follows the week's runs, not the whole history.
+const runCountsSQL = `WITH RECURSIVE st(s) AS (
+  SELECT MIN(status) FROM runs
+  UNION ALL
+  SELECT (SELECT MIN(status) FROM runs WHERE status > st.s) FROM st WHERE st.s IS NOT NULL
+)
+SELECT s,
+  (SELECT COUNT(*) FROM runs WHERE status = st.s AND created_at >= ?),
+  (SELECT COUNT(*) FROM runs WHERE status = st.s AND created_at >= ?)
+FROM st WHERE s IS NOT NULL`
+
+// countRuns returns the runs per status created since since24h and since7d;
+// statuses with no run in a window are left out of that window's map.
+func (a *App) countRuns(ctx context.Context, since24h, since7d time.Time) (map[string]int, map[string]int) {
+	day, week := map[string]int{}, map[string]int{}
+	rows, err := a.DB.QueryContext(ctx, runCountsSQL, since24h.UTC().Format(time.RFC3339), since7d.UTC().Format(time.RFC3339))
 	if err != nil {
-		return out
+		return day, week
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s string
-		var n int
-		_ = rows.Scan(&s, &n)
-		out[s] = n
+		var n24, n7 int
+		if rows.Scan(&s, &n24, &n7) != nil {
+			continue
+		}
+		if n24 > 0 {
+			day[s] = n24
+		}
+		if n7 > 0 {
+			week[s] = n7
+		}
 	}
-	return out
+	return day, week
+}
+
+// durationPercentiles returns the p50 / p95 run duration (ms) of runs created
+// since since; it reads only idx_runs_created_id (no table rows).
+// Taking the n-th row in SQL (ORDER BY … LIMIT 1 OFFSET n) was measured slower:
+// SQLite sorts the whole window for each percentile.
+func (a *App) durationPercentiles(ctx context.Context, since time.Time) (p50, p95 int64) {
+	rows, err := a.DB.QueryContext(ctx, `SELECT duration_ms FROM runs WHERE duration_ms IS NOT NULL AND created_at >= ?`, since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return 0, 0
+	}
+	var durs []int64
+	for rows.Next() {
+		var v int64
+		if rows.Scan(&v) == nil {
+			durs = append(durs, v)
+		}
+	}
+	rows.Close()
+	if len(durs) == 0 {
+		return 0, 0
+	}
+	slices.Sort(durs)
+	return durs[len(durs)/2], durs[min((len(durs)*95)/100, len(durs)-1)]
 }
 
 // BuildDashboard computes the dashboard.
 func (a *App) BuildDashboard(ctx context.Context) Dashboard {
 	now := time.Now()
-	d := Dashboard{Version: buildinfo.Version, ClaudeVersion: a.claudeVersion(), Runs24h: a.countRuns(ctx, now.Add(-24*time.Hour)), Runs7d: a.countRuns(ctx, now.Add(-7*24*time.Hour))}
+	d := Dashboard{Version: buildinfo.Version, ClaudeVersion: a.claudeVersion()}
+	d.Runs24h, d.Runs7d = a.countRuns(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour))
 	if a.Runner != nil {
 		d.Execution = a.Runner.Metrics()
 	}
@@ -533,23 +583,7 @@ func (a *App) BuildDashboard(ctx context.Context) Dashboard {
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, a.Loc())
 	_ = a.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+cost.AmountExpr(a.cachedFX(), a.cachedFX().Display, "")+`),0) FROM cost_ledger WHERE created_at >= ?`, day.UTC().Format(time.RFC3339)).Scan(&d.CostTodayUSD)
 	_ = a.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+cost.AmountExpr(a.cachedFX(), a.cachedFX().Display, "")+`),0) FROM cost_ledger WHERE created_at >= ?`, now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339)).Scan(&d.Cost7dUSD)
-	var durs []int64
-	if rows, err := a.DB.QueryContext(ctx, `SELECT duration_ms FROM runs WHERE duration_ms IS NOT NULL AND created_at >= ?`, now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339)); err == nil {
-		for rows.Next() {
-			var v int64
-			_ = rows.Scan(&v)
-			durs = append(durs, v)
-		}
-		rows.Close()
-	}
-	if len(durs) > 0 {
-		sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
-		d.DurationP50MS = durs[len(durs)/2]
-		d.DurationP95MS = durs[(len(durs)*95)/100]
-		if i := (len(durs) * 95) / 100; i >= len(durs) {
-			d.DurationP95MS = durs[len(durs)-1]
-		}
-	}
+	d.DurationP50MS, d.DurationP95MS = a.durationPercentiles(ctx, now.Add(-7*24*time.Hour))
 	_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE status='active'`).Scan(&d.TasksActive)
 	_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE status='paused'`).Scan(&d.TasksPaused)
 	d.Sandbox = a.SandboxStatus()

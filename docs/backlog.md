@@ -11394,3 +11394,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `BuildDashboard` 的 7 天耗时 p50 / p95 仍把所有 `duration_ms` 读进内存排序，可改为 SQL 取第 n 行（走索引）。
 - 设置 › 数据与插件页 `disk_bytes` 仍各自遍历数据目录；可考虑让 `dataSizeCache` 复用 `StorageUsage` 的总量（口径需对齐：后者含备份目录、按分段统计）。
 - 设置页「N 个任务在等电源」列出任务名，仍待做。
+
+## 2026-12-16 09:58 Pacific/Honolulu (HST)：插件页「运行状况」与 /metrics 的运行次数、7 天耗时 p50 / p95 只读索引（性能）
+
+接上一轮后续想法（「`BuildDashboard` 的 7 天耗时 p50 / p95 把所有 `duration_ms` 读进内存排序，可改为 SQL 取第 n 行」）。
+
+- **问题**：`BuildDashboard`（插件页 `rpc("dashboard")` 与 Prometheus `/metrics` 共用）里：
+  - 7 天耗时：`SELECT duration_ms … WHERE created_at >= ?` 走 `idx_runs_created_id(created_at, id)`，但 `duration_ms` 不在索引里，每条运行都要回表读整行（含提示词、回答文本），一周 5 万条运行就是 5 万次回表。
+  - 24 小时 / 7 天按状态计数：`GROUP BY status` 被规划为扫描整个 `idx_runs_status_created`，即全部历史运行（20 万条）各读一遍，且 24 小时、7 天各扫一次。
+- **改法**：
+  - 迁移 059：`idx_runs_created_id` 改为 `(created_at, id, duration_ms)`，耗时查询变为只读索引（COVERING INDEX）。运行列表仍按前缀 `(created_at, id)` 排序，没有新增索引。
+  - 新的 `runCountsSQL`：用递归 CTE 逐个跳到下一个状态（松散索引扫描，每个状态一次 seek），每个状态的 24 小时 / 7 天计数是 `idx_runs_status_created` 上的两个区间；两个时间窗一条 SQL。结果与 `GROUP BY` 相同（没有运行的状态不出现在该时间窗的 map 里）。
+  - `durationPercentiles`：取第 n 行的方案实测更慢（见下表，SQLite 对每个分位都要把整窗排序），所以仍在 Go 里排序，只是数据改从索引读；取值规则不变（`len/2`、`len*95/100`，越界取最后一个）。
+  - 数值口径不变；不加任何限制；无界面改动。
+- **前后对比**（Linux，7 天内 5 万条 + 更早 15 万条运行，每条带 ~1.8 KB 回答；页面缓存已热；`TIDEBOT_PERF=1 go test ./internal/app -run TestDashboardDurationPerf`，每次 10 次平均）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 每次 `BuildDashboard`（插件页 / `/metrics`） | 137–151 ms | 25–34 ms |
+| 读 7 天 `duration_ms` | 92 ms（5 万次回表） | 17–20 ms（只读索引） |
+| 两个时间窗按状态计数 | 21 + 30 ms（各扫全部 20 万条索引项） | 一条 SQL，按状态 seek |
+| 方案对比：SQL `ORDER BY duration_ms LIMIT 1 OFFSET n` 取 p50 | 109 ms（无覆盖索引）/ 36–41 ms（有） | 未采用 |
+| `idx_runs_created_id` 大小（20 万条） | 16.4 MB | 17.9 MB（+约 8 B/条；单独建 `(created_at, duration_ms)` 部分索引是 +12 MB，未采用） |
+| p50 / p95 | 299974 / 569978 ms | 相同 |
+
+- **测试**：`internal/app/dashboard_duration_test.go` `TestDashboardRunCountsAndDurations`（6 种状态、跨 8.6 天、部分无耗时的 400 条运行：24 小时 / 7 天计数与 `GROUP BY` 逐项一致；p50 / p95 与全量排序一致；空窗为空 map 与 0；单条运行两个分位都是它；耗时查询计划为 `COVERING INDEX idx_runs_created_id`，计数查询计划不含 `SCAN runs`、走 `idx_runs_status_created`）。`internal/app/dashboard_duration_perf_test.go`（`TIDEBOT_PERF=1` 才跑，输出耗时与索引大小）。原有运行列表计划测试（`runs_page_test` 期望 `idx_runs_created_id`）不变通过。`go test ./...`、`go test -race`（新测试与数据目录缓存测试 ×3）、`go vet ./...`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+- **灵感**：PostgreSQL wiki「Loose indexscan」的递归 CTE 写法（每一步取「大于当前值的最小值」，用索引 seek 代替 DISTINCT / GROUP BY 全扫描）；SQLite 文档「覆盖索引」（queryplanner.html 1.7 Covering Indexes）。只借思路。
+
+**心得**：「改成 SQL 取第 n 行」听起来更省，实测反而更慢：真正的成本是回表，不是 Go 里排序 5 万个整数。先量清楚时间花在哪一步，再决定改哪里；能在已有索引末尾加一列解决的，不必再建一个索引。
+
+**后续想法**：
+- `BuildDashboard` 今日 / 7 天花费两次 `SUM(AmountExpr…)` 也按 `idx_cost_created` 回表，运行多时可合并为一条 SQL 或加覆盖列（需先量 `cost_ledger` 的真实行宽）。
+- 设置页「N 个任务在等电源」列出任务名，仍待做。
+- 设置 › 数据与插件页 `disk_bytes` 仍各自遍历数据目录（`dataSizeCache` 复用 `StorageUsage` 总量，口径需对齐）。
