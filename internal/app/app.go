@@ -133,6 +133,7 @@ func Open(cfg config.Config) (*App, error) {
 	a.Sched = scheduler.New(store, log, cfg.SchedulerTick, a.runTaskScheduled)
 	a.Sched.SetLocation(cfg.Location()) // until the stored zone is read below
 	a.Sched.Catchup = a.catchup
+	a.Sched.Settled = a.settledSlots
 	if v, err := strconv.ParseFloat(os.Getenv("TIDEBOT_RETRY_SCALE"), 64); err == nil && v > 0 {
 		a.retryScale = v
 	}

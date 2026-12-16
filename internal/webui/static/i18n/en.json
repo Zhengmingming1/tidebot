@@ -2312,7 +2312,7 @@
   "skip.e_time": "That time isn't one of this task's upcoming runs",
   "skip.e_sched": "Only an active scheduled task can skip runs",
   "qh.title": "Quiet hours",
-  "qh.tip": "Scheduled runs that come due in this window wait; when it ends each task runs once (scheduling timezone). Runs by hand, buttons and webhooks still go.",
+  "qh.tip": "Scheduled runs that come due in this window wait; when it ends each task runs once (scheduling timezone), unless it already succeeded by hand meanwhile. Runs by hand, buttons and webhooks still go.",
   "qh.time": "Window",
   "qh.from": "Start time",
   "qh.to": "End time",

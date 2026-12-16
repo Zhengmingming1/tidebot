@@ -52,6 +52,12 @@ type Scheduler struct {
 	// Catchup, when set, returns how many of the missed fire times (oldest first) to run now
 	// (final-plan §12: skip | run_once | run_all with a grace period). Nil means run once.
 	Catchup func(task db.Task, missed []time.Time, now time.Time) int
+
+	// Settled, when set, drops the missed fire times (oldest first) whose result the owner
+	// already has: a run of the task itself started after that time and succeeded (e.g.
+	// "Run now" while quiet hours or a schedule pause held the slot). It sees the real fire
+	// times, before quiet hours fold them; when it drops them all the slot is skipped.
+	Settled func(ctx context.Context, task db.Task, missed []time.Time) []time.Time
 }
 
 // SetPaused pauses (until resumed by hand) or resumes firing of due tasks (manual runs
@@ -243,8 +249,16 @@ func (s *Scheduler) handleDue(ctx context.Context, task db.Task) error {
 
 	now := time.Now().UTC()
 	n := 1
-	if s.Catchup != nil {
-		n = s.Catchup(task, s.deferQuiet(s.missedTimes(task, now), now), now)
+	missed := s.missedTimes(task, now)
+	if s.Settled != nil {
+		missed = s.Settled(ctx, task, missed)
+		if len(missed) == 0 {
+			n = 0
+			s.log.Info("skip run(s) already done by hand", "task_id", task.ID)
+		}
+	}
+	if s.Catchup != nil && len(missed) > 0 {
+		n = s.Catchup(task, s.deferQuiet(missed, now), now)
 		if n == 0 {
 			s.log.Info("skip missed run(s)", "task_id", task.ID)
 		}
