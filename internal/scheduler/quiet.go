@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -221,5 +222,44 @@ func (s *Scheduler) deferQuiet(missed []time.Time, now time.Time) []time.Time {
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+// QuietHeld lists the active tasks whose slot already came due inside the quiet hours in
+// effect at now and will still run once they end (task ID → the first slot still owed;
+// it runs at the window's end, see QuietState). Home's "next 24
+// hours" starts at now, so without this a 23:00 slot held by 22:00–08:00 quiet hours was
+// not listed at all and the row said "tomorrow 23:00" while the task ran at 08:00. Same
+// weighing the poll does when the window ends (Settled, then Catchup on the folded
+// slot), read-only: nothing is claimed or advanced. Nil when not in quiet hours or while
+// all schedules are paused (that pause holds them, and Home says so).
+func (s *Scheduler) QuietHeld(ctx context.Context, now time.Time) map[string]time.Time {
+	in, end := s.QuietState(now)
+	if !in || s.store == nil {
+		return nil
+	}
+	if p, _ := s.PauseState(now); p {
+		return nil
+	}
+	due, err := s.store.ListDueTasks(ctx, now)
+	if err != nil || len(due) == 0 {
+		return nil
+	}
+	out := map[string]time.Time{}
+	for _, task := range due {
+		missed := s.missedTimes(task, now)
+		if s.Settled != nil {
+			if missed = s.Settled(ctx, task, missed); len(missed) == 0 {
+				continue
+			}
+		}
+		if s.Catchup != nil && s.Catchup(task, s.deferQuiet(missed, end), end) == 0 {
+			continue
+		}
+		out[task.ID] = missed[0]
+	}
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }

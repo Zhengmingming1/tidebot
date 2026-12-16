@@ -112,6 +112,9 @@ type Deps struct {
 	// (a pending automatic retry, a run held back until power is back). In
 	// memory too, so the task APIs and the change stream read it like PolicyWaits.
 	TaskHolds func() map[string]TaskHold
+	// QuietHeld (optional): tasks whose slot came due in the quiet hours in effect
+	// now and runs when they end (task ID → that slot), for Home's "next 24 hours".
+	QuietHeld func(ctx context.Context, now time.Time) map[string]time.Time
 }
 
 // TaskHold is a promised run of a task outside its schedule. Zero times = none.

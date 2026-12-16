@@ -1482,11 +1482,31 @@ pick:function(it){skipRun(t,it.getAttribute("data-at"),true,done);}
 });
 }
 function next24Row(s){
+if(s.kind)return next24Promised(s);
 var quiet=!s.skipped&&!!s.quiet_until;
 var lbl=T(s.skipped?"skip.put_back":"skip.this")+" · "+s.task_name+" "+when(s.at);
 return '<li data-at="'+esc(s.at)+'" data-task="'+esc(s.task_id)+'" class="'+(s.skipped?"skipped":quiet?"quiet":"")+'"><span class="tl-dot"></span><span class="tl-time">'+esc(clock(s.at))+'</span><div class="tl-name"><strong>'+esc(s.task_name)+"</strong><small>"+esc(relDay(s.at)+" · ")+(quiet?'<span class="tl-quiet" data-tip="'+esc(T("qh.row_tip",{t:when(s.quiet_until)})+"\n"+cronHuman(s.cron))+'">'+ic("moon","sm")+esc(T("qh.row",{t:clock(s.quiet_until)}))+"</span>":esc(cronHuman(s.cron)))+(s.skipped?'<span class="tl-skipped"> · '+esc(T("skip.skipped"))+"</span>":"")+homeSkillPill(s)+"</small></div>"+
 '<button type="button" class="icon-btn sm tl-skip" data-skip-at="'+esc(s.at)+'" data-tip="'+esc(T(s.skipped?"skip.put_back":"skip.this_tip"))+'" aria-label="'+esc(lbl)+'">'+ic(s.skipped?"undo":"skipFwd","sm")+"</button>"+
 '<a class="link" href="#/tasks/'+enc(s.task_id)+'" aria-label="'+esc(s.task_name)+'">'+ic("chev","sm")+"</a></li>";
+}
+function next24Promised(s){
+var tm,line,tip,icon;
+if(s.kind==="retry"){
+tm=clock(s.at);icon="refresh";
+line=T("home.row_retry",{n:s.attempt||1});
+tip=T("td.hold_retry_tip",{t:when(s.at),n:s.attempt||1});
+}else if(s.kind==="power"){
+tm="";icon="bolt";
+line=T("td.hold_power");
+tip=T("td.hold_power_tip",{t:when(s.since)});
+}else{
+tm=clock(s.at);icon="moon";
+line=T("home.row_catchup",{t:clock(s.since)});
+tip=T("home.row_catchup_tip",{t:when(s.since),e:when(s.at)});
+}
+var rel=s.kind==="power"?"":relDay(s.at)+" · ";
+return '<li data-at="'+esc(s.at)+'" data-task="'+esc(s.task_id)+'" data-kind="'+esc(s.kind)+'" class="promised '+esc("pr-"+s.kind)+'"><span class="tl-dot"></span><span class="tl-time">'+(tm?esc(tm):ic(icon,"sm"))+'</span><div class="tl-name"><strong>'+esc(s.task_name)+"</strong><small>"+esc(rel)+'<span class="tl-promised" data-tip="'+esc(tip+(s.cron?"\n"+cronHuman(s.cron):""))+'">'+ic(icon,"sm")+esc(line)+"</span>"+homeSkillPill(s)+"</small></div>"+
+'<span class="tl-skip-ph" aria-hidden="true"></span><a class="link" href="#/tasks/'+enc(s.task_id)+'" aria-label="'+esc(s.task_name)+'">'+ic("chev","sm")+"</a></li>";
 }
 function wireNext24(list){
 var box=$("#next24");
@@ -1503,7 +1523,7 @@ var name=$(".tl-name strong",li).textContent;
 var undo=li.classList.contains("skipped");
 b.disabled=true;
 var apply=function(sk){
-$$("#next24 li[data-at]").forEach(function(x){
+$$("#next24 li[data-at]:not([data-kind])").forEach(function(x){
 var xa=x.getAttribute("data-at"),on=sk.indexOf(xa)>=0;
 if(x.getAttribute("data-task")!==id||on===x.classList.contains("skipped"))return;
 var row=(box._list||[]).filter(function(y){return y.task_id===id&&y.at===xa;})[0]||{at:xa,task_id:id,task_name:name,cron:""};
@@ -1527,7 +1547,7 @@ btn.setAttribute("data-tip",v.paused?T("spz.btn_on")+"\n"+spTip(v):T("spz.btn_ti
 ban.innerHTML=v.paused?'<p class="notice warn spz-banner">'+ic("pause","sm")+'<span><strong>'+esc(T("spz.banner"))+"</strong> · "+esc(spEnds(v))+'</span><button type="button" class="btn sm" id="spz-resume">'+ic("play","sm")+esc(T("spz.resume"))+"</button></p>":"";
 var rb=$("#spz-resume");if(rb)rb.addEventListener("click",function(){setSchedPause(false);});
 var end=v.paused?(v.until?new Date(v.until).getTime():Infinity):0;
-$$("#next24 .timeline li[data-at]").forEach(function(li){
+$$("#next24 .timeline li[data-at]:not([data-kind])").forEach(function(li){
 var held=new Date(li.getAttribute("data-at")).getTime()<end;
 li.classList.toggle("held",held);
 var tag=$(".tl-held",li);

@@ -214,6 +214,7 @@ func Open(cfg config.Config) (*App, error) {
 		QuietAt:       a.QuietAt,
 		PolicyWaits:   a.PolicyWaits,
 		TaskHolds:     a.TaskHolds,
+		QuietHeld:     a.Sched.QuietHeld,
 		QuickRunSkill: a.startQuickRunSkill, StartRun: a.startRun, UndoRunChanges: a.undoRunChanges, CheckRunUndo: a.checkRunUndo,
 		Providers: providerAdmin{a}, ChatSessions: a, Capabilities: a,
 		Public: map[string]http.Handler{"/hooks/": a.WebhookHandler(), "/metrics": a.MetricsHandler()},

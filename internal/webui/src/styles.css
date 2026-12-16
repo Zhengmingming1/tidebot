@@ -3179,6 +3179,15 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale { min-width: 0; }
 .tl-quiet { color: var(--text-2); }
 .timeline li.quiet .tl-dot { background: var(--surface); border: 1.5px solid var(--text-3); }
 .tl-quiet .i { width: 12px; height: 12px; margin-right: 2px; vertical-align: -2px; }
+/* Home › next 24 hours: runs promised outside the schedule (retry, on power, quiet-hours catch-up) */
+.tl-promised { color: var(--text-2); }
+.tl-promised .i { width: 12px; height: 12px; margin-right: 2px; vertical-align: -2px; }
+.timeline li.pr-retry .tl-dot { background: var(--info); }
+.timeline li.pr-retry .tl-promised { color: var(--info); }
+.timeline li.pr-power .tl-dot { background: var(--warn); }
+.timeline li.pr-power .tl-promised, .timeline li.pr-power .tl-time { color: var(--warn); }
+.timeline li.pr-catchup .tl-dot { background: var(--surface); border: 1.5px solid var(--text-3); }
+.timeline li.promised .tl-time .i { width: 14px; height: 14px; }
 
 /* Settings › Tags: one row per tag — chip, task count (opens the filtered list), rename, delete */
 #set-tags .tgm-row { padding: 8px 0; gap: 8px; }

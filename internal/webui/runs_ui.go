@@ -196,7 +196,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	now := time.Now()
 	next, _ := s.upcoming(ctx, 24*time.Hour, 12)
+	next = s.promisedRuns(ctx, next, now, now.Add(24*time.Hour), 12)
 	beats, err := s.heartbeats(ctx, 20)
 	if err != nil {
 		writeErr(w, 500, err.Error())
