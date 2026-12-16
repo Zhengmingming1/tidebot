@@ -11363,3 +11363,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 设置 › 数据（`StorageUsage`）同样每次打开都分段遍历（日志、会话、能力、其他），且清理预览又遍历一次；可共用一次遍历的分段结果。
 - `BuildDashboard` 的 7 天耗时 p50 / p95 把 7 天内所有 `duration_ms` 读进内存排序，运行量大时可改为 SQL `ORDER BY … LIMIT 1 OFFSET n`（走索引）。
+
+## 2026-12-16 05:53 Pacific/Honolulu (HST)：设置 › 数据打开时只遍历一次，打包日志的原始大小不再每次重读（性能）
+
+接上一轮后续想法（「设置 › 数据（`StorageUsage`）每次打开都分段遍历，且清理预览又遍历一次」）。
+
+- **问题**：`StorageUsage`（设置 › 数据的 `storage.get`，以及改保留设置、立即清理、压缩数据库后的刷新）先为占用条遍历一遍，再在 `planRetention` 里为「立即清理」预览把同样的东西再遍历一遍：每个运行日志、每个产物文件夹（逐个 `dirSize`）、每个 Claude Code 对话记录及其旁路文件夹、孤儿会话文件夹都量两次。另外每个已 gzip 的日志每次打开都要 open + seek + read 末尾 4 字节取原始大小，2 万条日志就是上万次打开。`dirSize` 还用 `filepath.Walk`，对每个目录也 lstat 一次。
+- **改法**（`internal/app/storage_scan.go`）：
+  - `scanStorage` 一次列出运行日志 / 产物、对话记录、会话文件夹；占用条与清理预览（新的 `planRetentionScan`）共用。`planRetention` 本身仍现场扫描，自动 / 手动清理行为不变。
+  - 会话文件夹一次遍历同时得出整个文件夹与 `work/` 的大小（`sessionEntry.measure`，按需计算、只算一次）：占用条量过的，预览里的孤儿文件夹与闲置会话的 `work/` 直接复用；自动清理没量过就照旧只量孤儿与 `work/`，不会多遍历活跃会话。符号链接不跟随，`work/` 是链接时不算文件夹，与原口径一致。
+  - `gzRawCache`：打包日志的原始大小按路径缓存，以大小 + 修改时间校验（`.log.gz` 写一次不再追加），每次只保留本次见到的日志，被删的自动忘掉。
+  - `dirSize` 改用 `filepath.WalkDir`（只 stat 文件；Windows 目录项自带信息）。
+  - 显示口径、清理计划不变；不加任何限制；无界面改动。
+- **前后对比**（Linux，2 万条运行日志其中 1.6 万已 gzip、3000 个产物文件夹 × 5 文件、600 个会话文件夹 × 24 文件、540 个对话记录 × 6 文件；页面缓存已热；`TIDEBOT_PERF=1 go test ./internal/app -run TestStorageUsagePerf`，5 次平均，各测 3 轮）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 每次打开设置 › 数据（`StorageUsage`） | 479–529 ms | 227–253 ms |
+| 运行日志 / 产物 / 对话记录遍历次数 | 2 | 1 |
+| 每次打开读取 gzip 尾部的文件数 | 16000 | 首次 16000，之后 0（仅变化的重读） |
+| 占用总量 / 预览文件数 | 24619896 B / 12090 | 相同 |
+
+- **测试**：`internal/app/storage_scan_test.go`：`TestStorageUsageSharedScanMatchesFresh`（日志 / 产物 / 孤儿会话 / 闲置 `work/` 四类都有删除项；共用扫描的预览与现场 `planRetention` 文件数、字节逐项一致，量过与没量过的扫描计划相同；会话占用等于逐文件夹 `dirSize` + 对话记录）、`TestSessionEntryMeasure`（整体与 `work/` 大小、修改时间与 `dirSize` 一致，`workshop/` 不算 `work/`，不跟随符号链接，`work/` 为链接时不算，只量一次）、`TestStorageUsageReusesPackedLogSizes`（第二次 0 次读取、内容变化重读、删除后从缓存移除）。`internal/app/storage_scan_perf_test.go` 的 `TestStorageUsagePerf` 平时用小数据跑通，`TIDEBOT_PERF=1` 打印上表数字。`go test ./...`、`go test -race`（存储 / 清理 / 会话相关）、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+- **灵感**：restic/restic `internal/archiver/archiver.go` 的 `fileChanged`：大小与修改时间（及 ctime / inode）都与父快照节点一致的文件不再重读内容。只借思路；这里用于 gzip 原始大小，外加「一次扫描多处读」。
+
+**心得**：同一个接口里两个「各自正确」的统计函数（占用条、清理预览）各自去列目录，单看都没问题，合起来就是双倍 IO；扫描结果应该在请求内作为数据传下去，而不是每个函数自己去盘上取。
+
+**后续想法**：
+- `BuildDashboard` 的 7 天耗时 p50 / p95 仍把所有 `duration_ms` 读进内存排序，可改为 SQL 取第 n 行（走索引）。
+- 设置 › 数据与插件页 `disk_bytes` 仍各自遍历数据目录；可考虑让 `dataSizeCache` 复用 `StorageUsage` 的总量（口径需对齐：后者含备份目录、按分段统计）。
+- 设置页「N 个任务在等电源」列出任务名，仍待做。

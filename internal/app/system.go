@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Zhengmingming1/tidebot/internal/contextplan"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -115,6 +116,11 @@ type retentionPlan struct {
 // answering sessions are kept; orphans and long-idle ones follow LogDays
 // (see planChatTranscriptRetention and planChatSessionDirRetention).
 func (a *App) planRetention(ctx context.Context, p RetentionPolicy, now time.Time) (retentionPlan, error) {
+	return a.planRetentionScan(ctx, p, now, a.scanStorage())
+}
+
+// planRetentionScan plans from an existing scan (StorageUsage shares its own).
+func (a *App) planRetentionScan(ctx context.Context, p RetentionPolicy, now time.Time, scan *storageScan) (retentionPlan, error) {
 	var plan retentionPlan
 	protected := map[string]bool{}
 	addIDs := func(q string, args ...any) error {
@@ -142,7 +148,7 @@ func (a *App) planRetention(ctx context.Context, p RetentionPolicy, now time.Tim
 			return plan, err
 		}
 	}
-	files := a.runFiles()
+	files := scan.runs
 	var kept []runFile
 	for _, f := range files {
 		days := p.LogDays
@@ -171,10 +177,10 @@ func (a *App) planRetention(ctx context.Context, p RetentionPolicy, now time.Tim
 			plan.TotalBytes -= f.size
 		}
 	}
-	if err := a.planChatTranscriptRetention(ctx, p, now, &plan); err != nil {
+	if err := a.planChatTranscriptRetention(ctx, p, now, scan.transcripts, &plan); err != nil {
 		return plan, err
 	}
-	if err := a.planChatSessionDirRetention(ctx, p, now, &plan); err != nil {
+	if err := a.planChatSessionDirRetention(ctx, p, now, scan, &plan); err != nil {
 		return plan, err
 	}
 	return plan, nil
@@ -189,12 +195,8 @@ func (a *App) planRetention(ctx context.Context, p RetentionPolicy, now time.Tim
 // Sessions still answering a turn are left alone. Folders are listed before
 // the rows are read: a session created meanwhile inserts its row before its
 // folder exists, so it is never taken for an orphan.
-func (a *App) planChatSessionDirRetention(ctx context.Context, p RetentionPolicy, now time.Time, plan *retentionPlan) error {
-	ents, err := os.ReadDir(a.chatSessionsDir())
-	if err != nil {
-		return nil
-	}
-	if len(ents) == 0 {
+func (a *App) planChatSessionDirRetention(ctx context.Context, p RetentionPolicy, now time.Time, scan *storageScan, plan *retentionPlan) error {
+	if !scan.sessionsOK || len(scan.sessions) == 0 {
 		return nil
 	}
 	live := map[string]chatSessionRef{}
@@ -215,15 +217,17 @@ func (a *App) planChatSessionDirRetention(ctx context.Context, p RetentionPolicy
 	if err != nil {
 		return err
 	}
-	for _, e := range ents {
-		name := e.Name()
-		if !e.IsDir() || safeChatID(name) != name {
+	root := a.chatSessionsDir()
+	for _, e := range scan.sessions {
+		name := e.name
+		if !e.dir || safeChatID(name) != name {
 			continue
 		}
-		dir := filepath.Join(a.chatSessionsDir(), name)
+		dir := filepath.Join(root, name)
 		ref, ok := live[name]
 		if !ok {
-			size, mod := dirSize(dir)
+			e.measure(root)
+			size, mod := e.size, e.mod
 			plan.del = append(plan.del, runFile{runID: name, path: dir, size: size, mod: mod, kind: "session"})
 			plan.FreeBytes += size
 			continue
@@ -235,11 +239,20 @@ func (a *App) planChatSessionDirRetention(ctx context.Context, p RetentionPolicy
 			continue
 		}
 		work := a.chatScratchDir(name)
-		fi, err := os.Lstat(work)
-		if err != nil || !fi.IsDir() {
-			continue
+		var size int64
+		var mod time.Time
+		if e.measured { // StorageUsage already walked this folder
+			if !e.work {
+				continue
+			}
+			size, mod = e.workSize, e.workMod
+		} else {
+			fi, err := os.Lstat(work)
+			if err != nil || !fi.IsDir() {
+				continue
+			}
+			size, mod = dirSize(work)
 		}
-		size, mod := dirSize(work)
 		if size <= 0 {
 			continue
 		}
@@ -295,7 +308,7 @@ type chatSessionRef struct {
 // always go; idle sessions follow LogDays (0 = keep). Sessions still answering a
 // turn keep their transcript. Losing a transcript only forces the next turn to
 // reseed (--session-id); the chat_sessions row and turn history stay.
-func (a *App) planChatTranscriptRetention(ctx context.Context, p RetentionPolicy, now time.Time, plan *retentionPlan) error {
+func (a *App) planChatTranscriptRetention(ctx context.Context, p RetentionPolicy, now time.Time, files []runFile, plan *retentionPlan) error {
 	live := map[string]chatSessionRef{}
 	rows, err := a.DB.QueryContext(ctx, `SELECT claude_session_id, status, updated_at FROM chat_sessions WHERE claude_session_id <> ''`)
 	if err != nil {
@@ -317,7 +330,7 @@ func (a *App) planChatTranscriptRetention(ctx context.Context, p RetentionPolicy
 	if err != nil {
 		return err
 	}
-	for _, f := range a.chatTranscriptFiles() {
+	for _, f := range files {
 		ref, ok := live[f.runID]
 		if ok && ref.status == "running" {
 			continue
@@ -429,9 +442,14 @@ func (a *App) runFiles() []runFile {
 	return files
 }
 
+// dirSize sums regular files under root without following symlinks. WalkDir
+// stats only files (directory types come from the listing), unlike Walk.
 func dirSize(root string) (size int64, mod time.Time) {
-	_ = filepath.Walk(root, func(_ string, fi os.FileInfo, err error) error {
-		if err == nil && fi.Mode().IsRegular() {
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
 			size += fi.Size()
 			if fi.ModTime().After(mod) {
 				mod = fi.ModTime()

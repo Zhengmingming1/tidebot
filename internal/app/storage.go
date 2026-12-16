@@ -163,7 +163,9 @@ type StorageView struct {
 // StorageUsage measures the data folder. It never lists file names or paths.
 func (a *App) StorageUsage(ctx context.Context, now time.Time) (StorageView, error) {
 	v := StorageView{Policy: a.RetentionSettings(ctx), Defaults: DefaultRetention, Parts: map[string]UsagePart{}}
-	for _, f := range a.runFiles() {
+	scan := a.scanStorage() // shared with the cleanup preview below
+	raws := a.gzRaw.rawSizes(scan.runs)
+	for _, f := range scan.runs {
 		k := "logs"
 		if f.kind == "artifact" {
 			k = "artifacts"
@@ -172,7 +174,7 @@ func (a *App) StorageUsage(ctx context.Context, now time.Time) (StorageView, err
 		p.Bytes += f.size
 		p.Count++
 		if f.packed {
-			if raw, ok := runner.GzipRawSize(f.path); ok {
+			if raw, ok := raws[f.path]; ok {
 				p.Packed++
 				p.PackedRaw += raw
 				p.PackedOn += f.size
@@ -190,7 +192,7 @@ func (a *App) StorageUsage(ctx context.Context, now time.Time) (StorageView, err
 		}
 	}
 	v.Parts["database"] = db
-	v.Parts["sessions"] = a.sessionUsage()
+	v.Parts["sessions"] = a.sessionUsage(scan)
 	v.Parts["capabilities"] = a.capabilityUsage(ctx)
 	v.Parts["other"] = a.otherUsage()
 	if ents, err := os.ReadDir(a.backupDir()); err == nil {
@@ -210,7 +212,7 @@ func (a *App) StorageUsage(ctx context.Context, now time.Time) (StorageView, err
 	if a.DB.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free) == nil && a.DB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&page) == nil {
 		v.Reclaimable = free * page
 	}
-	plan, err := a.planRetention(ctx, v.Policy, now)
+	plan, err := a.planRetentionScan(ctx, v.Policy, now, scan)
 	if err != nil {
 		return v, err
 	}
@@ -245,25 +247,23 @@ func (a *App) StorageUsage(ctx context.Context, now time.Time) (StorageView, err
 // applies only to logs+artifacts; leftover folders, idle session scratch
 // folders and idle transcripts are already in the cleanup plan
 // (see planChatSessionDirRetention and planChatTranscriptRetention).
-func (a *App) sessionUsage() UsagePart {
+func (a *App) sessionUsage(scan *storageScan) UsagePart {
 	var p UsagePart
-	if ents, err := os.ReadDir(a.chatSessionsDir()); err == nil {
-		root := a.chatSessionsDir()
-		for _, e := range ents {
-			if e.IsDir() {
-				size, _ := dirSize(filepath.Join(root, e.Name()))
-				p.Bytes += size
-				p.Count++
-				p.Folders++
-				continue
-			}
-			if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
-				p.Bytes += fi.Size()
-				p.Count++
-			}
+	root := a.chatSessionsDir()
+	for _, e := range scan.sessions {
+		if e.dir {
+			e.measure(root) // the cleanup preview reuses these sizes
+			p.Bytes += e.size
+			p.Count++
+			p.Folders++
+			continue
+		}
+		if e.file >= 0 {
+			p.Bytes += e.file
+			p.Count++
 		}
 	}
-	for _, f := range a.chatTranscriptFiles() {
+	for _, f := range scan.transcripts {
 		p.Bytes += f.size
 		p.Count++
 		p.Transcripts++

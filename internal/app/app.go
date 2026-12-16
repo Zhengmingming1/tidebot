@@ -80,6 +80,7 @@ type App struct {
 	trig     *triggerState
 	disk     diskWatch
 	dataSize dataSizeCache // data folder size for the dashboard (datasize.go)
+	gzRaw    gzRawCache    // original sizes of packed run logs (storage_scan.go)
 	power    powerWatch
 	loc      atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
 	deskHeld desktopHeld                   // desktop notices held during quiet hours (desktop_quiet.go)
