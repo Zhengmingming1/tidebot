@@ -11428,3 +11428,22 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - `BuildDashboard` 今日 / 7 天花费两次 `SUM(AmountExpr…)` 也按 `idx_cost_created` 回表，运行多时可合并为一条 SQL 或加覆盖列（需先量 `cost_ledger` 的真实行宽）。
 - 设置页「N 个任务在等电源」列出任务名，仍待做。
 - 设置 › 数据与插件页 `disk_bytes` 仍各自遍历数据目录（`dataSizeCache` 复用 `StorageUsage` 总量，口径需对齐）。
+
+## 2026-12-16 13:55 Pacific/Honolulu (HST)：设置 › 通用 › 电源的「N 个任务在等电源」列出是哪些任务（界面与行为对齐）
+
+接连续多轮挂着的后续想法（「设置页『N 个任务在等电源』仍只有数字，可以列出任务名」）。
+
+- **问题**：电池模式下挂起的定时运行在设置页只显示「3 个任务在等电源：接上电源后各补跑一次。」，不知道是哪几个；要逐个打开任务列表找「接电后补跑」胶囊。等电源期间被删除的任务也算在数字里，但接电后并不会运行。
+- **改法**：
+  - `power.get` / `power.settings` 的 `PowerView` 新增 `waiting_tasks`（`id`、`name`、`since` RFC 3339 UTC），按首次挂起时间、名称、id 排序（刷新时顺序不跳）。`waiting` 改为同一快照的长度，数字与列表不会不一致；在锁外查任务名，不阻塞电源监视。已删除的任务 `name` 为空。
+  - 页面 `powerWaitList`：提示下方一行任务名，每个链接到任务页，tooltip「从 今天 6:32 起等电源」；已删除的显示「已删除的任务」（无链接，tooltip 说明不会运行）；超过 5 个折叠成「另 N 个」，其余名称在 tooltip。全部经 `esc` / `enc`；zh-CN / en；只用主题变量，三主题正常，1024×655 无横向滚动。
+  - 不加任何限制；没有「现在就跑」按钮（手动运行本来就不受省电影响，可点名称进任务页运行）。
+- **测试**：`internal/app/powersave_list_test.go` `TestPowerViewListsWaitingTasks`（空闲时无列表；三个等待中按首次挂起时间排序、重复挂起保留最早时间、已删除任务无名称；JSON 为 UTC、名称原样（页面负责转义）；同时间按名称再按 id；`power.settings` 返回同一列表）。`internal/webui/power_wait_list_test.go` `TestPowerWaitList`（node 跑真实 `powerWaitList`：空 / 缺省不输出；名称转义、id 编码进链接、since 进 tooltip；已删除无链接；8 个只显示 5 个链接，「另 3 个」tooltip 含其余名称；i18n 与 CSS 存在）。`go test ./...`、`go test -race`（新测试 ×5）、`go vet`（GOOS=windows/darwin）、`gofmt -l`、`check-i18n.py` 通过。
+- **截图**：`/workspace/tidebot-shots/2026-12-16-1400-power-waiting-list-{zh-CN,en,zh-CN-tide,zh-CN-midnight}.png`（1024×655，演示数据；等待列表是截图脚本注入 `power.get` 响应的，悬停第一个名称显示 tooltip）。
+
+**心得**：只给数字的提示其实是把查找工作推给用户；同一份内存集合已经有 id，多带一个名称几乎零成本。数字和列表要出自同一个快照，否则在电源恢复的那一刻会出现「2 个任务」旁只有 1 个名字。
+
+**后续想法**：
+- 设置页打开时电源卡片不随等待集合变化刷新（接电后补跑完仍显示旧列表，直到重新打开）；可把等待集合纳入 `/api/rev` 指纹或在 rev 变化时重新 `power.get`。
+- 删除任务时可顺手把它从 `power.deferred` / `policy.retries` 移除，而不是等补跑时才丢弃。
+- `BuildDashboard` 今日 / 7 天花费两次 `SUM` 回表，仍待量。

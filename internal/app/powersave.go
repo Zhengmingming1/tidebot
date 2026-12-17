@@ -339,10 +339,52 @@ type PowerView struct {
 	State       power.State `json:"state"`
 	LowPct      int         `json:"low_pct"`
 	Waiting     int         `json:"waiting"` // tasks that run once power is back
+	// WaitingTasks names them, longest-waiting first, so the notice says which
+	// tasks are held rather than only how many. Name is empty for a task that
+	// no longer exists (it is dropped, not run, when power is back).
+	WaitingTasks []PowerWaitingTask `json:"waiting_tasks,omitempty"`
+}
+
+// PowerWaitingTask is one task held back to save battery.
+type PowerWaitingTask struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Since time.Time `json:"since"` // first held-back run
 }
 
 func (a *App) powerView(ctx context.Context) PowerView {
-	return PowerView{Mode: a.PowerMode(ctx), DefaultMode: DefaultPowerMode, State: a.powerState(false), LowPct: lowBatteryPct, Waiting: a.PowerWaiting()}
+	list := a.powerWaitingTasks(ctx)
+	return PowerView{Mode: a.PowerMode(ctx), DefaultMode: DefaultPowerMode, State: a.powerState(false), LowPct: lowBatteryPct, Waiting: len(list), WaitingTasks: list}
+}
+
+// powerWaitingTasks snapshots the waiting set and looks the names up outside
+// the lock (the watcher takes it too). Count and list come from one snapshot,
+// so the notice never says "2 tasks" next to one name.
+func (a *App) powerWaitingTasks(ctx context.Context) []PowerWaitingTask {
+	a.power.mu.Lock()
+	out := make([]PowerWaitingTask, 0, len(a.power.deferred))
+	for id, at := range a.power.deferred {
+		out = append(out, PowerWaitingTask{ID: id, Since: at.UTC()})
+	}
+	a.power.mu.Unlock()
+	for i := range out {
+		if t, err := a.Store.GetTask(ctx, out[i].ID); err == nil && t != nil {
+			out[i].Name = t.Name
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Since.Equal(out[j].Since) {
+			return out[i].Since.Before(out[j].Since)
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (a *App) powerRPC() map[string]rpcFunc {

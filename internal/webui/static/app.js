@@ -9639,7 +9639,20 @@ $("#pwr-now").innerHTML='<span class="pill '+now.kind+'" tabindex="0" data-tip="
 sel.innerHTML=PWR_MODES.map(function(k){return opt(k,T("pwr.m_"+k)+(k===v.default_mode?T("pwr.recommended"):""),k===mode);}).join("");
 sel.disabled=false;
 $("#pwr-sub").textContent=T("pwr.sub_"+mode,{n:v.low_pct||20});
-$("#pwr-wait").innerHTML=v.waiting>0?'<p class="notice warn" role="status">'+ic("clock","sm")+"<span>"+esc(T("pwr.waiting",{n:v.waiting}))+tip(T("pwr.waiting_tip"))+"</span></p>":"";
+$("#pwr-wait").innerHTML=v.waiting>0?'<p class="notice warn" role="status">'+ic("clock","sm")+"<span>"+esc(T("pwr.waiting",{n:v.waiting}))+tip(T("pwr.waiting_tip"))+powerWaitList(v.waiting_tasks)+"</span></p>":"";
+}
+var PWR_LIST=5;
+function powerWaitList(list){
+list=list||[];
+if(!list.length)return "";
+var item=function(w){
+var since=T("pwr.waiting_since",{t:when(w.since)});
+if(!w.name)return '<span class="pwr-gone" tabindex="0" data-tip="'+esc(T("pwr.waiting_gone_tip"))+'">'+esc(T("pwr.waiting_gone"))+"</span>";
+return '<a href="#/tasks/'+enc(w.id)+'" data-tip="'+esc(since)+'">'+esc(w.name)+"</a>";
+};
+var shown=list.slice(0,PWR_LIST).map(item),rest=list.slice(PWR_LIST);
+if(rest.length)shown.push('<span class="pwr-more" tabindex="0" data-tip="'+esc(rest.map(function(w){return w.name||T("pwr.waiting_gone");}).join("\n"))+'">'+esc(T("pwr.waiting_more",{n:rest.length}))+"</span>");
+return '<span class="pwr-tasks">'+shown.join('<span class="pwr-sep" aria-hidden="true">'+esc(T("pwr.waiting_sep"))+"</span>")+"</span>";
 }
 function powerWire(){
 var sel=$("#pwr-mode");

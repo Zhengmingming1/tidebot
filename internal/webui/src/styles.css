@@ -2562,6 +2562,12 @@ li.kb-cur, li.kb-cur:focus, li.kb-cur:focus-visible { outline: none; background:
 .pwr-now { margin-left: auto; display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
 .pwr-now [data-tip]:hover::after, .pwr-now [data-tip]:focus-visible::after { left: auto; right: -4px; transform: none; }
 #set-power .notice { margin: var(--s1) 0 0; }
+/* the waiting tasks under the notice: names link to the task, wrap as words */
+#set-power .pwr-tasks { display: block; margin-top: 4px; color: var(--text); }
+#set-power .pwr-tasks a { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--warn-line); text-underline-offset: 2px; }
+#set-power .pwr-tasks a:hover, #set-power .pwr-tasks a:focus-visible { text-decoration-color: currentColor; }
+#set-power .pwr-gone, #set-power .pwr-more { color: var(--muted); }
+#set-power .pwr-sep { color: var(--muted); }
 #pwr-mode { min-width: 200px; }
 
 /* task import preview (Tasks › Import) */
