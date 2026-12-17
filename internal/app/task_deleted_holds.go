@@ -34,6 +34,48 @@ func (a *App) taskDeleted(ctx context.Context, taskID string) {
 	if a.forgetPowerHold(ctx, taskID) {
 		a.Log.Info("held-back run dropped: task deleted", "task_id", taskID)
 	}
+	if n := a.withdrawQueuedRuns(ctx, taskID); n > 0 {
+		a.Log.Info("queued runs withdrawn: task deleted", "task_id", taskID, "count", n)
+	}
+}
+
+// withdrawQueuedRuns ends the task's runs that are still waiting for a slot in
+// this process as "skipped: task deleted" right away. Before, they stayed
+// "queued" on the run page (and in the queue count, ahead of other tasks' runs
+// in the "N ahead" line) until a slot freed — possibly an hour behind a long run
+// — and were skipped only then (taskStartRefusal). The outcome is the same
+// (never started, no cost, no notice, no retry, no breaker strike; a workflow
+// node run ends its workflow run canceled), it just shows when the owner
+// deleted the task. Runs already going are left to finish, as the delete dialog
+// says; a run queued in another process is still skipped at its slot.
+//
+// Same idea as Sidekiq's queue API (sidekiq/sidekiq lib/sidekiq/api.rb,
+// JobRecord#delete: a job still waiting in a queue is removed from the list
+// itself, LREM, instead of being left for a worker to pick up and drop).
+func (a *App) withdrawQueuedRuns(ctx context.Context, taskID string) int {
+	if a.Runner == nil || a.DB == nil || taskID == "" {
+		return 0
+	}
+	rows, err := a.DB.QueryContext(ctx, `SELECT id FROM runs WHERE task_id=? AND status='queued'`, taskID)
+	if err != nil {
+		a.Log.Warn("list queued runs of deleted task failed", "task_id", taskID, "error", err)
+		return 0
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	n := 0
+	for _, id := range ids {
+		if a.Runner.Withdraw(id, errTaskDeleted) {
+			n++
+		}
+	}
+	return n
 }
 
 // taskGone reports whether the task was deleted (or never existed). A read

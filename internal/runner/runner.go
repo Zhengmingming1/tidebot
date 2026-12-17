@@ -557,6 +557,10 @@ func (r *Runner) Cancel(runID string) bool {
 // user, quitting, or the caller's context) as canceled. It never started, so it
 // has no start time, no duration and no cost.
 func (r *Runner) finishUnstarted(runID string, opts Options, logW io.Writer, why error) (Result, error) {
+	var w withdrawnError
+	if errors.As(why, &w) { // Withdraw: skipped, not canceled
+		return r.finishSkipped(runID, opts, logW, w.why)
+	}
 	res := Result{RunID: runID, Status: "canceled"}
 	var err error
 	switch {

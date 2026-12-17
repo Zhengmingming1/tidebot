@@ -263,3 +263,64 @@ func TestOnStartAfterEnqueueOrSlot(t *testing.T) {
 		t.Fatalf("free OnStart id=%q QueuePos=%d want id=%s pos=0", got.id, got.pos, res.RunID)
 	}
 }
+
+// Withdraw's slot side: a waiting run is taken out of the line at once (the runs
+// behind it move up and it can no longer be handed a slot); a run holding a slot
+// or not in line is not.
+func TestSlotsWithdraw(t *testing.T) {
+	s := &slots{max: 1}
+	quit := make(chan struct{})
+	if err := s.acquire(context.Background(), quit, "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 2)
+	bctx, stopB := context.WithCancelCause(context.Background())
+	go func() {
+		err := s.acquire(bctx, quit, "b", nil)
+		if err != nil {
+			got <- "b:" + err.Error()
+			return
+		}
+		got <- "b"
+	}()
+	waitPos(t, s, "b", 1)
+	go func() {
+		if err := s.acquire(context.Background(), quit, "c", nil); err == nil {
+			got <- "c"
+		}
+	}()
+	waitPos(t, s, "c", 2)
+	if s.withdraw("a") || s.withdraw("nobody") {
+		t.Fatal("withdrew a run that is not waiting")
+	}
+	if !s.withdraw("b") || s.withdraw("b") {
+		t.Fatal("withdraw b")
+	}
+	if s.position("b") != 0 || s.position("c") != 1 {
+		t.Fatalf("after withdraw: b=%d c=%d", s.position("b"), s.position("c"))
+	}
+	s.release() // a done → c, not the withdrawn b
+	if g := <-got; g != "c" {
+		t.Fatalf("next = %s, want c", g)
+	}
+	stopB(errors.New("task deleted"))
+	if g := <-got; g != "b:task deleted" {
+		t.Fatalf("b: %s", g)
+	}
+	s.release()
+	if s.busy != 0 || len(s.waiting) != 0 {
+		t.Fatalf("busy=%d waiting=%d", s.busy, len(s.waiting))
+	}
+}
+
+func TestWithdrawNotWaiting(t *testing.T) {
+	r := &Runner{cancels: map[string]context.CancelCauseFunc{}, slots: slots{max: 1}}
+	called := false
+	r.cancels["run_x"] = func(error) { called = true }
+	if r.Withdraw("run_x", errors.New("task deleted")) || called {
+		t.Fatal("withdrew a run that is not in line")
+	}
+	if r.Withdraw("run_y", nil) {
+		t.Fatal("withdraw without a reason")
+	}
+}

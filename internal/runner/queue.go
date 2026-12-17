@@ -84,6 +84,21 @@ func (s *slots) release() {
 	s.busy--
 }
 
+// withdraw takes runID out of the line if it is still waiting (not yet handed
+// a slot) and reports whether it did. Its acquire then returns its context's
+// cause; release can no longer hand it a slot.
+func (s *slots) withdraw(runID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, w := range s.waiting {
+		if w.id == runID && !w.granted {
+			s.waiting = append(s.waiting[:i], s.waiting[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // position is runID's place in line (1 = next), 0 when it isn't waiting.
 func (s *slots) position(runID string) int {
 	s.mu.Lock()
@@ -101,3 +116,30 @@ var errQuit = errors.New("quit")
 // QueuePos reports a queued run's place in line for a concurrency slot
 // (1 = starts next), or 0 when the run isn't waiting.
 func (r *Runner) QueuePos(runID string) int { return r.slots.position(runID) }
+
+// Withdraw takes a run of this process that is still waiting for a slot out of
+// the line at once and ends it as skipped with why ("skipped: <why>"), as if
+// BeforeStart had said no when its turn came: never started, no cost. Used when
+// what the run was for went away (its task was deleted), so the run page stops
+// showing it as queued and the runs behind it move up now rather than when a
+// slot frees. False if the run isn't waiting here (already running, finished,
+// or another process's); a running run is only ever stopped by Cancel.
+func (r *Runner) Withdraw(runID string, why error) bool {
+	if why == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.cancels[runID]
+	if !ok || !r.slots.withdraw(runID) {
+		return false
+	}
+	c(withdrawnError{why: why})
+	return true
+}
+
+// withdrawnError is the cancel cause of a run taken out of the line by Withdraw.
+type withdrawnError struct{ why error }
+
+func (w withdrawnError) Error() string { return w.why.Error() }
+func (w withdrawnError) Unwrap() error { return w.why }
