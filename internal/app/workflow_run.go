@@ -26,6 +26,7 @@ func (a *App) initWorkflows() {
 	a.Workflows.Prepare = a.prepareWorkflow
 	a.Workflows.Admit = a.admitWorkflow
 	a.Workflows.OverBudget = a.workflowOverBudget
+	a.Workflows.TaskGone = a.taskGone // a deleted workflow task starts no further node
 	a.Workflows.ProviderBaseURL = a.providerBaseURL
 	a.Workflows.OnError = func(err error) { a.Log.Error("workflow persistence", "error", err) }
 	a.Workflows.Finished = func(rid, taskID string) {

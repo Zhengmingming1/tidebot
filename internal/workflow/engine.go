@@ -54,6 +54,12 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	active := 0
 	var failure error
 	stopped := false
+	// deleted: the task that started the run was deleted while it ran. Before, a
+	// workflow task deleted mid-run still started every later node, and paid for
+	// it; now no further node starts (like a queued run of a deleted task, which
+	// is skipped at its slot) and the nodes already going finish.
+	deleted := false
+	taskGone := s.taskGoneFor(ctx)
 	parallel := d.MaxParallel
 	if d.Writes() { // one shared writable folder: one change at a time
 		parallel = 1
@@ -85,6 +91,11 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 				}
 				if !ready || active >= parallel {
 					continue
+				}
+				if taskGone() {
+					deleted = true
+					stopped = true
+					break
 				}
 				if n.Kind == "skill" && d.Budget > 0 && s.OverBudget != nil {
 					if why := s.OverBudget(ctx, rid, d); why != "" {
@@ -147,6 +158,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 				if n.Status == "pending" {
 					n.Status = "canceled"
 					n.Error = "workflow stopped before this node started"
+					if deleted {
+						n.Error = "task deleted before this node started"
+					}
 					n.FinishedAt = now()
 					s.report(s.putNode(rid, *n))
 				}
@@ -186,6 +200,13 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			}
 		}
 		active--
+		if result.Status == "failed" && failure == nil && taskGone() {
+			// a node turned away at its slot because the task was deleted (or one
+			// that failed after): the deletion ended the run, not the task's failure
+			result.Status = "canceled"
+			deleted = true
+			stopped = true
+		}
 		*states[result.NodeID] = result
 		if err := s.putNode(rid, result); err != nil && failure == nil {
 			failure = err
@@ -206,6 +227,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "canceled", ErrCanceled.Error()
 	case failure != nil:
 		status, message = "failed", failure.Error()
+	case deleted:
+		status, message = "canceled", ErrTaskDeleted.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
@@ -213,6 +236,24 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	}
 	s.report(s.putRun(rid, status, message, false))
 }
+
+// taskGoneFor returns a check of whether the task that started the run in ctx was
+// deleted; always false for a run started by hand. Once true it stays true (a
+// deleted task is not restored), so it reads the task at most until then.
+func (s *Service) taskGoneFor(ctx context.Context) func() bool {
+	ri, _ := RunFrom(ctx)
+	if ri.TaskID == "" || s.TaskGone == nil {
+		return func() bool { return false }
+	}
+	gone := false
+	return func() bool {
+		if !gone {
+			gone = s.TaskGone(context.WithoutCancel(ctx), ri.TaskID)
+		}
+		return gone
+	}
+}
+
 func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- NodeRun) {
 	var output string
 	var err error
@@ -230,6 +271,9 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 			baseURL = s.ProviderBaseURL(provider)
 		}
 		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) {
+			break
+		}
+		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
 			break
 		}
 		s.retries.Add(1)

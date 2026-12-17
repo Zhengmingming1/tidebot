@@ -116,7 +116,9 @@ func TestTaskStartRefusal(t *testing.T) {
 		{gone.ID, "button", errTaskDeleted},
 		{gone.ID, "dry_run", errTaskDeleted},
 		{gone.ID, "optimization", errTaskDeleted},
-		{gone.ID, "workflow", nil}, // left to the workflow run
+		{gone.ID, "workflow", errTaskDeleted}, // the workflow run then ends canceled
+		{paused.ID, "workflow", nil},          // a paused task's workflow run goes on
+		{active.ID, "workflow", nil},
 		{"task_never_existed", "manual", errTaskDeleted},
 	}
 	for _, c := range cases {

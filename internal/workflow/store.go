@@ -26,6 +26,11 @@ type Service struct {
 	// OverBudget reports, before each node starts, why the run must not go on
 	// ("" = go on). Only called for definitions with a budget.
 	OverBudget func(ctx context.Context, rid string, d Definition) string
+	// TaskGone reports whether the task that started a run was deleted. A task's
+	// run asks before it starts each further node: once the task is gone no node
+	// starts (nodes already going finish), and the run ends canceled with
+	// ErrTaskDeleted. Not asked for runs started by hand (no task).
+	TaskGone func(ctx context.Context, taskID string) bool
 	// ProviderBaseURL maps a node's provider name ("" = the default) to its base URL,
 	// so a failed node is classified for the provider that answered (policy.ClassifyAt).
 	ProviderBaseURL func(name string) string

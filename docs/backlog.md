@@ -11507,3 +11507,37 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 工作流任务运行中被删除，后续节点仍会运行；可在工作流引擎调度下一节点前查一次任务状态。
 - 外部触发（Webhook / 文件 / 插件）在触发时拒绝暂停中的任务，但排队期间被暂停的仍会运行，规则可再对齐。
 - 设置页电源卡片不随等待集合刷新，仍待做。
+
+## 2026-12-17 02:00 Pacific/Honolulu (HST)：工作流任务运行中被删除，后面的步骤不再开始；排队等名额的步骤跳过（BUG，资源浪费）
+
+接上一轮后续想法（「工作流任务运行中被删除，后续节点仍会运行」）。
+
+- **问题**：删除任务的确认框写着「它将不再运行」，但工作流任务的一次运行正在进行时删除任务，引擎照样按 DAG 启动后面的每个步骤，每步一次完整运行、照样花钱，执行页最后还是「成功」，定时触发的还会照常发「运行完成」。上一轮给排队中的运行加了「任务已删除就跳过」，但工作流的节点运行被明确排除在外（`trigger == "workflow"` 直接放行），所以排在名额后面的节点运行也照跑。
+- **改法**（不加任何新限制；只有「任务已删除」才停，暂停的任务照旧）：
+  - `workflow.Service` 新增可选 `TaskGone(ctx, taskID)`；由任务启动的运行（`RunInfo.TaskID` 非空）在每个步骤真正开始前问一次（`taskGoneFor`，一旦为真就不再查库）。任务已删除：不再开始任何步骤，已经在跑的步骤跑完、结果保留，其余记为 canceled「task deleted before this node started」，运行以 canceled + `workflow.ErrTaskDeleted`（「workflow stopped: task deleted」）结束。工作流页手动运行（无任务）从不询问。
+  - 步骤结果是 failed 且此时任务已删除（典型：排队等名额时被跳过），记为 canceled 而不是失败；步骤自动重试前也查一次，删除后不再重试。
+  - `taskStartRefusal`：节点运行（trigger=workflow）排队拿到名额时，任务已删除 → `skipped: task deleted`；任务只是暂停仍放行（与其他手动运行一致）。
+  - app 接线 `a.Workflows.TaskGone = a.taskGone`（已有：不存在或 archived 为真，读库出错为假，绝不因数据库忙丢运行）。
+  - 结果沿用已有路径：canceled → `workflowRunError` 映射为 `ErrStoppedByUser`，不重试、不计熔断、不发通知。
+  - 界面：errinfo 新增 `wf_task_deleted`、`wf_not_started_deleted` 两个码，zh-CN / en 文案（执行页状态与步骤报错按界面语言显示）。无布局改动。
+- **前后对比**（两步 a → b 的工作流任务，定时触发，a 运行中删除任务；另测 1 名额下 a 排在别的运行后面时删除）：
+
+| 项 | 改前（HEAD `b2ce7e3`） | 改后 |
+|---|---|---|
+| 删除后开始的步骤 / 节点运行条数 | 1（b 照跑）/ 2 | 0 / 1（a 跑完） |
+| 执行结果 | succeeded | canceled「任务运行中被删除，后面的步骤不再开始。」 |
+| 排队中的节点运行 | 拿到名额后完整运行（mock 40 步 × 0.25 s，测试 10 s 超时） | `skipped: task deleted`，0 次开始、0 次重试 |
+| 通知 / 熔断计数 / 任务重试 | 1 条 run_finished 事件 / 0 / 0 | 0 / 0 / 0 |
+| 每个步骤开始前的额外开销 | — | 仅任务运行：1 次按主键读 tasks，删除后不再读 |
+
+- **测试**：`internal/workflow/task_gone_test.go`（删除后不开新步骤、运行中的保留、失败步骤因删除记 canceled 且不重试、手动运行从不询问）；`internal/app/workflow_task_deleted_test.go` 两个端到端测试（上表两种场景，HEAD 上均失败：运行 succeeded / 排队节点照跑）；`TestTaskStartRefusal` 补 workflow × 删除 / 暂停 / 活跃；`errinfo_test` 补两个新码。`go test ./...`、`go vet`（含 GOOS=windows / darwin）、`scripts/check-i18n.py` 通过。
+- **界面**：只多两条报错文案，无布局改动，没有截图。
+- **灵感**：Celery `celery/worker/request.py` 的 `Request.revoked()` 与 `celery/app/control.py` 的 `revoke(terminate=False)`：撤销只阻止尚未开始的执行，已经在跑的默认不强杀。工作流的每个步骤对应一次「执行前复查」，已在跑的步骤跑完。只借思路。
+
+**心得**：上一轮把「任务在不在」与「谁触发的」分开判断，但把工作流节点整个豁免了；豁免的本意是「暂停不影响已经开始的工作流」，删除不该被一起豁免。一个工作流运行是许多次运行的序列，「执行前复查」要落在每一步，而不是只在整次开始时。
+
+**后续想法**：
+- 删除任务时可直接取消该任务仍在排队的运行（运行页这段时间仍显示「排队中」）。
+- 外部触发在触发时拒绝暂停中的任务，但排队期间被暂停的仍会运行，规则可再对齐。
+- 设置页电源卡片不随等待集合刷新，仍待做。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」。

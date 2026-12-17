@@ -569,10 +569,12 @@ func (a *App) taskStillRunnable(ctx context.Context, taskID, trigger string) boo
 // run or optimizer variant that queued behind busy slots still ran — and spent —
 // for a task the owner had deleted meanwhile. Scheduled runs (cron, retry) of a
 // task that is merely paused don't start either; ad-hoc runs and runs the user
-// started by hand still may (Run now works on a paused task too). Workflow node
-// runs are left to their workflow run. A read error never refuses a run.
+// started by hand still may (Run now works on a paused task too). A
+// workflow node run queued for a slot is skipped only when its task was deleted
+// (the workflow run then ends canceled, workflow.ErrTaskDeleted); a paused task's
+// workflow run goes on. A read error never refuses a run.
 func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) error {
-	if taskID == "" || trigger == "workflow" || a.Store == nil {
+	if taskID == "" || a.Store == nil {
 		return nil
 	}
 	t, err := a.Store.GetTask(ctx, taskID)
@@ -583,6 +585,8 @@ func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) erro
 		return nil // a read error must not drop the run
 	case t.Status == "archived":
 		return errTaskDeleted
+	case trigger == "workflow":
+		return nil
 	case t.Status != "active" && (trigger == "cron" || trigger == "retry"):
 		return errTaskInactive
 	}

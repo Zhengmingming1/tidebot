@@ -18,6 +18,9 @@ var (
 	ErrClosing     = errors.New("workflow service is stopping")
 	ErrCanceled    = errors.New("workflow stopped by user")
 	ErrInterrupted = errors.New("workflow interrupted by shutdown")
+	// ErrTaskDeleted: the task that started the run was deleted while it ran, so
+	// no further node started (TaskGone).
+	ErrTaskDeleted = errors.New("workflow stopped: task deleted")
 )
 
 type Definition struct {

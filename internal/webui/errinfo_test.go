@@ -207,6 +207,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"interrupted: quit: tidebot was quitting and stopped this run", "run_quit"},
 		{"skipped: task paused", "run_skip_paused"},
 		{"skipped: task deleted", "run_skip_deleted"},
+		{workflow.ErrTaskDeleted.Error(), "wf_task_deleted"},
+		{"task deleted before this node started", "wf_not_started_deleted"},
 	} {
 		info := explainError(c.msg)
 		if info == nil || info.Code != c.code {

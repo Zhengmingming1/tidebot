@@ -2692,6 +2692,8 @@
   "wfe.wf_unresolved": "有步骤的依赖始终无法满足。",
   "wfe.wf_not_selected": "上游未完成或没有走到这个分支，已跳过。",
   "wfe.wf_not_started": "工作流停止时这个步骤还没开始。",
+  "wfe.wf_not_started_deleted": "任务已删除，这个步骤没有开始。",
+  "wfe.wf_task_deleted": "任务运行中被删除，后面的步骤不再开始。",
   "wfe.wf_canceled": "执行中被停止。",
   "wfe.wf_deadline": "工作流超时。",
   "wfe.wf_panic": "执行器内部出错。",
