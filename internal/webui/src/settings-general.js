@@ -396,10 +396,31 @@
     if (rest.length) shown.push('<span class="pwr-more" tabindex="0" data-tip="' + esc(rest.map(function (w) { return w.name || T("pwr.waiting_gone"); }).join("\n")) + '">' + esc(T("pwr.waiting_more", { n: rest.length })) + "</span>");
     return '<span class="pwr-tasks">' + shown.join('<span class="pwr-sep" aria-hidden="true">' + esc(T("pwr.waiting_sep")) + "</span>") + "</span>";
   }
+  // The card follows the waiting set and the power reading while Settings stays open:
+  // a held run released on mains power, a task that succeeds while it waits or is
+  // deleted, unplugging. It used to show what it had when opened (a list of tasks that
+  // had long since run) until you left and came back. power.deferred lives in settings,
+  // so /api/rev moves when the set does (and once a minute for the battery); power.get
+  // is asked only then, and the card is repainted only when the answer differs and the
+  // mode picker isn't in use (liveFollow / liveQuiet, as on the task list).
+  function powerFollow(card, v) {
+    var here = location.hash || "#/", ticks = 0;
+    var check = liveFollow(function () {
+      return apiRaw("/api/rpc/power.get", { method: "POST", body: {} }).then(function (r) { swrPut(rpcKey("power.get", {}), r.result); return r.result; });
+    }, v, powerPaint, function () { return liveQuiet(card); });
+    livePoll(function () {
+      if (!document.contains(card)) { stopPoll(); return; }
+      if (++ticks % liveEvery(false) === 0) return check();
+    }, 1000, function (h) { return h === here; });
+  }
   function powerWire() {
-    var sel = $("#pwr-mode");
+    var sel = $("#pwr-mode"), card = $("#set-power"), here = location.hash || "#/";
     if (!sel) return;
-    rpc("power.get", {}).then(powerPaint).catch(fail);
+    rpc("power.get", {}).then(function (v) {
+      powerPaint(v);
+      // a slow answer after you moved on must not take over the next page's poller
+      if (v && document.contains(card) && (location.hash || "#/") === here) powerFollow(card, v);
+    }).catch(fail);
     sel.addEventListener("change", function () {
       rpc("power.settings", { mode: sel.value }).then(function (v) { powerPaint(v); savedMark(sel); }).catch(function (e) { fail(e); rpc("power.get", {}).then(powerPaint); });
     });

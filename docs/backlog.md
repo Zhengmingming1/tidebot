@@ -11541,3 +11541,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部触发在触发时拒绝暂停中的任务，但排队期间被暂停的仍会运行，规则可再对齐。
 - 设置页电源卡片不随等待集合刷新，仍待做。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」。
+
+## 2026-12-17 06:00 Pacific/Honolulu (HST)：设置 › 通用 › 电源在页面开着时跟随等待集合与电源状态刷新（BUG，界面与实际行为不符）
+
+接多轮遗留的后续想法「设置页电源卡片不随等待集合刷新」。
+
+- **问题**：电源卡片只在打开设置页时读一次 `power.get`。页面开着时接上电源、挂起的运行补跑完（或任务在等待期间成功 / 被删除），卡片仍写着「3 个任务在等电源」并列出它们，胶囊仍是「用电池 · 18%」，要离开再回来才变；用户容易以为补跑没发生而手动再跑一次。
+- **改法**（只改显示，不加任何限制）：
+  - `powerWire` 首次读到后交给新的 `powerFollow`：用现有的 `livePoll` + `liveFollow` + `revGate`（与任务列表同一套）。`power.deferred` 存在 settings 里，等待集合每次变化都会让 `/api/rev`（`total_changes()`）前进；rev 每分钟也会换一次，顺带刷新电池读数。只有 rev 变了才请求 `power.get`，结果与屏幕上的不同才重画。
+  - 选模式的下拉框有焦点、开着对话框 / 菜单、选中了文字时（`liveQuiet`）新数据先压着，空闲时画一次、不再请求。
+  - 节奏同首页：有变更流时 2 秒（不发请求），否则使用中每 5 秒、空闲 2 分钟后每 15 秒问一次 `/api/rev`。离开设置页（hash 变化）或卡片被重新渲染替换后停止；首次应答晚于你离开页面时不启动轮询，不抢下一页的 poller。
+  - 跟随请求直接走 `apiRaw`（带 CSRF 头的 POST），并写回 SWR 缓存，下次打开设置页不会先显示旧数据再整页重画。
+- **前后对比**（Linux，demo 数据，1024×655，Playwright 模拟 `power.get` 从「3 个任务在等电源 / 用电池 · 18%」变为「无等待 / 接电源 · 19%」）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 页面开着时卡片更新 | 永不（直到离开再回来） | 0.8 s（demo 有运行在写库，rev 实时前进；无写入时最迟到下一分钟） |
+| rev 未变时的 `power.get` 请求 | 0 | 0 |
+| 数据相同时的重画 | — | 0 |
+
+- **测试**：`internal/webui/power_follow_test.go` `TestPowerCardFollows`（node 下跑真实 `livePoll` / `revGate` / `liveFollow` / `liveQuiet` / `powerFollow` / `powerWire` + 假定时器：rev 不变不请求、数据相同不重画、rev 变化 2 秒内重画、写回缓存、下拉框有焦点时压住并在失焦后只画一次、无变更流时 5 s / 15 s 节奏、离开页面与卡片被替换后停止、迟到的首次应答不抢 poller）；`internal/app/powersave_rev_test.go` `TestPowerWaitingMovesRev`（挂起、成功后丢弃、接电释放都让 `total_changes()` 前进，重复挂起 / 丢弃不在等的任务不写库）。`go test ./...`、`go test -race`（新测试 ×3）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py` 通过。
+- **截图**：`/workspace/tidebot-shots/2026-12-17-0600-power-follow-{before,after}-{zh-CN,en,zh-CN-tide,zh-CN-midnight}.png`（同一页面不刷新，前后两张；无横向滚动、无脚本错误；午夜主题按上轮心得显式设 `mode=dark`，时区设为 Asia/Shanghai）。
+- **灵感**：沿用本项目 `liveFollow`（当初借鉴 uptime-kuma `src/mixins/socket.js` 的原地更新）；无新借鉴。
+
+**心得**：「状态存在 settings 里」这件事顺带让 `/api/rev` 成了它的变更信号；给某个卡片补实时刷新时，先确认它的数据变化会不会写库，会的话只需接上现有的 rev 闸门，不需要新的推送通道。测试里的假 DOM 要同时维护父指针，否则「卡片已被替换」测不出来。
+
+**后续想法**：
+- 免打扰卡片的「现在在免打扰时段内」胶囊同样只在打开时计算，可用同一个 `powerFollow` 模式跟随（rev 每分钟会换）。
+- 设置页其他卡片（数据占用、网络、更新状态）是否也需要跟随，可按「用户会盯着看等它变」的标准逐个判断，不要全量轮询。
+- 删除任务时可直接取消该任务仍在排队的运行（上轮遗留）。
