@@ -140,6 +140,7 @@ func Open(cfg config.Config) (*App, error) {
 		a.retryScale = v
 	}
 	a.Tasks = tasksvc.New(store, ver, a.Sched)
+	a.Tasks.OnDeleted = func(id string) { a.taskDeleted(context.Background(), id) }
 	structurer := amend.Structurer(amend.MockStructurer{})
 	if os.Getenv("TIDEBOT_AMEND_AI") == "1" {
 		structurer = &ClaudeStructurer{App: a}

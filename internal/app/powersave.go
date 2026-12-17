@@ -223,16 +223,23 @@ func (a *App) restorePowerDeferred(ctx context.Context) {
 // power): catching up once power is back would only run it a second time. The
 // watcher stops by itself at its next check when nothing else waits.
 func (a *App) dropPowerHold(ctx context.Context, taskID string) {
+	if a.forgetPowerHold(ctx, taskID) {
+		a.Log.Info("held-back run dropped: a later run succeeded", "task_id", taskID)
+	}
+}
+
+// forgetPowerHold removes the task from the waiting set (and settings) and
+// reports whether it was there.
+func (a *App) forgetPowerHold(ctx context.Context, taskID string) bool {
 	w := &a.power
 	w.mu.Lock()
 	_, had := w.deferred[taskID]
 	delete(w.deferred, taskID)
 	w.mu.Unlock()
-	if !had {
-		return
+	if had {
+		a.savePowerDeferred(ctx)
 	}
-	a.Log.Info("held-back run dropped: a later run succeeded", "task_id", taskID)
-	a.savePowerDeferred(ctx)
+	return had
 }
 
 // PowerWaiting is the number of tasks that will run once power is back.

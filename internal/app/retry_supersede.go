@@ -53,6 +53,14 @@ func rescuesRetry(taskID, trigger string) bool {
 // succeeded (see above). Their failure notices are dropped with them. A retry
 // whose timer already fired is caught by retrySuperseded when it goes to start.
 func (a *App) cancelPendingRetries(ctx context.Context, taskID string) {
+	if n := a.dropPendingRetries(ctx, taskID); n > 0 {
+		a.Log.Info("pending retry canceled: a later run succeeded", "task_id", taskID, "count", n)
+	}
+}
+
+// dropPendingRetries stops the task's pending retry timers (and the notices they
+// carry), updates settings and returns how many it stopped.
+func (a *App) dropPendingRetries(ctx context.Context, taskID string) int {
 	s := &a.policyRuns
 	s.mu.Lock()
 	n := 0
@@ -65,11 +73,10 @@ func (a *App) cancelPendingRetries(ctx context.Context, taskID string) {
 		n++
 	}
 	s.mu.Unlock()
-	if n == 0 {
-		return
+	if n > 0 {
+		a.savePolicyRetries(ctx)
 	}
-	a.Log.Info("pending retry canceled: a later run succeeded", "task_id", taskID, "count", n)
-	a.savePolicyRetries(ctx)
+	return n
 }
 
 // retrySinceKey carries, on a retry's context, when the failed attempt gave up.
@@ -79,6 +86,21 @@ type retrySinceKey struct{}
 // it moot (retrySuperseded).
 func (a *App) runRetry(ctx context.Context, task db.Task, bucket string, attempt int, held *Event, since time.Time) {
 	ctx = context.WithValue(ctx, retrySinceKey{}, since)
+	if !a.taskStillRunnable(ctx, task.ID, "retry") {
+		// Paused or deleted while the retry waited. The runner only checks this
+		// for a run that queued for a slot, so a retry that got one at once ran
+		// anyway (a paused task ran, and cost, 1–5 minutes later). A paused task's
+		// earlier failure is still the news; a deleted task's is not.
+		if a.taskGone(ctx, task.ID) {
+			a.Log.Info("pending retry moot", "task_id", task.ID, "why", "task deleted")
+			return
+		}
+		a.Log.Info("pending retry moot", "task_id", task.ID, "why", "task paused")
+		if held != nil {
+			a.emitPolicyNotice(*held)
+		}
+		return
+	}
 	if why, rescued := a.retrySuperseded(ctx, task.ID, since); why != "" {
 		a.Log.Info("pending retry moot", "task_id", task.ID, "why", why)
 		if !rescued && held != nil {

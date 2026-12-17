@@ -24,6 +24,10 @@ type Service struct {
 	Store *db.Store
 	Ver   *version.Service
 	Sched *scheduler.Scheduler // optional; used to compute next_run_at
+	// OnDeleted (optional) is called after a task is deleted (its status became
+	// "archived"), whichever path deleted it, so what was promised to run for it
+	// outside the runs table can be forgotten at once.
+	OnDeleted func(taskID string)
 }
 
 func New(store *db.Store, ver *version.Service, sched *scheduler.Scheduler) *Service {
@@ -439,7 +443,13 @@ func (s *Service) SetStatusWhy(ctx context.Context, taskID, status, kind, detail
 			}
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if status == "archived" && s.OnDeleted != nil {
+		s.OnDeleted(taskID)
+	}
+	return nil
 }
 
 // skipSnoozed moves a waking task's next fire time past now: a snooze means "not during

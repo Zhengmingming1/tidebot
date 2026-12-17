@@ -47,9 +47,9 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 		if ev := sink.take(); ev != nil {
 			ev.Retries = attempt
 			a.emitPolicyNotice(*ev)
-		} else if held != nil && !succeeded {
+		} else if held != nil && !succeeded && !a.taskGone(context.WithoutCancel(ctx), task.ID) {
 			// this attempt never got to run (closing, task paused, folder refused…):
-			// the earlier failure is still the news
+			// the earlier failure is still the news, unless the task was deleted
 			a.emitPolicyNotice(*held)
 		}
 	}()

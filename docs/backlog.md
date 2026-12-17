@@ -11447,3 +11447,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 设置页打开时电源卡片不随等待集合变化刷新（接电后补跑完仍显示旧列表，直到重新打开）；可把等待集合纳入 `/api/rev` 指纹或在 rev 变化时重新 `power.get`。
 - 删除任务时可顺手把它从 `power.deferred` / `policy.retries` 移除，而不是等补跑时才丢弃。
 - `BuildDashboard` 今日 / 7 天花费两次 `SUM` 回表，仍待量。
+
+## 2026-12-16 18:00 Pacific/Honolulu (HST)：删除 / 暂停任务后，等待中的自动重试不再照跑（BUG）
+
+接上一轮后续想法「删除任务时可顺手把它从 `power.deferred` / `policy.retries` 移除，而不是等补跑时才丢弃」。查下来比「清理」严重：
+
+- **问题**：定时运行失败、等自动重试（1–5 分钟）期间，用户删除或暂停了任务，重试到点后**照样运行**。运行器只对「排过队」的运行在拿到名额时检查任务状态（`runner` 里 `waited && BeforeStart`），名额空闲时直接开跑：已删除 / 已暂停的任务又跑一整次、照样花钱。重启后恢复的重试有 `retryMoot` 检查（不活跃就丢），在线时却没有，两边规则矛盾。省电挂起的任务删除后也留在 `power.deferred`，电源监视每分钟查一次、设置页一直列着「已删除的任务」直到接电。
+- **改法**：
+  - `tasksvc.Service.OnDeleted`：`SetStatusWhy` 把任务改成 archived（任何删除路径：任务页、批量、agentctl、卸载能力包、导入失败）提交后回调；archived→archived 不回调。
+  - `App.taskDeleted`（`internal/app/task_deleted_holds.go`）：停掉该任务的重试计时器（连同它带着的失败通知）、更新 `policy.retries`，并从 `power.deferred` 移除。与「成功即取消」共用 `dropPendingRetries` / `forgetPowerHold`。
+  - `runRetry` 到点先查 `taskStillRunnable`：已删除 → 静默结束；已暂停 → 不运行，发出之前那次失败的通知（失败仍是事实，与「这次尝试没跑成」的既有规则一致）。暂停后在重试到点前恢复的，重试照常，与重启恢复规则一致。
+  - `runPolicyAttempt` 收尾时，已删除任务不再补发带着的失败通知（`taskGone`；读库出错不算删除，不丢通知）。
+  - 不加任何限制；手动运行 / 立即运行不受影响；无界面改动。
+- **前后对比**（`runRetry` 到点、名额空闲）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 等重试时删除任务 | 重试照跑 1 次（成功 1 次），`policy.retries` 留到到点 | 删除时即取消，0 次运行，0 条通知 |
+| 等重试时暂停任务 | 重试照跑 1 次 | 0 次运行，发 1 条之前失败的通知 |
+| 省电挂起时删除任务 | 留在等待集合，监视每分钟轮询到接电，设置页列「已删除的任务」 | 立即移出，设置与重启后都不再出现 |
+
+- **测试**：`internal/app/task_deleted_holds_test.go`：`TestDeleteTaskDropsPendingRetry`（两个任务失败等重试，删其中一个：`policy.retries`、计时器、任务胶囊只剩另一个；再删一次无副作用；另一个的重试照跑成功；被删任务 0 次重试运行、0 条失败通知）、`TestRetryOfPausedOrDeletedTask`（关掉回调直接让重试到点：已删除 0 运行 0 通知，已暂停 0 运行 1 通知；`taskGone` 对暂停 / 不存在的判断）、`TestDeleteTaskDropsPowerHold`（删除后等待数 2→1、设置列表只剩另一个、重启恢复不带回）。在 HEAD 上跑这三个测试全部失败。`go test ./...`、相关 `-race`、`go vet`（含 GOOS=windows/darwin）、`gofmt -l` 通过。
+- **界面**：无改动，没有截图。
+- **灵感**：sidekiq/sidekiq `lib/sidekiq/api.rb` 的 `RetrySet` / `SortedEntry#delete`：待重试的任务是存储里的一条记录，它指向的东西没了就删掉记录，而不是留给 worker 到点时撞上。只借思路。
+
+**心得**：「到点再检查」的防线如果只在某条分支上（排过队才查），就等于没有；重启恢复路径有检查、在线路径没有，正是这种分支不对称。删除这类「终结」事件应该主动通知所有持有承诺的地方，而不是指望每个消费者到点都记得查。
+
+**后续想法**：
+- 设置页打开时电源卡片不随等待集合变化刷新（仍待做：纳入 `/api/rev` 指纹或 rev 变化时重新 `power.get`）。
+- 暂停任务时是否也应立即取消重试并当场发失败通知（现在到点才发），需要权衡「暂停后马上恢复」的情况。
+- 运行器只在排队后检查任务状态：其它非定时触发（工作流节点等）对已删除任务的行为可再排查一遍。
