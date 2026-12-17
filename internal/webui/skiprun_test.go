@@ -14,6 +14,7 @@ func TestSkippedRunUI(t *testing.T) {
 	src := strings.ReplaceAll(string(b), "\r\n", "\n")
 	for _, want := range []string{
 		`if (/^skipped: task paused/.test(msg)) return T("rd.err_skip_paused");`,
+		`if (/^skipped: task deleted/.test(msg)) return T("rd.err_skip_deleted");`,
 		`var b = /^skipped: budget blocked: (.*)$/.exec(msg);`,
 		`if (b) return T(/ cap held by \d+ running /.test(b[1]) ? "rd.err_skip_held" : "rd.err_skip_budget", { why: budgetWhy(b[1]) });`,
 		`esc(runErrText(r.error_info, r.error))`,
@@ -32,7 +33,7 @@ func TestSkippedRunUI(t *testing.T) {
 		if err := json.Unmarshal(raw, &m); err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
-		for _, k := range []string{"rd.err_skip_budget", "rd.err_skip_paused", "st.skipped"} {
+		for _, k := range []string{"rd.err_skip_budget", "rd.err_skip_paused", "rd.err_skip_deleted", "wfe.run_skip_deleted", "st.skipped"} {
 			if m[k] == "" {
 				t.Errorf("%s lacks %s", f, k)
 			}

@@ -454,8 +454,8 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 			}
 			o.APIKey = currentKey
 		}
-		if !a.taskStillRunnable(sctx, o.TaskID, o.TriggerKind) {
-			return errTaskInactive
+		if why := a.taskStartRefusal(sctx, o.TaskID, o.TriggerKind); why != nil {
+			return why
 		}
 		rm, ncc, err := a.admitRunRetry(sctx, "admit before start", o.RunID, o.TaskID, bucket, prof, callerCap)
 		if err != nil {
@@ -547,18 +547,46 @@ var outcomeOwnedTriggers = map[string]bool{"workflow": true, "skill_set_eval": t
 // the run waited for a slot. Not the task's failure: no retry, no breaker strike.
 var errTaskInactive = errors.New("task paused")
 
-// taskStillRunnable reports whether a queued run may still start. Scheduled runs
-// (cron, retry) of a task that is no longer active don't; ad-hoc runs and runs
-// the user started by hand always may (Run now works on a paused task too).
+// errTaskDeleted: the task was deleted while a run of it waited for a slot. It is
+// an errTaskInactive (same handling: no retry, no breaker strike, no failure
+// notice), with its own message so the run page says "deleted", not "paused".
+var errTaskDeleted error = taskDeletedError{}
+
+type taskDeletedError struct{}
+
+func (taskDeletedError) Error() string        { return "task deleted" }
+func (taskDeletedError) Is(target error) bool { return target == errTaskInactive }
+
+// taskStillRunnable reports whether a queued run may still start (see
+// taskStartRefusal).
 func (a *App) taskStillRunnable(ctx context.Context, taskID, trigger string) bool {
-	if taskID == "" || (trigger != "cron" && trigger != "retry") {
-		return true
+	return a.taskStartRefusal(ctx, taskID, trigger) == nil
+}
+
+// taskStartRefusal says why a run of a task that waited for a slot must not start
+// now, or nil. A deleted task starts nothing: before, only scheduled runs (cron,
+// retry) were checked, so a Run now, button, webhook / file / plugin trigger, dry
+// run or optimizer variant that queued behind busy slots still ran — and spent —
+// for a task the owner had deleted meanwhile. Scheduled runs (cron, retry) of a
+// task that is merely paused don't start either; ad-hoc runs and runs the user
+// started by hand still may (Run now works on a paused task too). Workflow node
+// runs are left to their workflow run. A read error never refuses a run.
+func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) error {
+	if taskID == "" || trigger == "workflow" || a.Store == nil {
+		return nil
 	}
 	t, err := a.Store.GetTask(ctx, taskID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return errTaskDeleted
+	case err != nil:
+		return nil // a read error must not drop the run
+	case t.Status == "archived":
+		return errTaskDeleted
+	case t.Status != "active" && (trigger == "cron" || trigger == "retry"):
+		return errTaskInactive
 	}
-	return err != nil || t.Status == "active" // a read error must not drop the run
+	return nil
 }
 
 // admitRunHook is used by tests to inject a busy or permanent error into

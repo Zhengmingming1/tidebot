@@ -166,6 +166,7 @@ var errPatterns = func() []errPattern {
 		p("run_interrupted", `interrupted: tidebot stopped before this run finished`),
 		p("run_stopped", `stopped: by user`),
 		p("run_skip_paused", `skipped: task paused`),
+		p("run_skip_deleted", `skipped: task deleted`),
 		// generic wrapper last: "node X: <inner>"
 		p("wf_node", `node `+id+`: (.*)`, "node", "detail"),
 	}

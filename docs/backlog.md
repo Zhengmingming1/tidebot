@@ -11477,3 +11477,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 设置页打开时电源卡片不随等待集合变化刷新（仍待做：纳入 `/api/rev` 指纹或 rev 变化时重新 `power.get`）。
 - 暂停任务时是否也应立即取消重试并当场发失败通知（现在到点才发），需要权衡「暂停后马上恢复」的情况。
 - 运行器只在排队后检查任务状态：其它非定时触发（工作流节点等）对已删除任务的行为可再排查一遍。
+
+## 2026-12-16 21:55 Pacific/Honolulu (HST)：排队期间删除任务，排在后面的「立即运行」、按钮、Webhook / 文件 / 插件触发、试运行与优化器运行不再照跑（BUG）
+
+接上一轮后续想法「运行器只在排队后检查任务状态：其它非定时触发对已删除任务的行为可再排查一遍」。
+
+- **问题**：名额满时运行会排队，拿到名额时 `BeforeStart` 只对定时运行（`cron` / `retry`）查任务状态（`taskStillRunnable`）。用户点了「立即运行」、按钮、Webhook / 文件变化 / 插件触发、试运行或优化器变体排在后面，这时删除任务，轮到它时**照样完整运行一次并花钱**，结果挂在一个已删除的任务下。定时运行虽然会跳过，但运行页写的是「排队期间任务已暂停」，与实际（已删除）不符。
+- **改法**：
+  - `taskStartRefusal`（`internal/app/app.go`）：任务已删除（archived 或不存在）时，带任务 id 的任何触发都不启动，返回 `errTaskDeleted`（消息「task deleted」）；仅暂停时仍只拦定时运行（手动运行暂停中的任务本来就允许，规则不变）。工作流节点运行交给所属工作流运行处理，不在此拦。读库出错不拦。`taskStillRunnable` 改为它的包装，重试 / 等目录路径同样受益。
+  - `errTaskDeleted` 通过 `Is` 视为 `errTaskInactive`：不重试、不计熔断、不发失败通知，既有判断无需改。
+  - 运行页：`skipped: task deleted` → `rd.err_skip_deleted`「未启动：排队期间任务已删除，这次运行没有执行，也没有花费。」；错误码 `run_skip_deleted` 与 `wfe.run_skip_deleted`；zh-CN / en。
+  - 不加任何限制：未排队的运行、快速运行、会话不受影响；另一任务排在同一队列中照常运行。
+- **前后对比**（1 个名额，长运行占着，被删任务排着 定时 + 立即运行 + Webhook 共 3 次）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 被删任务真正启动的运行 | 2 次（立即运行、Webhook 照跑） | 0 次 |
+| 定时运行的跳过原因 | 「排队期间任务已暂停」 | 「排队期间任务已删除」 |
+| 失败通知 / 熔断计数 / 重试 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+- **测试**：`internal/app/queued_deleted_test.go`：`TestQueuedRunsOfDeletedTaskSkipped`（上表场景：3 次都是 `skipped: task deleted`、未开始；熔断 0；无该任务的完成 / 失败通知；同一队列里另一任务的立即运行照常开始）——在 HEAD 上失败（Webhook 运行照跑）；`TestTaskStartRefusal`（活跃 / 暂停 / 删除 / 不存在 × cron、retry、manual、webhook、button、dry_run、optimization、workflow 的判定表；`errTaskDeleted` 是 `errTaskInactive` 且不可重试）。`errinfo_test`、`skiprun_test` 补新码与新文案。`go test ./...`、新测试 `-race`、`go vet`（含 GOOS=windows / darwin）、`scripts/check-i18n.py` 通过。
+- **界面**：只多一条跳过原因文案（tooltip / 运行页错误行），无布局改动，没有截图。
+- **灵感**：Celery `celery/worker/request.py` 的 `Request.revoked()`：任务在真正执行前再查一次是否已被撤销，撤销是对队列里所有待执行项生效，而不是只对某种来源。只借思路。
+
+**心得**：上一轮把「删除」接到了重试与省电挂起，但排队中的运行还是只看触发类型；「谁触发的」决定暂停时能不能跑，「任务还在不在」与触发类型无关，两件事应该分开判断。
+
+**后续想法**：
+- 删除任务时可直接取消该任务仍在排队的运行（现在要等轮到时才跳过，运行页这段时间仍显示「排队中」）。
+- 工作流任务运行中被删除，后续节点仍会运行；可在工作流引擎调度下一节点前查一次任务状态。
+- 外部触发（Webhook / 文件 / 插件）在触发时拒绝暂停中的任务，但排队期间被暂停的仍会运行，规则可再对齐。
+- 设置页电源卡片不随等待集合刷新，仍待做。
