@@ -24,6 +24,10 @@ var (
 	// ErrTaskPaused: the task that started a scheduled or externally triggered run
 	// was paused while its entry node waited for a slot, so the workflow did not start.
 	ErrTaskPaused = errors.New("workflow stopped: task paused")
+	// ErrPowerSaving: a scheduled run of a workflow task got its slot on battery
+	// before any node started and was held back to save power (caught up once
+	// power is back), so the workflow did not start.
+	ErrPowerSaving = errors.New("workflow stopped: power saving")
 )
 
 type Definition struct {

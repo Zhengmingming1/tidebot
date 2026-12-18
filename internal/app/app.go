@@ -457,7 +457,13 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		if err := a.diskStartCheck(sctx); err != nil {
 			return err
 		}
-		return a.powerStartCheck(sctx, taskID, trigger) // scheduled runs of non-urgent tasks on battery
+		if err := a.powerStartCheck(sctx, taskID, trigger); err != nil { // scheduled runs of non-urgent tasks on battery
+			return err
+		}
+		if isWF && wfInfo.RunID != "" {
+			return a.workflowNodePowerHold(sctx, wfInfo)
+		}
+		return nil
 	}
 	opts.BeforeStart = func(sctx context.Context, o *runner.Options) error {
 		if managedFreePool(prof) {

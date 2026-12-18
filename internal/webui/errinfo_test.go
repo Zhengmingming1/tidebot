@@ -211,6 +211,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"task deleted before this node started", "wf_not_started_deleted"},
 		{workflow.ErrTaskPaused.Error(), "wf_task_paused"},
 		{"task paused before this node started", "wf_not_started_paused"},
+		{workflow.ErrPowerSaving.Error(), "wf_task_power"},
+		{"held back to save battery before this node started", "wf_not_started_power"},
 	} {
 		info := explainError(c.msg)
 		if info == nil || info.Code != c.code {

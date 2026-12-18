@@ -90,6 +90,8 @@ var errPatterns = func() []errPattern {
 		p("wf_task_deleted", `workflow stopped: task deleted`),
 		p("wf_not_started_paused", `task paused before this node started`),
 		p("wf_task_paused", `workflow stopped: task paused`),
+		p("wf_not_started_power", `held back to save battery before this node started`),
+		p("wf_task_power", `workflow stopped: power saving`),
 		p("wf_canceled", `context canceled`),
 		p("wf_deadline", `workflow timeout|context deadline exceeded`),
 		p("wf_panic", `workflow executor panicked`),

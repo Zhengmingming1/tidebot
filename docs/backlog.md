@@ -11703,3 +11703,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+## 2026-12-18 06:05 Pacific/Honolulu (HST)：工作流任务的定时运行排队期间拔掉电源，轮到时也按省电设置暂缓（BUG，规则不一致 / 资源浪费）
+
+接前几轮遗留的后续想法「工作流在节点排队期间电量变低时不会再检查（检查在工作流开始时做一次），与技能任务拿到名额时检查略有差别」。
+
+- **问题**：工作流任务的省电检查 `powerWorkflowHold` 只在 `runTaskWorkflow` 启动工作流之前做一次。名额满时入口节点会以 trigger=`workflow` 排队，节点运行拿到名额时运行器的 `powerStartCheck` 只看 cron / retry，直接放行。于是插着电时排进队列、排队期间拔掉电源（电量低）的定时工作流，轮到时仍完整运行两个节点并花费，也不记入「等电源」，与单技能任务「拿到名额时检查」的规则不一致。
+- **改法**（不加任何限制；手动运行、紧急任务、省电关闭、已有节点开始运行的工作流照旧）：
+  - `app.go` 的 `StartCheck`（每个运行拿到名额时都会执行，排队与否都一样）在磁盘与单技能省电检查之后，对工作流节点调用新增的 `workflowNodePowerHold`（`powersave.go`）：仅当原始触发为 cron / retry 且该工作流运行尚无节点开始（`wfRun.isStarted()`）时，复用 `powerWorkflowHold` 的同一套模式 / 优先级 / 电量规则，需暂缓则记入等待集合并返回 `errPowerSaving`。
+  - `executeWorkflowNode` 把 `errPowerSaving` 转为新增的 `workflow.ErrPowerSaving`（`workflow stopped: power saving`）；`workflow/engine.go` 收到后不重试该节点，取消同级与后续待执行节点（`held back to save battery before this node started`），整次工作流以 `canceled` 结束；`workflowRunError` 将其解包为 `errPowerSaving`，做到 0 重试、0 熔断、0 通知，接电后由已有的补跑逻辑补跑一次。
+  - `errinfo.go` 与中英文 i18n 补 `wf_task_power` / `wf_not_started_power` 两条错误说明（无界面布局改动）。
+- **前后对比**（1 个名额，插电时工作流任务的定时运行排在长的手动运行后面，排队期间改为电池 15 %，过了 15 秒电量读数缓存后停掉长运行）：
+
+| 场景 | 改前（HEAD `ff1b76c`） | 改后 |
+|---|---|---|
+| 排队的定时工作流，轮到时电池 15 % | 入口节点 started 并运行，第二个节点接着运行，工作流 running，等待 0 | 入口节点 `skipped: power saving: low 15`（未开始），后续节点 `canceled`，工作流 `canceled`「workflow stopped: power saving」，等待 1，0 重试 / 0 熔断 / 0 通知 |
+| 接电后 | — | 恰好补跑 1 次并成功 |
+| 排队的定时工作流，轮到时仍插电 | succeeded | 不变：succeeded |
+| 排队的手动工作流，轮到时电池 10 % | succeeded | 不变：succeeded |
+| 已开始运行的定时工作流中途拔电 | 后续节点跑完 | 不变：succeeded |
+
+- **测试**：`internal/app/workflow_powersave_queued_test.go` 新增 `TestPowerSavingHoldsQueuedScheduledWorkflow`（上表第一、二行；在 HEAD 上失败：入口节点 started 并运行）、`TestQueuedWorkflowRunsOnMainsOrByHand`、`TestPowerSavingLetsStartedWorkflowFinish`；`internal/workflow/task_gone_test.go` 新增 `TestPowerHeldBeforeStartCancelsRun`；`errinfo_test.go` 补两条映射。`go build ./...`、`go test -count=1 ./...`、`go test -race -count=1 ./internal/app ./internal/workflow ./internal/webui`、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过。
+- **界面**：只新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：电量读数有 15 秒缓存，复现「排队期间拔电」时要等缓存过期，否则检查读到的仍是插电状态，会误以为没有问题。
+
+**后续想法**：
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录；本轮排队后暂缓会留下一条 canceled 的工作流运行，两处展示不一致，可统一。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

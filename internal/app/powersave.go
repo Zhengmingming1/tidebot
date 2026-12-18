@@ -11,6 +11,7 @@ import (
 
 	"github.com/Zhengmingming1/tidebot/internal/cost"
 	"github.com/Zhengmingming1/tidebot/internal/power"
+	"github.com/Zhengmingming1/tidebot/internal/workflow"
 )
 
 // Power saving for laptops (final-plan §12 "电源感知"): a Claude Code session keeps a
@@ -177,6 +178,24 @@ func (a *App) powerWorkflowHold(ctx context.Context, taskID, trigger string) err
 		return a.holdRunForPower(ctx, taskID, why, st.Percent)
 	}
 	return nil
+}
+
+// workflowNodePowerHold holds back a scheduled (cron, retry) workflow task run
+// whose nodes are about to start on battery, when no node of this workflow run
+// has started yet. powerWorkflowHold checks when the workflow is asked for; when
+// its entry node then waited for a slot, the laptop may have been unplugged
+// meanwhile, and the node's run is triggered "workflow", which powerStartCheck
+// lets through: the whole workflow ran (and spent) on battery. Same rule as a
+// skill task's queued run, which is checked when it gets its slot. A workflow
+// with a node already started finishes, as it does when the task is paused.
+func (a *App) workflowNodePowerHold(ctx context.Context, ri workflow.RunInfo) error {
+	if ri.TaskID == "" || (ri.Trigger != "cron" && ri.Trigger != "retry") {
+		return nil
+	}
+	if wfRunOf(ri.RunID).isStarted() {
+		return nil
+	}
+	return a.powerWorkflowHold(ctx, ri.TaskID, ri.Trigger)
 }
 
 // deferForPower remembers the task (in memory and in settings) and starts the

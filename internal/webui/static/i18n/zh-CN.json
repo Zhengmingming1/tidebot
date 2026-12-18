@@ -2696,6 +2696,8 @@
   "wfe.wf_task_deleted": "任务运行中被删除，后面的步骤不再开始。",
   "wfe.wf_not_started_paused": "任务已暂停，这个步骤没有开始。",
   "wfe.wf_task_paused": "排队期间任务已暂停，工作流未开始。",
+  "wfe.wf_not_started_power": "为省电暂缓，这个步骤没有开始。",
+  "wfe.wf_task_power": "轮到时正在用电池，工作流已为省电暂缓，接电后补跑一次。",
   "wfe.wf_canceled": "执行中被停止。",
   "wfe.wf_deadline": "工作流超时。",
   "wfe.wf_panic": "执行器内部出错。",

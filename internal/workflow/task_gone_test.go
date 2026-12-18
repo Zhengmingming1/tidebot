@@ -161,3 +161,33 @@ func TestTaskPausedBeforeStartCancelsRun(t *testing.T) {
 		t.Fatalf("node c: %+v", got["c"])
 	}
 }
+
+// An entry node held back at its slot to save battery (ErrPowerSaving) is not
+// retried, later nodes do not start, and the run ends canceled, not failed.
+func TestPowerHeldBeforeStartCancelsRun(t *testing.T) {
+	var calls atomic.Int32
+	s := service(t, func(ctx context.Context, n Node, _, _ string, _ func(string)) (string, error) {
+		calls.Add(1)
+		return "", ErrPowerSaving
+	})
+	retrying := skill("a")
+	retrying.RetryMax, retrying.RetryBackoffMS = 3, 1
+	w, err := s.Save(context.Background(), "", 0, Definition{
+		Name:  "HeldEntry",
+		Nodes: []Node{retrying, skill("b", Dependency{NodeID: "a"})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, err := s.StartWith(context.Background(), StartOptions{WorkflowID: w.ID, Input: "in", TaskID: "task_h", Trigger: "cron"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := finished(t, s, rid)
+	if r.Status != "canceled" || r.Error != ErrPowerSaving.Error() || calls.Load() != 1 {
+		t.Fatalf("run: %s %q after %d calls", r.Status, r.Error, calls.Load())
+	}
+	if r.Nodes[1].Status != "canceled" || r.Nodes[1].Error != "held back to save battery before this node started" {
+		t.Fatalf("node b: %+v", r.Nodes[1])
+	}
+}

@@ -62,6 +62,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	// paused: the task was paused while a scheduled or externally triggered run's
 	// entry node waited for a slot, before any node started.
 	paused := false
+	// held: a scheduled run got its slot on battery before any node started and
+	// was held back to save power.
+	held := false
 	taskGone := s.taskGoneFor(ctx)
 	parallel := d.MaxParallel
 	if d.Writes() { // one shared writable folder: one change at a time
@@ -165,6 +168,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 						n.Error = "task deleted before this node started"
 					} else if paused {
 						n.Error = "task paused before this node started"
+					} else if held {
+						n.Error = "held back to save battery before this node started"
 					}
 					n.FinishedAt = now()
 					s.report(s.putNode(rid, *n))
@@ -220,6 +225,13 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			paused = true
 			stopped = true
 			cancel(ErrTaskPaused)
+		} else if result.Status == "failed" && failure == nil && res.powerHeld {
+			// an entry node held back at its slot to save battery before any node
+			// started: cancel sibling / downstream nodes and end the run canceled
+			result.Status = "canceled"
+			held = true
+			stopped = true
+			cancel(ErrPowerSaving)
 		}
 		*states[result.NodeID] = result
 		if err := s.putNode(rid, result); err != nil && failure == nil {
@@ -245,6 +257,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "canceled", ErrTaskDeleted.Error()
 	case paused:
 		status, message = "canceled", ErrTaskPaused.Error()
+	case held:
+		status, message = "canceled", ErrPowerSaving.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
@@ -273,6 +287,7 @@ func (s *Service) taskGoneFor(ctx context.Context) func() bool {
 type nodeResult struct {
 	run        NodeRun
 	taskPaused bool
+	powerHeld  bool
 }
 
 func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- nodeResult) {
@@ -291,7 +306,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if s.ProviderBaseURL != nil {
 			baseURL = s.ProviderBaseURL(provider)
 		}
-		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) {
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) {
 			break
 		}
 		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
@@ -327,7 +342,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		state.Status = "succeeded"
 		state.Output = output
 	}
-	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused)}
+	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving)}
 }
 
 // nodeAttempt scopes child callbacks to one attempt. Late callbacks cannot

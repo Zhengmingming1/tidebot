@@ -289,6 +289,10 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 		if errors.Is(err, errTaskInactive) && !errors.Is(err, errTaskDeleted) {
 			return "", workflow.ErrTaskPaused
 		}
+		if errors.Is(err, errPowerSaving) {
+			// held back at its slot to save battery before any node started
+			return "", workflow.ErrPowerSaving
+		}
 		if res.ErrorMessage != "" && !strings.Contains(err.Error(), res.ErrorMessage) {
 			// claude exits 1 after an API error: the provider's words (masked, as on
 			// the run page) say why, for the node's and the task's retry decision
@@ -385,6 +389,9 @@ func workflowRunError(status, msg string) error {
 	case "canceled":
 		if strings.Contains(msg, workflow.ErrTaskPaused.Error()) {
 			return &outsideStopError{err: err, cause: errTaskInactive}
+		}
+		if strings.Contains(msg, workflow.ErrPowerSaving.Error()) {
+			return &outsideStopError{err: err, cause: errPowerSaving}
 		}
 		if strings.Contains(msg, workflow.ErrTaskDeleted.Error()) {
 			return &outsideStopError{err: err, cause: errTaskDeleted}
