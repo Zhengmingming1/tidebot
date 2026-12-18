@@ -28,6 +28,10 @@ var (
 	// before any node started and was held back to save power (caught up once
 	// power is back), so the workflow did not start.
 	ErrPowerSaving = errors.New("workflow stopped: power saving")
+	// ErrDiskFull: free disk space fell below the configured minimum when a node
+	// was about to start, so the workflow stopped rather than failing or tripping
+	// the task's breaker.
+	ErrDiskFull = errors.New("workflow stopped: disk full")
 )
 
 type Definition struct {

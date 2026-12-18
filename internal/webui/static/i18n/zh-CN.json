@@ -2698,6 +2698,8 @@
   "wfe.wf_task_paused": "排队期间任务已暂停，工作流未开始。",
   "wfe.wf_not_started_power": "为省电暂缓，这个步骤没有开始。",
   "wfe.wf_task_power": "轮到时正在用电池，工作流已为省电暂缓，接电后补跑一次。",
+  "wfe.wf_not_started_disk": "磁盘剩余空间不足，这个步骤没有开始。",
+  "wfe.wf_task_disk": "磁盘剩余空间低于保留下限，工作流已停止，清理空间后下次照常运行。",
   "wfe.wf_canceled": "执行中被停止。",
   "wfe.wf_deadline": "工作流超时。",
   "wfe.wf_panic": "执行器内部出错。",

@@ -191,3 +191,31 @@ func TestPowerHeldBeforeStartCancelsRun(t *testing.T) {
 		t.Fatalf("node b: %+v", r.Nodes[1])
 	}
 }
+
+func TestDiskFullCancelsRunWithoutRetry(t *testing.T) {
+	var calls atomic.Int32
+	s := service(t, func(ctx context.Context, n Node, _, _ string, _ func(string)) (string, error) {
+		calls.Add(1)
+		return "", ErrDiskFull
+	})
+	retrying := skill("a")
+	retrying.RetryMax, retrying.RetryBackoffMS = 3, 1
+	w, err := s.Save(context.Background(), "", 0, Definition{
+		Name:  "DiskFullEntry",
+		Nodes: []Node{retrying, skill("b", Dependency{NodeID: "a"})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, err := s.StartWith(context.Background(), StartOptions{WorkflowID: w.ID, Input: "in", TaskID: "task_d", Trigger: "cron"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := finished(t, s, rid)
+	if r.Status != "canceled" || r.Error != ErrDiskFull.Error() || calls.Load() != 1 {
+		t.Fatalf("run: %s %q after %d calls", r.Status, r.Error, calls.Load())
+	}
+	if r.Nodes[1].Status != "canceled" || r.Nodes[1].Error != "disk full before this node started" {
+		t.Fatalf("node b: %+v", r.Nodes[1])
+	}
+}

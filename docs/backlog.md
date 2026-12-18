@@ -11733,3 +11733,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+## 2026-12-19 04:03 Pacific/Honolulu (HST)：磁盘剩余空间低于下限时，工作流任务不再误判失败、发失败通知并触发熔断暂停（BUG，规则不一致 / 可靠性）
+
+- **问题**：单技能任务在磁盘剩余空间低于 `disk.min_free_mb`（默认 500 MB）时，`diskStartCheck` 返回 `errDiskFull`，运行记为 `skipped`，不重试、不发 `run_failed` 通知、不计熔断，清理空间后下次照常运行。但工作流任务的节点命中 `errDiskFull` 时，`executeWorkflowNode` 未转成工作流哨兵错误，引擎把节点与整次工作流判为 `failed`（`node a: skipped: disk full: …`），`notifyTaskWorkflow` 发出 `run_failed`，`workflowRunError` 未解包为 `errDiskFull`，`runWithPolicy` 记入连续失败——定时触发 3 次即触发熔断暂停任务，即使之后清理出磁盘空间，任务也仍处于暂停状态不会恢复；执行页也直接暴露英文原始错误。
+- **改法**（不加任何限制；磁盘检查关闭或无法测量磁盘时照旧放行）：
+  - `internal/workflow/types.go` 新增 `ErrDiskFull`（`workflow stopped: disk full`）；`internal/workflow/engine.go` 收到 `ErrDiskFull` 时不重试节点、立即取消同级与下游待执行节点（`disk full before this node started`），整次工作流以 `canceled` 结束（若第一步已完成、第二步才遇到磁盘满，保留第一步结果并跳过第二步）。
+  - `internal/app/workflow_run.go` 在 `executeWorkflowNode` 中将 `errDiskFull` 转为 `workflow.ErrDiskFull`，并在 `workflowRunError` 中将其解包为 `errDiskFull`；`notifyTaskWorkflow` 见 `canceled` 不发 `run_failed`（仍由 `diskStartCheck` 触发已节流的 `disk_low` 提醒），`runWithPolicy` 命中 `errDiskFull` 做到 0 重试、0 熔断，清理空间后下次照常成功。
+  - `internal/webui/errinfo.go` 与中英文 i18n 补 `wf_task_disk` / `wf_not_started_disk` 两条本地化说明（无界面布局改动）。
+- **前后对比**（两步工作流定时任务，磁盘剩余 300 MB < 500 MB 默认下限，连续触发 4 次；另测第一步成功后磁盘降至 300 MB）：
+
+| 场景 | 改前（HEAD `564e83e`） | 改后 |
+|---|---|---|
+| 磁盘不足时连续 4 次定时触发 | 前 3 次 `failed`，发 3 条 `run_failed` + 1 条 `breaker_tripped`，第 3 次后任务被熔断暂停，第 4 次与清理空间后均不再跑 | 4 次均为 `canceled`「workflow stopped: disk full」，节点 `skipped`，1 条 `disk_low`、0 `run_failed`、0 熔断、任务保持 `active`，清理空间后立即成功 |
+| 第一步成功后磁盘降至 300 MB | 第一步 `succeeded`、第二步 `failed`，工作流 `failed`，发 `run_failed`，`ConsecutiveFailures = 1` | 第一步 `succeeded`、第二步 `canceled`（子运行 `skipped`），工作流 `canceled`，0 `run_failed`、0 熔断 |
+
+- **测试**：`internal/app/workflow_diskfloor_test.go` 新增 `TestDiskFloorSkipsWorkflowTask`、`TestDiskFloorStopsWorkflowMidRun`（两者在 HEAD 上均失败复现）；`internal/workflow/task_gone_test.go` 新增 `TestDiskFullCancelsRunWithoutRetry`；`internal/webui/errinfo_test.go` 补两条新码。`go build ./...`、`go test -count=1 ./...`、`go test -race -count=1`（workflow / webui errinfo / app disk+workflow）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全通过。
+- **界面**：只新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：`runWithPolicy` 豁免的 6 类非任务自身故障（`ErrShuttingDown` / `ErrStoppedByUser` / `errTaskInactive` / `errPowerSaving` / `errDiskFull` / `errBudgetHeld`）里，工作流必须逐一通过哨兵穿透 `executeWorkflowNode → engine → workflowRunError`，漏掉任何一条都会退化成 `failed` 并触发熔断暂停。
+
+**后续想法**：
+- 同一套穿透链中，`errBudgetHeld`（日预算被正在跑的其它任务暂占，单技能任务不计熔断、不发 `run_failed`）在工作流任务上也尚未透传，可按同样模式补齐。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
