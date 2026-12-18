@@ -557,6 +557,20 @@ type taskDeletedError struct{}
 func (taskDeletedError) Error() string        { return "task deleted" }
 func (taskDeletedError) Is(target error) bool { return target == errTaskInactive }
 
+// externalTrigger: a run started by an outside event (webhook, file change, a
+// plugin trigger or a plugin's RunsStart). fireTask refuses these while the task
+// is paused, so one that was accepted while the task was active and then queued
+// behind busy slots must not start either if the task is paused when its turn
+// comes. Runs the owner starts (Run now, buttons, dry runs) stay allowed on a
+// paused task.
+func externalTrigger(trigger string) bool {
+	switch trigger {
+	case "webhook", "file_change", "email", "im", "rss", "web_monitor", "poll", "plugin":
+		return true
+	}
+	return false
+}
+
 // taskStillRunnable reports whether a queued run may still start (see
 // taskStartRefusal).
 func (a *App) taskStillRunnable(ctx context.Context, taskID, trigger string) bool {
@@ -564,7 +578,8 @@ func (a *App) taskStillRunnable(ctx context.Context, taskID, trigger string) boo
 }
 
 // taskStartRefusal says why a run of a task that waited for a slot must not start
-// now, or nil. A deleted task starts nothing: before, only scheduled runs (cron,
+// now, or nil. External triggers (externalTrigger) of a paused task are refused
+// too, as fireTask refuses them when they arrive. A deleted task starts nothing: before, only scheduled runs (cron,
 // retry) were checked, so a Run now, button, webhook / file / plugin trigger, dry
 // run or optimizer variant that queued behind busy slots still ran — and spent —
 // for a task the owner had deleted meanwhile. Scheduled runs (cron, retry) of a
@@ -587,7 +602,7 @@ func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) erro
 		return errTaskDeleted
 	case trigger == "workflow":
 		return nil
-	case t.Status != "active" && (trigger == "cron" || trigger == "retry"):
+	case t.Status != "active" && (trigger == "cron" || trigger == "retry" || externalTrigger(trigger)):
 		return errTaskInactive
 	}
 	return nil

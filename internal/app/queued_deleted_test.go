@@ -107,8 +107,12 @@ func TestTaskStartRefusal(t *testing.T) {
 		{active.ID, "manual", nil},
 		{paused.ID, "cron", errTaskInactive},
 		{paused.ID, "retry", errTaskInactive},
-		{paused.ID, "manual", nil}, // Run now works on a paused task
-		{paused.ID, "webhook", nil},
+		{paused.ID, "manual", nil},              // Run now works on a paused task
+		{paused.ID, "webhook", errTaskInactive}, // external triggers are refused on a paused task when they arrive
+		{paused.ID, "file_change", errTaskInactive},
+		{paused.ID, "plugin", errTaskInactive},
+		{paused.ID, "button", nil}, // pressed by the owner, like Run now
+		{active.ID, "webhook", nil},
 		{paused.ID, "dry_run", nil},
 		{gone.ID, "cron", errTaskDeleted},
 		{gone.ID, "manual", errTaskDeleted},

@@ -11617,3 +11617,31 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 工作流在节点排队期间电量变低时不会再检查（检查在工作流开始时做一次），与技能任务拿到名额时检查略有差别。
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-17 17:56 Pacific/Honolulu (HST)：排队期间暂停任务，排在后面的 Webhook / 文件变化 / 插件触发到点不再照跑（BUG，规则不一致 / 资源浪费）
+
+接前几轮遗留的后续想法「外部触发在触发时拒绝暂停中的任务，但排队期间被暂停的仍会运行，规则可再对齐」。
+
+- **问题**：外部事件触发（`fireTask`：Webhook、文件变化、插件触发 email / im / rss / web_monitor / poll、插件 `RunsStart`）在触发时会拒绝暂停中的任务（「task is not active」）。但名额满时这类运行会排队；触发时任务还是启用的，排队期间用户暂停了任务，轮到它时 `taskStartRefusal` 对暂停只拦 cron / retry，于是照样完整运行一次并花钱——同一个已暂停的任务，事件早到一步就被拒，晚到一步（排了队）反而运行。
+- **改法**（不加任何限制；只对齐已有规则）：`app.go` 新增 `externalTrigger(trigger)`（webhook、file_change、email、im、rss、web_monitor、poll、plugin），`taskStartRefusal` 在任务不是 active 时，对 cron / retry 之外的这些触发也返回 `errTaskInactive`（`skipped: task paused`：不重试、不计熔断、不发通知）。检查仍在拿到名额时做：暂停后又恢复的任务照常运行；「立即运行」、按钮、试运行在暂停任务上照旧允许；已删除的任务规则不变。
+- **界面文案**：`rd.err_skip_paused` 原来写「这次定时运行已跳过」/「this scheduled run was skipped」，现在外部触发也会用到，改为「这次运行已跳过」/「this run was skipped」（zh-CN / en）。无布局改动。
+- **前后对比**（1 个名额，任务的定时运行与一次 Webhook 触发排在一次长运行后面，期间暂停任务，之后再「立即运行」）：
+
+| 项 | 改前（HEAD `bc25765`） | 改后 |
+|---|---|---|
+| 排队中的 Webhook 触发 | succeeded，完整运行并花费 | skipped「skipped: task paused」，未开始 |
+| 排队中的定时运行 | skipped | 不变 |
+| 暂停任务上的「立即运行」 | succeeded | 不变：succeeded |
+| 暂停后、轮到前恢复的文件变化触发 | succeeded | 不变：succeeded |
+
+- **测试**：`internal/app/queued_paused_trigger_test.go` `TestQueuedExternalTriggerOfPausedTaskSkipped`（上表前三行、熔断 0；在 HEAD 上失败：Webhook 运行 succeeded）、`TestQueuedExternalTriggerRunsWhenResumed`（恢复后照跑）；`TestTaskStartRefusal` 改为暂停 × webhook / file_change / plugin 拒绝、按钮与启用任务的 webhook 放行。`go build ./...`、`go test ./...`、`go test -race ./internal/app`（排队 / 暂停 / 删除 / 触发相关）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过。
+- **界面**：只有一条已有文案的措辞调整，没有截图。
+- **灵感**：无。
+
+**心得**：同一个规则在「入口」和「轮到时」两处判断时，入口拒绝的来源要逐个列出来对一遍；上一轮按「删除」统一了所有来源，却把「暂停」留给了按触发类型区分的旧分支，外部触发正好落在缝里。
+
+**后续想法**：
+- 工作流任务由外部触发启动时不经过运行器的 `BeforeStart`，排队等名额的是它的节点运行（trigger=workflow）；暂停期间的外部触发工作流是否同样照跑，待查。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况：撤出后恢复应重新排队或只在轮到时判断）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
