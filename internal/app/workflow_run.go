@@ -296,6 +296,9 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 	if a.Workflows == nil {
 		return errors.New("workflows unavailable")
 	}
+	if err := a.powerWorkflowHold(ctx, task.ID, trigger); err != nil {
+		return err
+	}
 	rid, err := a.Workflows.StartWith(ctx, workflow.StartOptions{WorkflowID: spec.WorkflowID, Version: spec.WorkflowVersion,
 		Input: externalPrompt(ctx, spec.Prompt), Provider: provider, TaskID: task.ID, Bucket: bucket, Effort: spec.Effort})
 	if err != nil {

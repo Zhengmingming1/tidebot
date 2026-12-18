@@ -143,9 +143,40 @@ func (a *App) powerStartCheck(ctx context.Context, taskID, trigger string) error
 	if why == "" {
 		return nil
 	}
-	a.Log.Info("run held back to save battery", "task_id", taskID, "why", why, "percent", st.Percent)
+	return a.holdRunForPower(ctx, taskID, why, st.Percent)
+}
+
+// holdRunForPower remembers the task for the catch-up once power is back and
+// returns the errPowerSaving reason its scheduled run ends with.
+func (a *App) holdRunForPower(ctx context.Context, taskID, why string, percent int) error {
+	a.Log.Info("run held back to save battery", "task_id", taskID, "why", why, "percent", percent)
 	a.deferForPower(ctx, taskID, time.Now())
-	return fmt.Errorf("%w: %s %d", errPowerSaving, why, st.Percent)
+	return fmt.Errorf("%w: %s %d", errPowerSaving, why, percent)
+}
+
+// powerWorkflowHold holds back a scheduled run (cron, retry) of a workflow task
+// to save battery, as powerStartCheck does for a skill task's run when it gets
+// its slot. A workflow task's run is a workflow run whose node runs are
+// triggered "workflow", so the runner's check never saw it: on battery the
+// scheduled workflow ran (and spent) in full and nothing was caught up later.
+// nil when the run may start.
+func (a *App) powerWorkflowHold(ctx context.Context, taskID, trigger string) error {
+	if taskID == "" || (trigger != "cron" && trigger != "retry") {
+		return nil
+	}
+	mode := a.PowerMode(ctx)
+	if mode == PowerModeOff {
+		return nil
+	}
+	pr := a.taskPriority(ctx, taskID)
+	if pr == "urgent" {
+		return nil
+	}
+	st := a.powerState(false)
+	if why := powerHold(mode, pr, st); why != "" {
+		return a.holdRunForPower(ctx, taskID, why, st.Percent)
+	}
+	return nil
 }
 
 // deferForPower remembers the task (in memory and in settings) and starts the
