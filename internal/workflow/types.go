@@ -21,6 +21,9 @@ var (
 	// ErrTaskDeleted: the task that started the run was deleted while it ran, so
 	// no further node started (TaskGone).
 	ErrTaskDeleted = errors.New("workflow stopped: task deleted")
+	// ErrTaskPaused: the task that started a scheduled or externally triggered run
+	// was paused while its entry node waited for a slot, so the workflow did not start.
+	ErrTaskPaused = errors.New("workflow stopped: task paused")
 )
 
 type Definition struct {
@@ -122,11 +125,12 @@ type NodeRun struct {
 
 // RunInfo describes the workflow run an executor call belongs to (RunFrom).
 type RunInfo struct {
-	RunID  string
-	TaskID string // the task that started the run ("" = started by hand)
-	Bucket string // the task's cost bucket ("" = production)
-	Effort string // the task's --effort ("" = not passed)
-	Def    Definition
+	RunID   string
+	TaskID  string // the task that started the run ("" = started by hand)
+	Trigger string // what started the task's run (cron, retry, webhook, manual…; "" = started by hand)
+	Bucket  string // the task's cost bucket ("" = production)
+	Effort  string // the task's --effort ("" = not passed)
+	Def     Definition
 }
 
 type runInfoKey struct{}
@@ -144,6 +148,7 @@ type StartOptions struct {
 	Input      string
 	Provider   string
 	TaskID     string
+	Trigger    string
 	Bucket     string
 	Effort     string
 }

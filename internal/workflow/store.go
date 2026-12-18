@@ -262,7 +262,7 @@ func (s *Service) StartWith(ctx context.Context, o StartOptions) (string, error)
 		release()
 		return "", err
 	}
-	runCtx, cancel := context.WithCancelCause(context.WithValue(context.Background(), runInfoKey{}, RunInfo{RunID: rid, TaskID: taskID, Bucket: o.Bucket, Effort: o.Effort, Def: d}))
+	runCtx, cancel := context.WithCancelCause(context.WithValue(context.Background(), runInfoKey{}, RunInfo{RunID: rid, TaskID: taskID, Trigger: o.Trigger, Bucket: o.Bucket, Effort: o.Effort, Def: d}))
 	s.active[rid] = cancel
 	finished := make(chan struct{})
 	s.done[rid] = finished

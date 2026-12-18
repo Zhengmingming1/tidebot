@@ -209,6 +209,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"skipped: task deleted", "run_skip_deleted"},
 		{workflow.ErrTaskDeleted.Error(), "wf_task_deleted"},
 		{"task deleted before this node started", "wf_not_started_deleted"},
+		{workflow.ErrTaskPaused.Error(), "wf_task_paused"},
+		{"task paused before this node started", "wf_not_started_paused"},
 	} {
 		info := explainError(c.msg)
 		if info == nil || info.Code != c.code {

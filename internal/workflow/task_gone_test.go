@@ -83,3 +83,81 @@ func TestTaskGoneStopsFurtherNodes(t *testing.T) {
 		t.Fatalf("hand run: %s %q, asked %d", r.Status, r.Error, asked.Load())
 	}
 }
+
+// A scheduled or externally triggered workflow task paused while its entry node
+// waited for a slot ends canceled with ErrTaskPaused (not failed): no node retry,
+// sibling entry nodes are canceled immediately, and downstream pending nodes are
+// marked "task paused before this node started".
+func TestTaskPausedBeforeStartCancelsRun(t *testing.T) {
+	var calls atomic.Int32
+	s := service(t, func(ctx context.Context, n Node, _, _ string, _ func(string)) (string, error) {
+		calls.Add(1)
+		return "", ErrTaskPaused
+	})
+	retrying := skill("a")
+	retrying.RetryMax, retrying.RetryBackoffMS = 3, 1
+	w, err := s.Save(context.Background(), "", 0, Definition{
+		Name:  "PausedEntry",
+		Nodes: []Node{retrying, skill("b", Dependency{NodeID: "a"})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, err := s.StartWith(context.Background(), StartOptions{
+		WorkflowID: w.ID, Input: "in", TaskID: "task_p", Trigger: "webhook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := finished(t, s, rid)
+	if r.Status != "canceled" || r.Error != ErrTaskPaused.Error() || calls.Load() != 1 {
+		t.Fatalf("run: %s %q after %d calls", r.Status, r.Error, calls.Load())
+	}
+	if r.Nodes[0].Status != "canceled" || r.Nodes[0].Error != ErrTaskPaused.Error() {
+		t.Fatalf("node a: %+v", r.Nodes[0])
+	}
+	if r.Nodes[1].Status != "canceled" || r.Nodes[1].Error != "task paused before this node started" {
+		t.Fatalf("node b: %+v", r.Nodes[1])
+	}
+
+	// Parallel entry nodes: once one is refused with ErrTaskPaused, its sibling's
+	// context is canceled right away and the run ends canceled with ErrTaskPaused.
+	bStarted := make(chan struct{})
+	siblingCanceled := make(chan struct{})
+	s2 := service(t, func(ctx context.Context, n Node, _, _ string, _ func(string)) (string, error) {
+		if n.ID == "a" {
+			<-bStarted
+			return "", ErrTaskPaused
+		}
+		close(bStarted)
+		<-ctx.Done()
+		close(siblingCanceled)
+		return "", ctx.Err()
+	})
+	w2, err := s2.Save(context.Background(), "", 0, Definition{
+		Name:        "PausedParallel",
+		MaxParallel: 2,
+		Nodes:       []Node{skill("a"), skill("b"), skill("c", Dependency{NodeID: "a"}, Dependency{NodeID: "b"})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid2, err := s2.StartWith(context.Background(), StartOptions{
+		WorkflowID: w2.ID, Input: "in", TaskID: "task_p2", Trigger: "cron",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := finished(t, s2, rid2)
+	<-siblingCanceled
+	if r2.Status != "canceled" || r2.Error != ErrTaskPaused.Error() {
+		t.Fatalf("parallel run: %s %q", r2.Status, r2.Error)
+	}
+	got := map[string]NodeRun{}
+	for _, n := range r2.Nodes {
+		got[n.NodeID] = n
+	}
+	if got["c"].Status != "canceled" || got["c"].Error != "task paused before this node started" {
+		t.Fatalf("node c: %+v", got["c"])
+	}
+}

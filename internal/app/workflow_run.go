@@ -93,6 +93,19 @@ type wfRun struct {
 	mu       sync.Mutex
 	scratch  string
 	children []string
+	started  bool // at least one skill node got a slot and started running
+}
+
+func (w *wfRun) isStarted() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.started
+}
+
+func (w *wfRun) markStarted() {
+	w.mu.Lock()
+	w.started = true
+	w.mu.Unlock()
 }
 
 var wfRuns sync.Map // workflow run id → *wfRun
@@ -273,6 +286,9 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 		return "", fmt.Errorf("cannot record skill versions: %w", recordErr)
 	}
 	if err != nil {
+		if errors.Is(err, errTaskInactive) && !errors.Is(err, errTaskDeleted) {
+			return "", workflow.ErrTaskPaused
+		}
 		if res.ErrorMessage != "" && !strings.Contains(err.Error(), res.ErrorMessage) {
 			// claude exits 1 after an API error: the provider's words (masked, as on
 			// the run page) say why, for the node's and the task's retry decision
@@ -292,15 +308,33 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 // Node runs send no task notices (RunPromptEx), so the workflow run's outcome is
 // notified here, as a single-skill task's run is: run_failed (held for the retry
 // decision of a scheduled attempt), or run_finished; none for a stop or quit.
+// workflowNodePauseRefusal refuses a workflow task's queued entry node when the
+// task was paused before any node of this workflow run started. Only scheduled
+// and external triggers are refused (matching single-skill tasks); runs started
+// by hand (manual, button, dry_run) stay allowed on a paused task, and an
+// already-started workflow finishes even if the task is paused mid-run.
+func (a *App) workflowNodePauseRefusal(ctx context.Context, ri workflow.RunInfo) error {
+	if ri.TaskID == "" || !pauseRefusesTrigger(ri.Trigger) {
+		return nil
+	}
+	if wfRunOf(ri.RunID).isStarted() {
+		return nil
+	}
+	return a.taskStartRefusal(ctx, ri.TaskID, ri.Trigger)
+}
+
 func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Spec, provider, bucket, trigger string, onStart func(string)) error {
 	if a.Workflows == nil {
 		return errors.New("workflows unavailable")
+	}
+	if why := a.taskStartRefusal(ctx, task.ID, trigger); why != nil {
+		return why
 	}
 	if err := a.powerWorkflowHold(ctx, task.ID, trigger); err != nil {
 		return err
 	}
 	rid, err := a.Workflows.StartWith(ctx, workflow.StartOptions{WorkflowID: spec.WorkflowID, Version: spec.WorkflowVersion,
-		Input: externalPrompt(ctx, spec.Prompt), Provider: provider, TaskID: task.ID, Bucket: bucket, Effort: spec.Effort})
+		Input: externalPrompt(ctx, spec.Prompt), Provider: provider, TaskID: task.ID, Trigger: trigger, Bucket: bucket, Effort: spec.Effort})
 	if err != nil {
 		return fmt.Errorf("workflow: %w", err)
 	}
@@ -349,6 +383,12 @@ func workflowRunError(status, msg string) error {
 	err := fmt.Errorf("workflow run %s: %s", status, msg)
 	switch status {
 	case "canceled":
+		if strings.Contains(msg, workflow.ErrTaskPaused.Error()) {
+			return &outsideStopError{err: err, cause: errTaskInactive}
+		}
+		if strings.Contains(msg, workflow.ErrTaskDeleted.Error()) {
+			return &outsideStopError{err: err, cause: errTaskDeleted}
+		}
 		return &outsideStopError{err: err, cause: runner.ErrStoppedByUser}
 	case "interrupted":
 		return &outsideStopError{err: err, cause: runner.ErrShuttingDown}

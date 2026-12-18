@@ -437,6 +437,19 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 			return a.saveCostSnapshot(o, bucket, accountingAt)
 		}
 	}
+	wfInfo, isWF := workflow.RunFrom(ctx)
+	if isWF && wfInfo.RunID != "" {
+		prevAt := opts.AtStart
+		opts.AtStart = func(sctx context.Context, o *runner.Options) error {
+			if prevAt != nil {
+				if err := prevAt(sctx, o); err != nil {
+					return err
+				}
+			}
+			wfRunOf(wfInfo.RunID).markStarted()
+			return nil
+		}
+	}
 	// A run that waited for a slot is checked again before it starts: runs ahead
 	// of it may have used up the day's budget, or the task was paused meanwhile.
 	taskID, trigger := opts.TaskID, opts.TriggerKind
@@ -456,6 +469,11 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		}
 		if why := a.taskStartRefusal(sctx, o.TaskID, o.TriggerKind); why != nil {
 			return why
+		}
+		if isWF && wfInfo.RunID != "" {
+			if why := a.workflowNodePauseRefusal(sctx, wfInfo); why != nil {
+				return why
+			}
 		}
 		rm, ncc, err := a.admitRunRetry(sctx, "admit before start", o.RunID, o.TaskID, bucket, prof, callerCap)
 		if err != nil {
@@ -571,6 +589,13 @@ func externalTrigger(trigger string) bool {
 	return false
 }
 
+// pauseRefusesTrigger reports whether pausing a task prevents a run with this
+// trigger from starting (scheduled runs and outside events; runs the owner
+// starts by hand stay allowed).
+func pauseRefusesTrigger(trigger string) bool {
+	return trigger == "cron" || trigger == "retry" || externalTrigger(trigger)
+}
+
 // taskStillRunnable reports whether a queued run may still start (see
 // taskStartRefusal).
 func (a *App) taskStillRunnable(ctx context.Context, taskID, trigger string) bool {
@@ -602,7 +627,7 @@ func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) erro
 		return errTaskDeleted
 	case trigger == "workflow":
 		return nil
-	case t.Status != "active" && (trigger == "cron" || trigger == "retry" || externalTrigger(trigger)):
+	case t.Status != "active" && pauseRefusesTrigger(trigger):
 		return errTaskInactive
 	}
 	return nil

@@ -50,7 +50,7 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	for _, n := range d.Nodes {
 		states[n.ID] = &NodeRun{NodeID: n.ID, Status: "pending"}
 	}
-	results := make(chan NodeRun, len(d.Nodes))
+	results := make(chan nodeResult, len(d.Nodes))
 	active := 0
 	var failure error
 	stopped := false
@@ -59,6 +59,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	// it; now no further node starts (like a queued run of a deleted task, which
 	// is skipped at its slot) and the nodes already going finish.
 	deleted := false
+	// paused: the task was paused while a scheduled or externally triggered run's
+	// entry node waited for a slot, before any node started.
+	paused := false
 	taskGone := s.taskGoneFor(ctx)
 	parallel := d.MaxParallel
 	if d.Writes() { // one shared writable folder: one change at a time
@@ -160,6 +163,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 					n.Error = "workflow stopped before this node started"
 					if deleted {
 						n.Error = "task deleted before this node started"
+					} else if paused {
+						n.Error = "task paused before this node started"
 					}
 					n.FinishedAt = now()
 					s.report(s.putNode(rid, *n))
@@ -189,16 +194,17 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		}
 		// Once canceled, drain results without selecting the permanently-ready Done
 		// channel. Child runs must finish recording their own costs before the parent ends.
-		var result NodeRun
+		var res nodeResult
 		if stopped {
-			result = <-results
+			res = <-results
 		} else {
 			select {
-			case result = <-results:
+			case res = <-results:
 			case <-ctx.Done():
 				continue
 			}
 		}
+		result := res.run
 		active--
 		if result.Status == "failed" && failure == nil && taskGone() {
 			// a node turned away at its slot because the task was deleted (or one
@@ -206,6 +212,14 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			result.Status = "canceled"
 			deleted = true
 			stopped = true
+		} else if result.Status == "failed" && failure == nil && res.taskPaused {
+			// an entry node turned away at its slot because the task was paused
+			// before any node started: cancel sibling / downstream nodes and end
+			// the run canceled, not failed
+			result.Status = "canceled"
+			paused = true
+			stopped = true
+			cancel(ErrTaskPaused)
 		}
 		*states[result.NodeID] = result
 		if err := s.putNode(rid, result); err != nil && failure == nil {
@@ -229,6 +243,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "failed", failure.Error()
 	case deleted:
 		status, message = "canceled", ErrTaskDeleted.Error()
+	case paused:
+		status, message = "canceled", ErrTaskPaused.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
@@ -254,7 +270,12 @@ func (s *Service) taskGoneFor(ctx context.Context) func() bool {
 	}
 }
 
-func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- NodeRun) {
+type nodeResult struct {
+	run        NodeRun
+	taskPaused bool
+}
+
+func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- nodeResult) {
 	var output string
 	var err error
 	for attempt := 0; ; attempt++ {
@@ -270,7 +291,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if s.ProviderBaseURL != nil {
 			baseURL = s.ProviderBaseURL(provider)
 		}
-		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) {
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) {
 			break
 		}
 		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
@@ -306,7 +327,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		state.Status = "succeeded"
 		state.Output = output
 	}
-	out <- state
+	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused)}
 }
 
 // nodeAttempt scopes child callbacks to one attempt. Late callbacks cannot

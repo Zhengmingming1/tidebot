@@ -2694,6 +2694,8 @@
   "wfe.wf_not_started": "The workflow stopped before this step started.",
   "wfe.wf_not_started_deleted": "The task was deleted before this step started.",
   "wfe.wf_task_deleted": "The task was deleted while this ran, so no further step started.",
+  "wfe.wf_not_started_paused": "The task was paused before this step started.",
+  "wfe.wf_task_paused": "The task was paused while waiting to start, so the workflow did not run.",
   "wfe.wf_canceled": "Stopped while running.",
   "wfe.wf_deadline": "The workflow timed out.",
   "wfe.wf_panic": "The executor crashed.",

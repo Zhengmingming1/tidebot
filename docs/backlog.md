@@ -11645,3 +11645,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况：撤出后恢复应重新排队或只在轮到时判断）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+## 2026-12-17 22:05 Pacific/Honolulu (HST)：排队期间暂停工作流任务，尚未开始的定时 / Webhook / 文件变化 / 插件工作流运行不再照跑（BUG，规则不一致 / 资源浪费）
+
+接上一轮遗留的后续想法「工作流任务由外部触发启动时不经过运行器的 BeforeStart，排队等名额的是它的节点运行（trigger=workflow）；暂停期间的外部触发工作流是否同样照跑，待查」。
+
+- **问题**：工作流任务的定时（cron / retry）或外部触发（Webhook、文件变化、插件触发）在名额满时会先创建 `workflow_runs` 并把入口节点送入运行器排队，节点运行的触发类型是 `workflow`。`taskStartRefusal` 为不中断已在跑的工作流而对 `trigger == "workflow"` 直接放行，导致即使整个工作流还没开始跑任何一步、用户在排队期间暂停了任务，轮到入口节点时仍会完整启动整个工作流（所有步骤照跑并花费），与单技能任务「排队期间暂停则跳过」的规则不一致。
+- **改法**（不加任何限制；手动运行 / 按钮 / 试运行、已开始执行的工作流、以及暂停后轮到前恢复的工作流均照旧）：
+  - `workflow.StartOptions` / `workflow.RunInfo` 记录任务运行的原始触发来源 `Trigger`，并新增 `workflow.ErrTaskPaused`（`workflow stopped: task paused`）。
+  - `wfRun` 记录该工作流运行是否已有至少一个技能节点真正进入执行（在 `RunPromptEx` 的 `AtStart` 中标记，覆盖不排队直跑与排队后拿到名额两种路径）；`BeforeStart` 新增 `workflowNodePauseRefusal`：仅当该工作流尚未有任何节点开始且原始触发属于定时 / 外部触发（`pauseRefusesTrigger`）时复查任务状态，已暂停则返回 `errTaskInactive`（入口节点子运行记为 `skipped: task paused`）。
+  - `runTaskWorkflow` 启动前也复查一次 `taskStartRefusal`（挡住空槽位下触发与暂停竞态）；`executeWorkflowNode` 将非删除的 `errTaskInactive` 转为 `workflow.ErrTaskPaused`；`workflow/engine.go` 收到 `ErrTaskPaused` 时不再重试节点、立即取消同级入口节点与后续待执行节点（`task paused before this node started`），整次工作流以 `canceled` 结束；`workflowRunError` 将其解包为 `errTaskInactive`，做到 0 重试、0 熔断、0 通知。
+  - `errinfo.go` 与中英文 i18n 补 `wf_task_paused` / `wf_not_started_paused` 两条错误说明（无界面布局改动）。
+- **前后对比**（1 个名额，工作流任务的 1 次定时 + 1 次 Webhook 触发排在长运行后面，期间暂停任务；另测已开始执行后暂停、暂停后恢复与暂停任务上「立即运行」）：
+
+| 场景 | 改前（HEAD `715da90`） | 改后 |
+|---|---|---|
+| 排队中的定时 / Webhook 工作流触发 | 入口节点放行，后续步骤全部运行并花费 | 入口节点 `skipped: task paused`（未开始），后续步骤 `canceled`，工作流 `canceled`，0 重试 / 0 熔断 / 0 通知 |
+| 暂停任务上的「立即运行」工作流 | succeeded | 不变：succeeded |
+| 排队期间暂停后又在轮到前恢复 | succeeded | 不变：succeeded |
+| 第一步已在跑时暂停任务 | 后续步骤继续跑完，succeeded | 不变：后续步骤继续跑完，succeeded |
+
+- **测试**：`internal/workflow/task_gone_test.go` 新增 `TestTaskPausedBeforeStartCancelsRun`（入口节点不重试、并行同级入口节点立即取消、下游节点标记未开始）；`internal/app/workflow_task_paused_test.go` 新增 `TestPausedWorkflowTaskQueuedTriggerSkipped`、`TestPausedWorkflowTaskResumedWhileQueuedRuns`、`TestPausedWorkflowTaskMidRunFinishes`；`internal/webui/errinfo_test.go` 补两条新码。`go build ./...`、`go test ./...`、`go test -race`（workflow / app 相关）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全通过。
+- **界面**：只新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：把「已在跑的工作流不被暂停打断」做成无条件放行 `trigger == "workflow"`，会把「还没开始跑、只是入口节点在排队」也一并豁免。用 `AtStart`（而非只用 `BeforeStart`）标记工作流是否已真正开始，能同时正确处理直跑和排队两种路径。
+
+**后续想法**：
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
