@@ -11674,4 +11674,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+## 2026-12-18 02:10 Pacific/Honolulu (HST)：修复 main 上 race CI 25 分钟超时与 TestPromisedRunsHome 整点边界失败（CI 稳定性 / 性能）
 
+巡检 `main` 最近一次 CI（run `50255471540`）发现 `matrix / race` 同时出现两处失败：`internal/app` 跑满 25 分钟触发 `panic: test timed out after 25m0s`，以及 `internal/webui` 的 `TestPromisedRunsHome` 在 UTC `:30` 失败。
+
+- **问题 1（`TestPromisedRunsHome` 整点边界必挂）**：测试把免打扰结束时间设为 `now + 150m`，`QuietAt` 按半开区间 `[start, end)`（`at.Before(end)`）判定；每小时 `:30` 运行时 `end` 恰好落在整点 `:00`，该整点的 `0 * * * *` 时段不在免打扰内（是正常待跑时段），但测试断言 `!at.After(end)` 把 `at == end` 误判为「仍在免打扰窗口内」。
+- **问题 2（`matrix / race` 在 `internal/app` 25 分钟超时、`internal/webui` 近 10 分钟）**：CPU profile 显示 `go test -race` 自动开启 `-d=checkptr`，使纯 Go 的 `modernc.org/sqlite` 每次从零执行 59 个 SQL 迁移耗时约 1.5–1.8s；`internal/app` 有 476 处 `newTestApp`、`internal/webui` 有 215 处 `testServer`/`login`（外加每次 `SetPassword` + `POST /api/login` 各跑一遍 64 MiB argon2id，合计约 2.1s/测试），导致顺序测试时间逼近并突破 25 分钟上限。同时 `db.Migrate` 每次打开数据库都会循环查 59 次 `schema_migrations`，`EnsurePhase1Columns` / `EnsurePhase1bColumns` 也会重复发出 5 条必然报 duplicate column 的 `ALTER TABLE`。
+- **改法**：
+  - `internal/webui/promised_runs_test.go`：断言改为 `at.Before(end)`，并新增显式整点边界检查（`exactEnd := now.Truncate(time.Hour).Add(2 * time.Hour)`），确保无论几点跑都会验证 `at == end` 正常放出、严格早于 `end` 的时段折叠。
+  - `internal/db/db.go` 与 `internal/db/columns.go`：`Migrate` 改为单条 `SELECT version FROM schema_migrations` 一次读入 map（1 次查询替代 59 次）；`EnsurePhase1Columns` / `EnsurePhase1bColumns` 先通过 `PRAGMA table_info` 跳过已有列，不再在每次启动时重复执行 5 条失败的 `ALTER TABLE`。
+  - `internal/app/testutil_test.go` 与 `internal/webui/server_test.go` / `ux3_test.go`：通过 `sync.Once` 在测试进程启动时构建一次已完成迁移的 SQLite 模板字节切片（`PRAGMA wal_checkpoint(TRUNCATE)` + `journal_mode=DELETE` 后读入内存并立即清理临时目录），每个测试仍将模板写入各自 `t.TempDir()` 的独立数据库文件并照常走 `db.Open`；`webui` 的 `login(t)` 辅助函数改用已有的 `CreateLocalSession` 发会话，免去非认证测试重复跑 64 MiB argon2id（登录/密码/会话测试仍走 `/api/login` 真实验证）。
+- **前后实测对比（`-race -count=1`）**：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 5 个代表性 `internal/app` 测试（`-race`） | 12.05s（单测 ~1.7–4.3s） | 5.94s（含首次建模板 1.69s；后续单测 0.09–0.58s） |
+| 5 个代表性 `internal/webui` 测试（`-race`） | 11.94s（单测 ~2.1–2.2s） | 4.43s（含首次建模板 2.78s；后续单测 0.07–0.25s） |
+| 完整 `internal/app`（629 个测试，`-race`） | CI 25m0s 超时失败（>1500s） | **213.5s（3m33s）全部通过（>7× 提速）** |
+| 完整 `internal/webui`（`-race`） | CI 586.9s（9m47s）且边界失败 | **85.7s（1m26s）全部通过（6.8× 提速）** |
+
+- **测试**：`internal/db/db_test.go` 加强 `TestMigrateIdempotent`（校验迁移条数及 `runs` / `users` 扩展列齐全）；`internal/webui/promised_runs_test.go` 新增整点边界回归断言。完整运行 `go test -race -count=1 ./internal/db ./internal/webui`、`go test -race -count=1 ./internal/app`、`go test -count=1 ./...`、`go build ./...`、`go vet ./...`（含 `GOOS=windows` / `GOOS=darwin`）、`gofmt -l`、`scripts/build-webui.py --check`、`scripts/check-i18n.py`，全部通过。
+- **界面**：无改动，无需截图。
+- **灵感**：无。
+
+**心得**：`go test -race` 附带的 `-d=checkptr` 会把纯 Go SQLite（`modernc.org/sqlite`）的大量 DDL 指针运算放大一个数量级；把空库迁移模板缓存到内存字节切片、每次测试复制到独立临时目录，在不牺牲测试隔离性的前提下直接把整个 race CI 从超时边缘拉回 4 分钟内。
+
+**后续想法**：
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

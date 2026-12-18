@@ -77,10 +77,34 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var count1 int
+	if err := db1.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count1); err != nil || count1 == 0 {
+		t.Fatalf("migrations count1=%d err=%v", count1, err)
+	}
 	db1.Close()
 	db2, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db2.Close()
+	defer db2.Close()
+	var count2 int
+	if err := db2.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count2); err != nil || count2 != count1 {
+		t.Fatalf("migrations count2=%d want=%d err=%v", count2, count1, err)
+	}
+	runCols, err := tableColumns(db2, "runs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, col := range []string{"task_version_id", "has_next_run_items", "cost_bucket", "paused_by_budget"} {
+		if !runCols[col] {
+			t.Fatalf("runs missing column %s", col)
+		}
+	}
+	userCols, err := tableColumns(db2, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !userCols["totp_last_step"] {
+		t.Fatalf("users missing column totp_last_step")
+	}
 }

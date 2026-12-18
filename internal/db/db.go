@@ -94,13 +94,28 @@ func Migrate(db *sql.DB) error {
 	}
 	sort.Strings(names)
 
-	for i, name := range names {
-		version := i + 1
-		var exists int
-		if err := db.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, version).Scan(&exists); err != nil {
+	applied := make(map[int]bool, len(names))
+	rows, err := db.Query(`SELECT version FROM schema_migrations`)
+	if err != nil {
+		return fmt.Errorf("read schema_migrations: %w", err)
+	}
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			_ = rows.Close()
 			return err
 		}
-		if exists > 0 {
+		applied[v] = true
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	for i, name := range names {
+		version := i + 1
+		if applied[version] {
 			continue
 		}
 		body, err := migrationFS.ReadFile("migrations/" + name)

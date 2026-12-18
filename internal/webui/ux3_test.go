@@ -23,22 +23,13 @@ type client struct {
 
 func login(t *testing.T) *client {
 	t.Helper()
-	s, _ := testServer(t)
+	s, authSvc := testServer(t)
 	s.deps.Cfg.DataDir = t.TempDir()
-	rr := httptest.NewRecorder()
-	s.routes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"testpass99"}`)))
-	if rr.Code != 200 {
-		t.Fatalf("login %d", rr.Code)
+	sess, err := authSvc.CreateLocalSession(context.Background(), "127.0.0.1")
+	if err != nil {
+		t.Fatalf("login session: %v", err)
 	}
-	var lr map[string]any
-	_ = json.Unmarshal(rr.Body.Bytes(), &lr)
-	c := &client{t: t, s: s, csrf: lr["csrf_token"].(string)}
-	for _, ck := range rr.Result().Cookies() {
-		if ck.Name == auth.SessionCookie {
-			c.sid = ck.Value
-		}
-	}
-	return c
+	return &client{t: t, s: s, sid: sess.ID, csrf: sess.CSRFToken}
 }
 
 func (c *client) do(method, path, ctype string, body []byte) *httptest.ResponseRecorder {

@@ -92,11 +92,36 @@ func TestPromisedRunsHome(t *testing.T) {
 	free := 0
 	for _, it := range d.Next {
 		if it.TaskID == hourly && it.Kind == "" {
-			if at, _ := time.Parse(time.RFC3339, it.At); !at.After(end) {
+			if at, _ := time.Parse(time.RFC3339, it.At); at.Before(end) {
 				t.Fatalf("hourly slot before the window ends: %+v", it)
 			}
 			free++
 		}
+	}
+
+	// Exact-hour boundary (e.g. when now is :30 and end = now + 150m lands on :00):
+	// quiet hours are half-open [start, end), so the slot at end is outside the window
+	// and must appear as a regular free slot while slots strictly before end stay folded.
+	exactEnd := now.Truncate(time.Hour).Add(2 * time.Hour)
+	c.s.deps.QuietAt = func(at time.Time) (bool, time.Time) { return at.Before(exactEnd), exactEnd }
+	rec = c.do(http.MethodGet, "/api/dashboard", "", nil)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &d) != nil {
+		t.Fatalf("dashboard exact boundary %d %s", rec.Code, rec.Body.String())
+	}
+	sawBoundary := false
+	for _, it := range d.Next {
+		if it.TaskID == hourly && it.Kind == "" {
+			at, _ := time.Parse(time.RFC3339, it.At)
+			if at.Before(exactEnd) {
+				t.Fatalf("exact boundary: hourly slot before window ends: %+v", it)
+			}
+			if at.Equal(exactEnd) {
+				sawBoundary = true
+			}
+		}
+	}
+	if !sawBoundary {
+		t.Fatalf("exact boundary: slot at %s missing from %+v", utc(exactEnd), d.Next)
 	}
 	if free == 0 {
 		t.Fatalf("hourly slots after quiet hours dropped: %+v", d.Next)

@@ -2,14 +2,57 @@ package app
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/config"
+	"github.com/Zhengmingming1/tidebot/internal/db"
 	"github.com/Zhengmingming1/tidebot/internal/power"
 )
+
+var (
+	appTemplateDBOnce sync.Once
+	appTemplateDB     []byte
+	appTemplateDBErr  error
+)
+
+// loadAppTemplateDB builds an empty, fully migrated SQLite database once per test
+// binary and returns its bytes. Copying the template into each test's TempDir avoids
+// re-running all 59 SQL migrations hundreds of times under -race (where checkptr
+// slows pure-Go SQLite DDL by ~10x).
+func loadAppTemplateDB(t testing.TB) []byte {
+	t.Helper()
+	appTemplateDBOnce.Do(func() {
+		tmp, err := os.MkdirTemp("", "tidebot-app-tpl-*")
+		if err != nil {
+			appTemplateDBErr = err
+			return
+		}
+		defer os.RemoveAll(tmp)
+		p := filepath.Join(tmp, "t.db")
+		sqlDB, err := db.Open(p)
+		if err != nil {
+			appTemplateDBErr = err
+			return
+		}
+		// Flush WAL pages into the single database file so copying p is self-contained.
+		_, _ = sqlDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		_, _ = sqlDB.Exec("PRAGMA journal_mode=DELETE")
+		if err := sqlDB.Close(); err != nil {
+			appTemplateDBErr = err
+			return
+		}
+		appTemplateDB, appTemplateDBErr = os.ReadFile(p)
+	})
+	if appTemplateDBErr != nil {
+		t.Fatalf("build app template db: %v", appTemplateDBErr)
+	}
+	return appTemplateDB
+}
 
 func mockClaude() string {
 	_, f, _, _ := runtime.Caller(0)
@@ -32,6 +75,12 @@ func newTestApp(t testing.TB) *App {
 	cfg.DefaultTimeout = time.Minute
 	cfg.LogLevel = "error"
 	cfg.LogFormat = "text"
+	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.DBPath, loadAppTemplateDB(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	a, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)

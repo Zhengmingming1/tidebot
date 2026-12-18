@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +25,66 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/version"
 )
 
+var (
+	webuiTemplateDBOnce sync.Once
+	webuiTemplateDB     []byte
+	webuiTemplateDBErr  error
+)
+
+// loadWebUITemplateDB builds a migrated SQLite database with the test owner
+// ("testpass99" argon2id hash) and default cost policy once per test binary.
+func loadWebUITemplateDB(t testing.TB) []byte {
+	t.Helper()
+	webuiTemplateDBOnce.Do(func() {
+		tmp, err := os.MkdirTemp("", "tidebot-webui-tpl-*")
+		if err != nil {
+			webuiTemplateDBErr = err
+			return
+		}
+		defer os.RemoveAll(tmp)
+		p := filepath.Join(tmp, "t.db")
+		sqlDB, err := db.Open(p)
+		if err != nil {
+			webuiTemplateDBErr = err
+			return
+		}
+		ctx := context.Background()
+		authSvc := auth.New(sqlDB)
+		if err := authSvc.EnsureOwner(ctx); err != nil {
+			_ = sqlDB.Close()
+			webuiTemplateDBErr = err
+			return
+		}
+		if err := authSvc.SetPassword(ctx, "testpass99"); err != nil {
+			_ = sqlDB.Close()
+			webuiTemplateDBErr = err
+			return
+		}
+		if err := cost.New(sqlDB, nil).EnsureDefaults(ctx); err != nil {
+			_ = sqlDB.Close()
+			webuiTemplateDBErr = err
+			return
+		}
+		_, _ = sqlDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		_, _ = sqlDB.Exec("PRAGMA journal_mode=DELETE")
+		if err := sqlDB.Close(); err != nil {
+			webuiTemplateDBErr = err
+			return
+		}
+		webuiTemplateDB, webuiTemplateDBErr = os.ReadFile(p)
+	})
+	if webuiTemplateDBErr != nil {
+		t.Fatalf("build webui template db: %v", webuiTemplateDBErr)
+	}
+	return webuiTemplateDB
+}
+
 func testServer(t *testing.T) (*Server, *auth.Service) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.db")
+	if err := os.WriteFile(path, loadWebUITemplateDB(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sqlDB, err := db.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -37,10 +96,7 @@ func testServer(t *testing.T) (*Server, *auth.Service) {
 	am := amend.New(sqlDB, tasks, ver, amend.MockStructurer{})
 	skills := skillstore.New(sqlDB, ver, tasks, "")
 	authSvc := auth.New(sqlDB)
-	_ = authSvc.EnsureOwner(context.Background())
-	_ = authSvc.SetPassword(context.Background(), "testpass99")
 	costSvc := cost.New(sqlDB, nil)
-	_ = costSvc.EnsureDefaults(context.Background())
 	cfg := config.Default()
 	cfg.WebUIAddr = "127.0.0.1:0"
 	cfg.WebUIEnabled = true
