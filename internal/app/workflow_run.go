@@ -302,6 +302,11 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 			// held by runs already going
 			return "", workflow.ErrBudgetHeld
 		}
+		if errors.Is(err, errAccountingPending) {
+			// turned away at its start because a finished run's cost was still
+			// waiting to be written to the ledger
+			return "", workflow.ErrAccountingPending
+		}
 		if res.ErrorMessage != "" && !strings.Contains(err.Error(), res.ErrorMessage) {
 			// claude exits 1 after an API error: the provider's words (masked, as on
 			// the run page) say why, for the node's and the task's retry decision
@@ -381,6 +386,9 @@ func (a *App) waitTaskWorkflow(ctx context.Context, rid string, spec tasksvc.Spe
 		return err
 	}
 	if r.Status != "succeeded" {
+		if r.Status == "canceled" && strings.Contains(r.Error, workflow.ErrAccountingPending.Error()) {
+			return workflowRunErrorWait(r.Status, r.Error, !a.workflowNodeStarted(context.WithoutCancel(ctx), rid))
+		}
 		return workflowRunError(r.Status, r.Error)
 	}
 	return nil
@@ -393,6 +401,13 @@ func (a *App) waitTaskWorkflow(ctx context.Context, rid string, spec tasksvc.Spe
 // stop read "workflow run canceled: …", classified "unknown" and counted toward the
 // breaker: a scheduled workflow task stopped three times was paused as failing.
 func workflowRunError(status, msg string) error {
+	return workflowRunErrorWait(status, msg, false)
+}
+
+// workflowRunErrorWait is workflowRunError; accountingWait makes a workflow
+// stopped for a pending ledger write (before any node started) unwrap to
+// errAccountingPending, so a scheduled run waits it out and goes then.
+func workflowRunErrorWait(status, msg string, accountingWait bool) error {
 	err := fmt.Errorf("workflow run %s: %s", status, msg)
 	switch status {
 	case "canceled":
@@ -408,6 +423,14 @@ func workflowRunError(status, msg string) error {
 		if strings.Contains(msg, workflow.ErrBudgetHeld.Error()) {
 			return &outsideStopError{err: err, cause: errBudgetHeld}
 		}
+		if strings.Contains(msg, workflow.ErrAccountingPending.Error()) {
+			if accountingWait {
+				// no node had started: a scheduled run waits for the ledger
+				// and goes then, as a single-skill task does
+				return &outsideStopError{err: err, cause: errAccountingPending}
+			}
+			return &outsideStopError{err: err, cause: errAccountingStopped}
+		}
 		if strings.Contains(msg, workflow.ErrTaskDeleted.Error()) {
 			return &outsideStopError{err: err, cause: errTaskDeleted}
 		}
@@ -416,6 +439,15 @@ func workflowRunError(status, msg string) error {
 		return &outsideStopError{err: err, cause: runner.ErrShuttingDown}
 	}
 	return err
+}
+
+// workflowNodeStarted reports whether any node run of the workflow run started
+// (a refused node run is skipped and never started). On a read error it says
+// yes, so the workflow is not run again.
+func (a *App) workflowNodeStarted(ctx context.Context, rid string) bool {
+	var n int
+	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_run_nodes n JOIN runs r ON r.id = n.child_run_id WHERE n.workflow_run_id=? AND r.started_at IS NOT NULL`, rid).Scan(&n)
+	return err != nil || n > 0
 }
 
 // outsideStopError keeps the workflow's own words and matches a runner sentinel.

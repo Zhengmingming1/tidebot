@@ -11789,3 +11789,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-18 18:16 Pacific/Honolulu (HST)：上一笔花费尚未写入账本时，工作流任务不再误判失败、发失败通知并计入熔断（BUG，规则不一致 / 可靠性）
+
+接上一轮遗留的后续想法「`runWithPolicy` 还会把 `errAccountingPending` 当作临时状况等待，工作流任务的节点遇到它时是否同样被判为失败」。
+
+- **问题**：运行结束时花费写账本失败，会在后台重试；写入前 `admitRun` 对所有新运行回 `errAccountingPending`（`accounting unavailable: …`）。单技能定时任务遇到它会等待，写入完成后照常运行，不记失败。但工作流任务的节点在开始前被拒（此时还没有子运行记录）时，`executeWorkflowNode` 原样返回该错误，引擎把节点与整次工作流判为 `failed`（`node a: accounting unavailable: …`），发出 `run_failed`，计入熔断（连续 3 次即暂停）；第一步完成后第二步遇到时同样 `failed` 并发 `run_failed`。定时触发也不会等待，账本写完后这次触发就丢了。
+- **改法**（不加任何限制；手动运行照旧由调用方收到结果）：
+  - `internal/workflow/types.go` 新增 `ErrAccountingPending`（`workflow stopped: accounting pending`）；`internal/workflow/engine.go` 收到后不重试节点，取消同级与下游待执行节点（`accounting pending before this node started`），整次工作流以 `canceled` 结束（中途遇到时保留已完成步骤的结果）。
+  - `internal/app/workflow_run.go` 在 `executeWorkflowNode` 中将 `errAccountingPending` 转为 `workflow.ErrAccountingPending`；`waitTaskWorkflow` 对因此 `canceled` 的工作流判断是否有节点真正开始过（子运行 `started_at` 非空）：没有任何节点开始时解包为 `errAccountingPending`，`runWithPolicy` 像单技能任务一样等待账本写入后再运行一次（等待期间的后续触发照旧被吸收为一次）；已有节点开始过则解包为新的 `errAccountingStopped`，`runWithPolicy` 不重跑（已完成的步骤可能已有外部动作）、不重试、不计熔断。`canceled` 的工作流不发 `run_failed`。
+  - `internal/webui/errinfo.go` 与中英文 i18n 补 `wf_task_accounting` / `wf_not_started_accounting` 两条说明（无布局改动）。
+- **前后对比**（测试中直接置 `accountingFailure`，模拟账本写入待重试）：
+
+| 场景 | 改前（HEAD `5454ddf`） | 改后 |
+|---|---|---|
+| 账本待写入时定时触发工作流任务 | 工作流 `failed`「node a: accounting unavailable …」，`run_failed` 1 条，连续失败 1，触发结束、不等待 | 工作流 `canceled`「workflow stopped: accounting pending」，任务显示等待；账本写完后运行一次并成功，0 `run_failed`、0 熔断 |
+| 账本待写入时 5 次定时触发 | 3 次工作流 `failed` | 只有 1 次等待记录，写完后恰好成功 1 次 |
+| 第一步成功后账本待写入，第二步开始 | 第一步 `succeeded`、第二步 `failed`，工作流 `failed`，`run_failed` 1 条，连续失败 1 | 第一步 `succeeded`、第二步 `canceled`，工作流 `canceled`，不重跑第一步，0 `run_failed`、0 熔断 |
+
+- **同类检查**：节点开始前可能返回的临时拒绝还有 `errTaskInactive` / `errTaskDeleted` / `errPowerSaving` / `errDiskFull` / `errBudgetHeld`，均已透传；`guard.ErrDirBusy` 在工作流准入（`admitWorkflow`）时返回，`StartWith` 回滚、不留工作流记录，错误经 `workflow: %w` 保留，`runWithPolicy` 能识别并等待。未发现其他遗漏。
+- **测试**：`internal/app/workflow_accounting_test.go` 新增 `TestAccountingPendingWorkflowTaskWaits`、`TestAccountingPendingWorkflowAbsorbsFirings`、`TestAccountingPendingStopsWorkflowMidRun`（在 HEAD 上均失败复现）；`internal/workflow/task_gone_test.go` 新增 `TestAccountingPendingCancelsRunWithoutRetry`；`internal/webui/errinfo_test.go` 补两条新码。`go build ./...`、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1`（workflow、webui 通过；app 第一次 `TestPowerSavingLetsStartedWorkflowFinish` 失败，单独连跑 3 次与整包重跑均通过，与本次改动无关，疑为时序偶发）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过。
+- **界面**：只新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：同一类「临时拒绝」在单技能任务上的处理并不相同——预算预留、磁盘不足是跳过等下次，账本待写入是原地等待后补跑；工作流任务对齐时应分别沿用各自的语义，而不是一律套用上两轮的「canceled 等下次」。另外，账本待写入在入口节点被拒时不会留下子运行记录，判断「是否已有节点开始」要看子运行的 `started_at`，不能只看节点状态。
+
+**后续想法**：
+- `TestPowerSavingLetsStartedWorkflowFinish` 在 app -race 整包运行中偶发失败一次（「workflow stopped: power saving」），可单独观察是否为等待条件（`child_run_id` 已写入但节点尚未真正开始）引起的时序问题。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

@@ -71,6 +71,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	// budgetHeld: a node was turned away at its start because what is left of a
 	// daily budget is held by runs already going.
 	budgetHeld := false
+	// accountingPending: a node was turned away at its start because a finished
+	// run's cost was still waiting to be written to the ledger.
+	accountingPending := false
 	taskGone := s.taskGoneFor(ctx)
 	parallel := d.MaxParallel
 	if d.Writes() { // one shared writable folder: one change at a time
@@ -180,6 +183,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 						n.Error = "disk full before this node started"
 					} else if budgetHeld {
 						n.Error = "budget held before this node started"
+					} else if accountingPending {
+						n.Error = "accounting pending before this node started"
 					}
 					n.FinishedAt = now()
 					s.report(s.putNode(rid, *n))
@@ -257,6 +262,14 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			budgetHeld = true
 			stopped = true
 			cancel(ErrBudgetHeld)
+		} else if result.Status == "failed" && failure == nil && res.accountingPending {
+			// a node turned away at its start because a finished run's cost was
+			// still waiting to be written to the ledger: cancel sibling /
+			// downstream nodes and end canceled
+			result.Status = "canceled"
+			accountingPending = true
+			stopped = true
+			cancel(ErrAccountingPending)
 		}
 		*states[result.NodeID] = result
 		if err := s.putNode(rid, result); err != nil && failure == nil {
@@ -288,6 +301,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "canceled", ErrDiskFull.Error()
 	case budgetHeld:
 		status, message = "canceled", ErrBudgetHeld.Error()
+	case accountingPending:
+		status, message = "canceled", ErrAccountingPending.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
@@ -314,11 +329,12 @@ func (s *Service) taskGoneFor(ctx context.Context) func() bool {
 }
 
 type nodeResult struct {
-	run        NodeRun
-	taskPaused bool
-	powerHeld  bool
-	diskFull   bool
-	budgetHeld bool
+	run               NodeRun
+	taskPaused        bool
+	powerHeld         bool
+	diskFull          bool
+	budgetHeld        bool
+	accountingPending bool
 }
 
 func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- nodeResult) {
@@ -337,7 +353,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if s.ProviderBaseURL != nil {
 			baseURL = s.ProviderBaseURL(provider)
 		}
-		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrBudgetHeld) {
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrBudgetHeld) || errors.Is(err, ErrAccountingPending) {
 			break
 		}
 		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
@@ -373,7 +389,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		state.Status = "succeeded"
 		state.Output = output
 	}
-	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull), budgetHeld: errors.Is(err, ErrBudgetHeld)}
+	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull), budgetHeld: errors.Is(err, ErrBudgetHeld), accountingPending: errors.Is(err, ErrAccountingPending)}
 }
 
 // nodeAttempt scopes child callbacks to one attempt. Late callbacks cannot

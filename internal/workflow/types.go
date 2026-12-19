@@ -36,6 +36,12 @@ var (
 	// when a node was about to start, so the workflow stopped rather than failing
 	// or tripping the task's breaker; it can run once those runs end.
 	ErrBudgetHeld = errors.New("workflow stopped: budget held")
+	// ErrAccountingPending: a finished run's cost was still waiting to be written
+	// to the ledger when a node was about to start, so new runs were refused for a
+	// moment; the workflow stopped rather than failing or tripping the task's
+	// breaker. A scheduled run that had not started any node waits and goes once
+	// the ledger is written.
+	ErrAccountingPending = errors.New("workflow stopped: accounting pending")
 )
 
 type Definition struct {

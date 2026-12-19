@@ -707,6 +707,12 @@ func (a *App) admitRun(ctx context.Context, taskID, bucket string, prof provider
 // run waits it out (runWithPolicy) instead of failing.
 var errAccountingPending = errors.New("accounting unavailable")
 
+// errAccountingStopped: a workflow that had already run a node was stopped
+// because a finished run's cost was still waiting to be written to the ledger.
+// Not the task's fault and not run again (a completed node may have acted
+// outside tidebot): no retry, no breaker strike, no pause.
+var errAccountingStopped = errors.New("workflow stopped: accounting pending")
+
 // errBudgetHeld: what is left of a daily budget is held by runs already going.
 // Not the task's fault: the run is skipped, no retry, no breaker strike, no pause.
 var errBudgetHeld = errors.New("budget blocked")
