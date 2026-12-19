@@ -11847,3 +11847,22 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-19 01:55 Pacific/Honolulu (HST)：修复偶发失败的 TestPowerSavingLetsStartedWorkflowFinish（测试，不稳定测试）
+
+接上一轮遗留的后续想法「`TestPowerSavingLetsStartedWorkflowFinish` 在 app -race 整包运行中曾偶发失败一次」。
+
+- **问题**：该测试要验证「定时工作流的节点 a 已经开始运行后拔掉电源，后面的节点照常跑完」。但它等待的条件是节点 a `status='running'` 且 `child_run_id` 非空；节点运行的 `child_run_id` 在子运行记录创建时就写入（OnStart，早于排队等名额），节点状态 `running` 也只表示引擎已调用节点，都不代表子运行已经通过拿到名额时的省电检查（`StartCheck` → `workflowNodePowerHold`）并真正开始。于是有时在子运行通过省电检查之前就切到电池，节点按「尚无节点开始」被暂缓，工作流以 `canceled`「workflow stopped: power saving」结束，测试失败。这是测试的等待条件不准，产品行为本身正确：真正开始前拔电本就应暂缓。
+- **改法**：等待条件改为节点 a 的子运行 `runs.started_at IS NOT NULL`（`MarkRunRunning` 在 `AtStart` 之后写入，而 `markStarted` 在 `AtStart` 里执行，所以此时工作流必定已标记为「已开始」），并加注释说明原因。只改测试，不改产品代码。
+- **前后对比**（`-race -run TestPowerSavingLetsStartedWorkflowFinish`）：改前 `-count=30` 失败 3 次、`-count=60` 失败 3 次（约 5–10%）；改后 `-count=80` 失败 0 次。同一等待条件也用于 `TestDeletedWorkflowTaskStartsNoFurtherNode` 与 `TestPausedWorkflowTaskMidRunFinishes`，但暂停 / 删除的复查在 `BeforeStart`，而 `BeforeStart` 只对排过队的运行执行，不排队的节点不受影响，`-count=40` 均通过，未改。
+- **测试**：`go test -race -count=80 -run 'TestPowerSavingLetsStartedWorkflowFinish' ./internal/app`、`go test -race -count=1 ./internal/app`、`go test -count=1 ./...`、`go build ./...`、`go vet ./...`（含 GOOS=darwin/arm64、GOOS=windows/amd64）、`gofmt -l` 全部通过。
+- **界面**：无 UI 改动，无需截图。
+- **灵感**：无。
+
+**心得**：「记录已创建 / 已关联」不等于「已开始」：运行记录在排队前就存在，判断一次运行是否真正开始要看 `started_at`（或内存里的 `markStarted`），不能看 `child_run_id` 或节点的 `running` 状态。
+
+**后续想法**：
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

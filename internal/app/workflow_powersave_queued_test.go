@@ -241,9 +241,15 @@ func TestPowerSavingLetsStartedWorkflowFinish(t *testing.T) {
 		a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0)
 	}()
 	var rid string
+	// The node's child_run_id is linked when its run row is created, before the
+	// run has its slot and passes the power check; only the child run's
+	// started_at says node a really started. Waiting for the link alone
+	// sometimes unplugged before that check, and the workflow was then held
+	// back as not started yet ("workflow stopped: power saving").
 	waitFor(t, 20*time.Second, func() bool {
-		_ = a.DB.QueryRow(`SELECT workflow_run_id FROM workflow_run_nodes n JOIN workflow_runs r ON r.id=n.workflow_run_id
-			WHERE r.task_id=? AND n.node_id='a' AND n.status='running' AND n.child_run_id IS NOT NULL AND n.child_run_id<>''`, tv.Task.ID).Scan(&rid)
+		_ = a.DB.QueryRow(`SELECT n.workflow_run_id FROM workflow_run_nodes n JOIN workflow_runs r ON r.id=n.workflow_run_id
+			JOIN runs c ON c.id=n.child_run_id
+			WHERE r.task_id=? AND n.node_id='a' AND c.started_at IS NOT NULL`, tv.Task.ID).Scan(&rid)
 		return rid != ""
 	})
 	mu.Lock()
