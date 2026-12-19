@@ -94,21 +94,31 @@ func TestAccountingPendingWorkflowAbsorbsFirings(t *testing.T) {
 	tv := workflowTask(t, a, "skip wf ledger")
 	msg := ledgerPendingMsg
 	a.accountingFailure.Store(&msg)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		fin := make(chan struct{}, 5)
-		for i := 0; i < 5; i++ {
-			go func() { a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0); fin <- struct{}{} }()
-			time.Sleep(40 * time.Millisecond)
+
+	// Firing 1 starts; firing 2 arrives right away (may race before markPolicyWaiting).
+	first := make(chan struct{})
+	go func() { a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0); close(first) }()
+	second := make(chan struct{})
+	go func() { a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0); close(second) }()
+
+	// Wait until the waiting run has actually entered PolicyWaitAccountingPending,
+	// then send 3 more firings while accounting is still pending (dropped immediately).
+	waitFor(t, 10*time.Second, func() bool { return a.PolicyWait(tv.Task.ID) == PolicyWaitAccountingPending })
+	extra := make(chan struct{}, 3)
+	for i := 0; i < 3; i++ {
+		go func() { a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0); extra <- struct{}{} }()
+	}
+	for i := 0; i < 3; i++ {
+		select {
+		case <-extra:
+		case <-time.After(10 * time.Second):
+			t.Fatal("extra firing blocked while task was already waiting")
 		}
-		for i := 0; i < 5; i++ {
-			<-fin
-		}
-	}()
-	time.Sleep(200 * time.Millisecond)
+	}
+
 	a.accountingFailure.Store(nil)
-	waitClosed(t, done)
+	waitClosed(t, first)
+	waitClosed(t, second)
 	var ok int
 	_ = a.DB.QueryRow("SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'", tv.Task.ID).Scan(&ok)
 	if ok != 1 {

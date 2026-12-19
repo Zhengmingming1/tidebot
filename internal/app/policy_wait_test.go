@@ -308,3 +308,67 @@ func TestPolicyWaitReasonExposedWhileScheduledRunWaits(t *testing.T) {
 		}
 	})
 }
+
+// A firing that arrives while an earlier firing already holds the per-task
+// policy lock — but BEFORE the earlier firing returns errAccountingPending and
+// calls markPolicyWaiting — queues on lock.mu instead of hitting lock.waiting.
+// Once the earlier firing enters markPolicyWaiting, waits for the ledger, and
+// succeeds, the queued firing must be absorbed instead of running a duplicate.
+func TestWaitingScheduledRunAbsorbsFiringQueuedBeforeWait(t *testing.T) {
+	a := newTestApp(t)
+	shortPolicyPoll(t)
+	ctx := context.Background()
+	tid := mkTask(t, a, "skip-queued-before-wait")
+	task, _ := a.Store.GetTask(ctx, tid)
+
+	inAdmit := make(chan struct{})
+	releaseAdmit := make(chan struct{})
+	var once sync.Once
+	oldHook := admitRunHook
+	admitRunHook = func() error {
+		once.Do(func() {
+			close(inAdmit)
+			<-releaseAdmit
+		})
+		return nil
+	}
+	t.Cleanup(func() { admitRunHook = oldHook })
+
+	msg := "cost ledger persistence failed for run_z: database is locked"
+	a.accountingFailure.Store(&msg)
+
+	done1 := make(chan struct{})
+	go func() {
+		a.runWithPolicy(ctx, *task, "cron", "production", 0)
+		close(done1)
+	}()
+	// Firing 1 now holds lock.mu inside admitRun, before markPolicyWaiting.
+	<-inAdmit
+
+	done2 := make(chan struct{})
+	go func() {
+		a.runWithPolicy(ctx, *task, "cron", "production", 0)
+		close(done2)
+	}()
+	// Wait until firing 2 has entered enterPolicyRun and queued on lock.mu.
+	waitFor(t, 5*time.Second, func() bool {
+		a.policyRuns.mu.Lock()
+		defer a.policyRuns.mu.Unlock()
+		lock := a.policyRuns.locks[tid]
+		return lock != nil && lock.refs == 2
+	})
+
+	// Let firing 1 hit errAccountingPending and enter markPolicyWaiting.
+	close(releaseAdmit)
+	waitPolicy(t, a, tid, PolicyWaitAccountingPending)
+
+	// Clear the pending ledger failure: firing 1 runs once, firing 2 is absorbed.
+	a.accountingFailure.Store(nil)
+	waitClosed(t, done1)
+	waitClosed(t, done2)
+
+	ok, other := runStatusCounts(a, tid)
+	if ok != 1 || other != 0 {
+		t.Fatalf("firing queued before markPolicyWaiting: succeeded=%d other=%d, want 1/0", ok, other)
+	}
+}

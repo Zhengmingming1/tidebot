@@ -11,7 +11,8 @@ import (
 type taskPolicyLock struct {
 	mu      sync.Mutex
 	refs    int
-	waiting bool // its holder waits for a busy folder / pending ledger write
+	waiting bool   // its holder waits for a busy folder / pending ledger write
+	waitGen uint64 // bumped whenever a holder enters a policy wait; earlier waiters on mu are absorbed
 }
 
 // policyWait is a scheduled run waiting to start, including parallel tasks
@@ -47,6 +48,7 @@ func (a *App) enterPolicyRun(task db.Task) (func(), bool) {
 	}
 	s.wg.Add(1)
 	var lock *taskPolicyLock
+	var seenGen uint64
 	if task.OverlapPolicy != "parallel" {
 		if s.locks == nil {
 			s.locks = map[string]*taskPolicyLock{}
@@ -67,11 +69,31 @@ func (a *App) enterPolicyRun(task db.Task) (func(), bool) {
 			a.Log.Info("skip run: an earlier run of the task waits to start", "task_id", task.ID)
 			return nil, false
 		}
+		seenGen = lock.waitGen
 		lock.refs++
 	}
 	s.mu.Unlock()
 	if lock != nil {
 		lock.mu.Lock()
+		// A firing can arrive while the holder is still trying to start its
+		// first attempt (e.g. a workflow entry node hitting errAccountingPending)
+		// before markPolicyWaiting sets lock.waiting. Once the holder enters a
+		// policy wait, waitGen advances so any firing already queued on lock.mu
+		// is absorbed instead of running a duplicate after the holder succeeds.
+		s.mu.Lock()
+		absorbed := lock.waitGen != seenGen
+		if absorbed {
+			lock.refs--
+			if lock.refs == 0 {
+				delete(s.locks, task.ID)
+			}
+			s.mu.Unlock()
+			lock.mu.Unlock()
+			s.wg.Done()
+			a.Log.Info("skip run: an earlier run of the task waited to start", "task_id", task.ID)
+			return nil, false
+		}
+		s.mu.Unlock()
 	}
 	return func() {
 		if lock != nil {
@@ -112,6 +134,7 @@ func (a *App) markPolicyWaiting(task db.Task, reason string) func() {
 	if task.OverlapPolicy != "parallel" {
 		if lock := s.locks[task.ID]; lock != nil {
 			lock.waiting = true
+			lock.waitGen++
 		}
 	}
 	return func() {

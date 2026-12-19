@@ -11820,3 +11820,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-18 22:01 Pacific/Honolulu (HST)：修复定时任务等待与工作流运行期间重叠触发的重复执行及 race CI 失败（BUG，并发 / 重叠策略）
+
+巡检 `main` 最近一次 CI（run `50442293594`）发现 `matrix / race` 中 `TestAccountingPendingWorkflowAbsorbsFirings` 失败（5 次触发在账本待写入期间跑出 2 次 `succeeded`），排查确认是两处真实的并发/重叠控制漏洞：
+
+- **问题 1（`enterPolicyRun` 在 `markPolicyWaiting` 之前的竞态窗口）**：非并行任务的定时运行拿到 `taskPolicyLock.mu` 后，在首次 `runTaskTrigger` 返回 `errAccountingPending` / `guard.ErrDirBusy` 并调用 `markPolicyWaiting`（置 `lock.waiting = true`）之前，如果下一次触发已经进入 `enterPolicyRun`，会因 `lock.waiting == false` 放行并阻塞在 `lock.mu.Lock()` 上；等前一次运行进入等待、问题解除并成功跑完释放锁后，阻塞在 `lock.mu` 上的那次触发会醒来再完整执行一次、多花一次钱（工作流任务因入口节点启动耗时更长，在 `-race` 下尤其容易命中）。
+- **问题 2（`Store.HasActiveRun` 未检查 `workflow_runs`）**：调度器的 `overlap=skip` / `overlap=queue` 仅查 `runs` 表中 `status IN ('queued','running')` 的行。工作流任务在首个节点创建子运行前、节点重试退避期间、以及步骤 A 结束到步骤 B 开始的间隙里，`runs` 表没有活跃行，`HasActiveRun` 返回 `false`，导致调度器误判任务空闲而重复触发工作流。
+- **改法**：
+  - `internal/app/policy_lifecycle.go`：`taskPolicyLock` 新增单调代次 `waitGen`；`enterPolicyRun` 在阻塞 `lock.mu.Lock()` 前记录 `seenGen`，`markPolicyWaiting` 置 `lock.waiting = true` 时递增 `waitGen`；排队者拿到 `lock.mu` 后若发现 `lock.waitGen != seenGen`，说明前面持有者已代为等待并处理，直接释放引用与锁并跳过（无等待的正常串行路径 `waitGen` 不变，行为照旧）。
+  - `internal/db/store.go`：`HasActiveRun` 改为 `SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ? AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM workflow_runs WHERE task_id = ? AND task_id <> '' AND status IN ('queued','running'))`，带 `task_id <> ''` 命中部分索引 `idx_workflow_runs_task`，覆盖工作流全生命周期且短路返回。
+  - `internal/app/workflow_accounting_test.go`：消除 `TestAccountingPendingWorkflowAbsorbsFirings` 依赖固定 `200ms` 睡眠的时序假设，确保等待态建立且全部并发触发进入后再解除 `accountingFailure`。
+- **测试**：
+  - `internal/db/db_test.go` 新增 `TestHasActiveRunWorkflow`（验证 `workflow_runs` 的 `queued`/`running`/`succeeded` 状态及 `EXPLAIN QUERY PLAN` 命中 `idx_workflow_runs_task`）。
+  - `internal/scheduler/scheduler_test.go` 新增 `TestOverlapSkipActiveWorkflowRun`（验证仅有活跃 `workflow_runs` 而无活跃 `runs` 时 `overlap=skip` 跳过并推进下次时间、`overlap=queue` 保留到期不触发）。
+  - `internal/app/policy_wait_test.go` 新增 `TestWaitingScheduledRunAbsorbsFiringQueuedBeforeWait`（用 `admitRunHook` 确定性复现「第二次触发在 `markPolicyWaiting` 前已排队在 `lock.mu`」场景，确认只成功 1 次）。
+  - 运行 `go test -race -count=3 ./internal/db`（`TestHasActiveRunWorkflow`）、`go test -race -count=3 ./internal/scheduler`（`TestOverlapSkip`）、`go test -race -count=5 ./internal/app`（`TestWaitingScheduledRunAbsorbs|TestAccountingPendingWorkflowAbsorbsFirings`）、`go build ./...`、`go vet ./...`（含 `GOOS=darwin/arm64`、`GOOS=windows/amd64`）、`gofmt -l` 与全量 `go test ./...` 全部通过。
+- **界面**：无 UI 改动，无需截图。
+- **灵感**：无。
+
+**心得**：用单个布尔标志 `waiting` 吸收后续触发只能拦住「进入等待之后」才到的调用，拦不住「在持有者判定需要等待之前就已经排在互斥锁上」的调用；给锁加上代次 `waitGen`，拿锁后再比对一次，就能无死锁地把这两个窗口一起关上。SQLite 查询带 `WHERE task_id <> ''` 的部分索引时，绑定参数 `task_id = ?` 不会自动满足部分索引条件，必须显式补上 `AND task_id <> ''` 才能走索引。
+
+**后续想法**：
+- `TestPowerSavingLetsStartedWorkflowFinish` 在 app -race 整包运行中曾偶发失败一次，后续可单独排查（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

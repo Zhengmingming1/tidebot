@@ -172,11 +172,17 @@ ORDER BY next_run_at ASC`, now.UTC().Format(time.RFC3339))
 	return out, rows.Err()
 }
 
-// HasActiveRun reports whether a task has a queued/running run (for overlap=skip).
+// HasActiveRun reports whether a task has a queued/running single-skill or
+// workflow run (for overlap=skip / overlap=queue). Checking workflow_runs too
+// covers the gaps before a workflow's first node starts and between steps.
 func (s *Store) HasActiveRun(ctx context.Context, taskID string) (bool, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `
-SELECT COUNT(1) FROM runs WHERE task_id = ? AND status IN ('queued','running')`, taskID).Scan(&n)
+SELECT EXISTS(
+	SELECT 1 FROM runs WHERE task_id = ? AND status IN ('queued','running')
+) OR EXISTS(
+	SELECT 1 FROM workflow_runs WHERE task_id = ? AND task_id <> '' AND status IN ('queued','running')
+)`, taskID, taskID).Scan(&n)
 	return n > 0, err
 }
 

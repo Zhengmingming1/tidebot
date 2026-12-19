@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,5 +107,67 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 	if !userCols["totp_last_step"] {
 		t.Fatalf("users missing column totp_last_step")
+	}
+}
+
+func TestHasActiveRunWorkflow(t *testing.T) {
+	sqlDB, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	store := NewStore(sqlDB)
+	ctx := context.Background()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	// No runs or workflow_runs yet.
+	if active, err := store.HasActiveRun(ctx, "task_wf"); err != nil || active {
+		t.Fatalf("empty: active=%v err=%v", active, err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO workflows(id,name,version,created_at,updated_at) VALUES('wf1','w',1,?,?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	// Active workflow_run with zero rows in runs (e.g. before first node or between steps).
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,snapshot_json,created_at,task_id) VALUES('wfr_1','wf1',1,'queued','','{}',?,'task_wf')`, now); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.HasActiveRun(ctx, "task_wf"); err != nil || !active {
+		t.Fatalf("queued workflow_run: active=%v err=%v, want true", active, err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET status='running' WHERE id='wfr_1'`); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.HasActiveRun(ctx, "task_wf"); err != nil || !active {
+		t.Fatalf("running workflow_run: active=%v err=%v, want true", active, err)
+	}
+	// Unrelated task is not affected.
+	if active, err := store.HasActiveRun(ctx, "task_other"); err != nil || active {
+		t.Fatalf("other task: active=%v err=%v, want false", active, err)
+	}
+	// Terminal workflow_run clears HasActiveRun.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET status='succeeded' WHERE id='wfr_1'`); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.HasActiveRun(ctx, "task_wf"); err != nil || active {
+		t.Fatalf("succeeded workflow_run: active=%v err=%v, want false", active, err)
+	}
+	// Query plan should use idx_workflow_runs_task (partial index WHERE task_id <> '').
+	rows, err := sqlDB.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM runs WHERE task_id = ? AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM workflow_runs WHERE task_id = ? AND task_id <> '' AND status IN ('queued','running'))`, "task_wf", "task_wf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(detail)
+		plan.WriteByte('\n')
+	}
+	if !strings.Contains(plan.String(), "idx_workflow_runs_task") {
+		t.Errorf("expected query plan to use idx_workflow_runs_task, got:\n%s", plan.String())
 	}
 }
