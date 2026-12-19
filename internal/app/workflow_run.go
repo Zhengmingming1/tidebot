@@ -302,6 +302,11 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 			// held by runs already going
 			return "", workflow.ErrBudgetHeld
 		}
+		if errors.Is(err, errBudgetBlocked) {
+			// turned away at its start because a daily budget cap or provider
+			// quota was reached (budget_breached and pause_notify already applied)
+			return "", workflow.ErrBudgetBlocked
+		}
 		if errors.Is(err, errAccountingPending) {
 			// turned away at its start because a finished run's cost was still
 			// waiting to be written to the ledger
@@ -422,6 +427,9 @@ func workflowRunErrorWait(status, msg string, accountingWait bool) error {
 		}
 		if strings.Contains(msg, workflow.ErrBudgetHeld.Error()) {
 			return &outsideStopError{err: err, cause: errBudgetHeld}
+		}
+		if strings.Contains(msg, workflow.ErrBudgetBlocked.Error()) {
+			return &outsideStopError{err: err, cause: errBudgetBlocked}
 		}
 		if strings.Contains(msg, workflow.ErrAccountingPending.Error()) {
 			if accountingWait {

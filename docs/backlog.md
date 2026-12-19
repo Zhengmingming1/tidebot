@@ -11892,3 +11892,36 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 04:09 CST (Pacific/Honolulu)：每日预算设为「只拦截这次运行（block_notify）」时，定时任务与工作流任务不再被熔断器连续 3 次后偷偷暂停（BUG，规则矛盾 / 可靠性）
+
+- **问题**：支出页与设置页的每日预算拦截动作支持两档：「拦截并暂停任务（`pause_notify`）」与「只拦截这次运行（`block_notify`，保持任务开启，次日预算重置后自动继续）」。但此前预算拦截（含供应商配额拦截）只返回普通错误 `budget blocked: …`：
+  1. 单技能定时任务设为 `block_notify` 时，`budgetBreach` 虽然没暂停任务，`runWithPolicy` 却把每次拦截记为一次连续失败——连续 3 次后熔断器触发，把任务暂停为 `pause_kind=breaker` 并发出 `breaker_tripped`，次日预算重置也不会自动恢复，与「只拦截这次运行」承诺矛盾。
+  2. 工作流任务遇到每日预算拦截时，`executeWorkflowNode` 未转成工作流哨兵错误，引擎把节点与工作流判为 `failed`，`notifyTaskWorkflow` 在 `budget_breached` 之外重复发出 `run_failed`，`runWithPolicy` 同样计入熔断并在 3 次后暂停任务。
+  3. 即使是 `pause_notify`，若任务此前已有 2 次无关失败，`budgetBreach` 已按预算暂停后，`runWithPolicy` 还会再记一次失败并误发 `breaker_tripped`。
+- **改法**（不加任何限制；工作流自身总预算 `workflow.ErrBudget` 与运行中途超限 `runner.ErrBudget` 保持原样）：
+  - `internal/app/app.go` 新增哨兵错误 `errBudgetBlocked`（文案仍为 `budget blocked`，保持所有既有日志/UI/分类匹配不变），`budgetBreach`（非 Held 的每日预算上限）与 `admitRun`（供应商配额）包装返回它；`internal/app/admitstart.go` 的 `retryableStartErr` 显式排除 `errBudgetBlocked`。
+  - `internal/app/policy.go` 的 `runPolicyAttempt` 将 `errBudgetBlocked` 纳入不重试、不计熔断的早退分支（预算动作 `pause_notify` / `block_notify` 与 `budget_breached` 通知已在准入时执行完毕）。
+  - `internal/workflow/types.go` 新增 `ErrBudgetBlocked`（`workflow stopped: budget reached`）；`internal/workflow/engine.go` 收到后不重试节点，取消未开始节点（`budget reached before this node started`），工作流以 `canceled` 结束。
+  - `internal/app/workflow_run.go` 在 `executeWorkflowNode` 中将 `errBudgetBlocked` 转为 `workflow.ErrBudgetBlocked`，在 `workflowRunErrorWait` 中解包为 `outsideStopError{cause: errBudgetBlocked}`，不再重复发 `run_failed`、不计熔断。
+  - `internal/webui/errinfo.go`、中英文 i18n 与 `errinfo_test.go` 补 `wf_task_budget_cap` / `wf_not_started_budget_cap` 两条文案（无布局改动）。
+- **前后对比**（全局每日预算已用尽，连续 4 次定时触发 `runWithPolicy`）：
+
+| 场景 | 改前（HEAD `6f9cc5a`） | 改后 |
+|---|---|---|
+| 单技能任务 `block_notify` 连续 4 次触发 | `status=paused (pause_kind=breaker)`，`consecutive_failures=4`，`breaker_tripped=2`，次日不恢复 | `status=active`，`consecutive_failures=0`，`budget_breached=4`，`breaker_tripped=0`，预算放开后下次成功 |
+| 工作流任务 `block_notify` 连续 4 次触发 | 3 次工作流 `failed`、发 3 条 `run_failed`、第 3 次熔断暂停，第 4 次未跑 | 4 次工作流 `canceled`「workflow stopped: budget reached」，0 `run_failed`、0 熔断、任务保持 `active`，预算放开后下次成功 |
+| `pause_notify`（任务已有 2 次旧失败）单技能 + 工作流各 1 次 | `budget_breached=2`、误发 `run_failed=1` 与 `breaker_tripped=2` | `budget_breached=2`、`run_failed=0`、`breaker_tripped=0`，两任务均以 `pause_kind=budget` 暂停且旧失败计数不变 |
+
+- **测试**：新增 `internal/app/budget_block_policy_test.go`（`TestBlockNotifyDoesNotTripBreaker`、`TestBlockNotifyWorkflowTaskDoesNotFailOrTripBreaker`、`TestPauseNotifyDoesNotSpuriouslyTripBreaker`，3 个测试均在 HEAD `6f9cc5a` 上先失败复现）；`internal/workflow/task_gone_test.go` 新增 `TestBudgetBlockedCancelsRunWithoutRetry`；`internal/webui/errinfo_test.go` 补两条映射。`go build ./...`、`go test -count=1 ./...`、`go test -race -count=1 ./internal/workflow`、`go test -race -count=5`（新增及 `TestBudgetHeld*`）、`go vet ./...`（含 `GOOS=windows`、`darwin/arm64`）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：仅新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：预算策略已经显式表达了「超限时只拦截不暂停」还是「拦截并暂停」，熔断器不应把预算准入拦截当成程序故障再兜底暂停一次，否则会把用户的 `block_notify` 悄悄改写成 `pause_notify`。
+
+**后续想法**：
+- 并行工作流节点等待兄弟节点预算预留（`admitstart.go`）时有两个小问题待修：1）`res.hold.SetGroup(group)` 在 `admitAtStartOnce` 释放 `policyMu` 之后才调用，存在微小竞态窗口；2）等待兄弟节点期间每次重试都会经 `budgetBreach` 往 `budget_events` / `notifications` 写入虚假的 `budget_held` 记录，且取消等待时返回 `errBudgetHeld` 而非 `runStartAborted(runCtx)`。
+- 等待兄弟节点预算的节点占着运行名额，且运行页显示为运行中；可以考虑在等待时让出名额或显示「等待预算」（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

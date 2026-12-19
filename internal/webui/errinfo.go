@@ -96,6 +96,8 @@ var errPatterns = func() []errPattern {
 		p("wf_task_disk", `workflow stopped: disk full`),
 		p("wf_not_started_budget", `budget held before this node started`),
 		p("wf_task_budget", `workflow stopped: budget held`),
+		p("wf_not_started_budget_cap", `budget reached before this node started`),
+		p("wf_task_budget_cap", `workflow stopped: budget reached`),
 		p("wf_not_started_accounting", `accounting pending before this node started`),
 		p("wf_task_accounting", `workflow stopped: accounting pending`),
 		p("wf_canceled", `context canceled`),

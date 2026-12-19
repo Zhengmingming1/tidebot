@@ -695,7 +695,7 @@ func (a *App) admitRun(ctx context.Context, taskID, bucket string, prof provider
 			_ = a.Cost.LogBreach(ctx, "provider", prof.Name, bucket, "quota", err.Error(), "skip")
 		}
 		a.Events.Emit(Event{Kind: EventBudgetBreached, TaskID: taskID, TaskName: a.taskName(taskID), Detail: err.Error()})
-		return 0, nil, fmt.Errorf("budget blocked: %w", err)
+		return 0, nil, fmt.Errorf("%w: %w", errBudgetBlocked, err)
 	}
 	cc.MaxTokens = minPositiveInt(cc.MaxTokens, tokenMax)
 	cc.BudgetSources = sources
@@ -717,6 +717,13 @@ var errAccountingStopped = errors.New("workflow stopped: accounting pending")
 // Not the task's fault: the run is skipped, no retry, no breaker strike, no pause.
 var errBudgetHeld = errors.New("budget blocked")
 
+// errBudgetBlocked: a daily budget cap or provider quota was reached before the
+// run started. budgetBreach / admitRun already logged the breach, emitted
+// EventBudgetBreached, and paused the task if the budget action is pause_notify;
+// with block_notify ("Block run only") or a provider quota the task must stay
+// enabled, so runWithPolicy must not retry or count it toward the breaker.
+var errBudgetBlocked = errors.New("budget blocked")
+
 // budgetBreach logs and notifies a refused run and (per the budget's action)
 // pauses the task. A Held refusal is only logged: the task stays on.
 func (a *App) budgetBreach(ctx context.Context, taskID, bucket string, chk cost.CheckResult) error {
@@ -730,7 +737,7 @@ func (a *App) budgetBreach(ctx context.Context, taskID, bucket string, chk cost.
 	if taskID != "" && (chk.BreachAction == "pause_notify" || chk.BreachAction == "") {
 		_ = a.Cost.PauseTask(ctx, taskID, chk.Reason)
 	}
-	return fmt.Errorf("budget blocked: %s", chk.Reason)
+	return fmt.Errorf("%w: %s", errBudgetBlocked, chk.Reason)
 }
 
 // holdRunBudget runs right before a run launches: it holds the run's money cap

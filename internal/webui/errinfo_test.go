@@ -217,6 +217,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"disk full before this node started", "wf_not_started_disk"},
 		{workflow.ErrBudgetHeld.Error(), "wf_task_budget"},
 		{"budget held before this node started", "wf_not_started_budget"},
+		{workflow.ErrBudgetBlocked.Error(), "wf_task_budget_cap"},
+		{"budget reached before this node started", "wf_not_started_budget_cap"},
 		{"workflow stopped: accounting pending", "wf_task_accounting"},
 		{"accounting pending before this node started", "wf_not_started_accounting"},
 	} {

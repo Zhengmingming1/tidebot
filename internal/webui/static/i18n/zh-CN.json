@@ -2702,6 +2702,8 @@
   "wfe.wf_task_disk": "磁盘剩余空间低于保留下限，工作流已停止，清理空间后下次照常运行。",
   "wfe.wf_not_started_budget": "今日剩余预算已被正在进行的运行预留，这个步骤没有开始。",
   "wfe.wf_task_budget": "今日剩余预算已被正在进行的运行预留，工作流已停止；它们结束后可正常运行，任务不会被暂停。",
+  "wfe.wf_not_started_budget_cap": "已达到预算上限，这个步骤没有开始。",
+  "wfe.wf_task_budget_cap": "已达到预算上限，工作流已停止；具体原因见支出页的预算记录。",
   "wfe.wf_not_started_accounting": "上一笔花费还在写入账本，这个步骤没有开始。",
   "wfe.wf_task_accounting": "上一笔花费还在写入账本，工作流已停止。尚未开始的定时运行会等写入完成后照常运行，任务不会被暂停。",
   "wfe.wf_canceled": "执行中被停止。",

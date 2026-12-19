@@ -37,7 +37,7 @@ func retryableStartErr(err error) bool {
 	}
 	// Permanent refusals must not be retried, even if the message mentions a
 	// locked database (a pending ledger write often failed with SQLITE_BUSY).
-	if errors.Is(err, errAccountingPending) || errors.Is(err, errBudgetHeld) || errors.Is(err, errTaskInactive) {
+	if errors.Is(err, errAccountingPending) || errors.Is(err, errBudgetHeld) || errors.Is(err, errBudgetBlocked) || errors.Is(err, errTaskInactive) {
 		return false
 	}
 	if errors.Is(err, runner.ErrStoppedByUser) || errors.Is(err, runner.ErrShuttingDown) || errors.Is(err, runner.ErrSkipped) {

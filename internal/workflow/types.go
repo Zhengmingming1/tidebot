@@ -36,6 +36,11 @@ var (
 	// when a node was about to start, so the workflow stopped rather than failing
 	// or tripping the task's breaker; it can run once those runs end.
 	ErrBudgetHeld = errors.New("workflow stopped: budget held")
+	// ErrBudgetBlocked: a daily budget cap or provider quota was reached before a
+	// node started. The budget action (block_notify or pause_notify) and notice
+	// were already applied at admission, so the workflow stops canceled without
+	// failing, double-notifying or tripping the task's breaker.
+	ErrBudgetBlocked = errors.New("workflow stopped: budget reached")
 	// ErrAccountingPending: a finished run's cost was still waiting to be written
 	// to the ledger when a node was about to start, so new runs were refused for a
 	// moment; the workflow stopped rather than failing or tripping the task's

@@ -71,6 +71,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	// budgetHeld: a node was turned away at its start because what is left of a
 	// daily budget is held by runs already going.
 	budgetHeld := false
+	// budgetBlocked: a node was turned away at its start because a daily budget
+	// cap or provider quota was reached.
+	budgetBlocked := false
 	// accountingPending: a node was turned away at its start because a finished
 	// run's cost was still waiting to be written to the ledger.
 	accountingPending := false
@@ -183,6 +186,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 						n.Error = "disk full before this node started"
 					} else if budgetHeld {
 						n.Error = "budget held before this node started"
+					} else if budgetBlocked {
+						n.Error = "budget reached before this node started"
 					} else if accountingPending {
 						n.Error = "accounting pending before this node started"
 					}
@@ -262,6 +267,14 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			budgetHeld = true
 			stopped = true
 			cancel(ErrBudgetHeld)
+		} else if result.Status == "failed" && failure == nil && res.budgetBlocked {
+			// a node turned away at its start because a daily budget cap or
+			// provider quota was reached: cancel sibling / downstream nodes and
+			// end canceled (budget_breached was already emitted at admission)
+			result.Status = "canceled"
+			budgetBlocked = true
+			stopped = true
+			cancel(ErrBudgetBlocked)
 		} else if result.Status == "failed" && failure == nil && res.accountingPending {
 			// a node turned away at its start because a finished run's cost was
 			// still waiting to be written to the ledger: cancel sibling /
@@ -301,6 +314,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "canceled", ErrDiskFull.Error()
 	case budgetHeld:
 		status, message = "canceled", ErrBudgetHeld.Error()
+	case budgetBlocked:
+		status, message = "canceled", ErrBudgetBlocked.Error()
 	case accountingPending:
 		status, message = "canceled", ErrAccountingPending.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -334,6 +349,7 @@ type nodeResult struct {
 	powerHeld         bool
 	diskFull          bool
 	budgetHeld        bool
+	budgetBlocked     bool
 	accountingPending bool
 }
 
@@ -353,7 +369,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if s.ProviderBaseURL != nil {
 			baseURL = s.ProviderBaseURL(provider)
 		}
-		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrBudgetHeld) || errors.Is(err, ErrAccountingPending) {
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrBudgetHeld) || errors.Is(err, ErrBudgetBlocked) || errors.Is(err, ErrAccountingPending) {
 			break
 		}
 		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
@@ -389,7 +405,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		state.Status = "succeeded"
 		state.Output = output
 	}
-	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull), budgetHeld: errors.Is(err, ErrBudgetHeld), accountingPending: errors.Is(err, ErrAccountingPending)}
+	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull), budgetHeld: errors.Is(err, ErrBudgetHeld), budgetBlocked: errors.Is(err, ErrBudgetBlocked), accountingPending: errors.Is(err, ErrAccountingPending)}
 }
 
 // nodeAttempt scopes child callbacks to one attempt. Late callbacks cannot

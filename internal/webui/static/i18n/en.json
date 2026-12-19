@@ -2702,6 +2702,8 @@
   "wfe.wf_task_disk": "Free disk space is below the minimum, so the workflow stopped. Free some space and the next run will start normally.",
   "wfe.wf_not_started_budget": "The rest of today's budget is held by runs already going, so this step did not start.",
   "wfe.wf_task_budget": "The rest of today's budget is held by runs already going, so the workflow stopped. It can run once they finish, and the task isn't paused.",
+  "wfe.wf_not_started_budget_cap": "A budget limit was reached, so this step did not start.",
+  "wfe.wf_task_budget_cap": "A budget limit was reached, so the workflow stopped. Check the Spend page for details.",
   "wfe.wf_not_started_accounting": "A finished run's cost was still being written to the ledger, so this step did not start.",
   "wfe.wf_task_accounting": "A finished run's cost was still being written to the ledger, so the workflow stopped. A scheduled run that had not started waits and goes once the write lands; the task isn't paused.",
   "wfe.wf_canceled": "Stopped while running.",
