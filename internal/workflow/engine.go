@@ -68,6 +68,9 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	// diskFull: a node was turned away at its slot because free disk space is
 	// below the configured minimum.
 	diskFull := false
+	// budgetHeld: a node was turned away at its start because what is left of a
+	// daily budget is held by runs already going.
+	budgetHeld := false
 	taskGone := s.taskGoneFor(ctx)
 	parallel := d.MaxParallel
 	if d.Writes() { // one shared writable folder: one change at a time
@@ -175,6 +178,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 						n.Error = "held back to save battery before this node started"
 					} else if diskFull {
 						n.Error = "disk full before this node started"
+					} else if budgetHeld {
+						n.Error = "budget held before this node started"
 					}
 					n.FinishedAt = now()
 					s.report(s.putNode(rid, *n))
@@ -244,6 +249,14 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 			diskFull = true
 			stopped = true
 			cancel(ErrDiskFull)
+		} else if result.Status == "failed" && failure == nil && res.budgetHeld {
+			// a node turned away at its start because what is left of a daily
+			// budget is held by runs already going: cancel sibling / downstream
+			// nodes and end canceled
+			result.Status = "canceled"
+			budgetHeld = true
+			stopped = true
+			cancel(ErrBudgetHeld)
 		}
 		*states[result.NodeID] = result
 		if err := s.putNode(rid, result); err != nil && failure == nil {
@@ -273,6 +286,8 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 		status, message = "canceled", ErrPowerSaving.Error()
 	case diskFull:
 		status, message = "canceled", ErrDiskFull.Error()
+	case budgetHeld:
+		status, message = "canceled", ErrBudgetHeld.Error()
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		status, message = "failed", policy.WorkflowTimeoutMsg
 	case ctx.Err() != nil:
@@ -303,6 +318,7 @@ type nodeResult struct {
 	taskPaused bool
 	powerHeld  bool
 	diskFull   bool
+	budgetHeld bool
 }
 
 func (s *Service) executeNode(ctx context.Context, rid string, n Node, state NodeRun, prompt, provider string, out chan<- nodeResult) {
@@ -321,7 +337,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		if s.ProviderBaseURL != nil {
 			baseURL = s.ProviderBaseURL(provider)
 		}
-		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) {
+		if _, retryable := policy.ClassifyAt(err.Error(), baseURL); !retryable || errors.Is(err, context.Canceled) || errors.Is(err, errExecutorPanic) || errors.Is(err, ErrTaskPaused) || errors.Is(err, ErrPowerSaving) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrBudgetHeld) {
 			break
 		}
 		if s.taskGoneFor(ctx)() { // no retry of a deleted task's node
@@ -357,7 +373,7 @@ func (s *Service) executeNode(ctx context.Context, rid string, n Node, state Nod
 		state.Status = "succeeded"
 		state.Output = output
 	}
-	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull)}
+	out <- nodeResult{run: state, taskPaused: errors.Is(err, ErrTaskPaused), powerHeld: errors.Is(err, ErrPowerSaving), diskFull: errors.Is(err, ErrDiskFull), budgetHeld: errors.Is(err, ErrBudgetHeld)}
 }
 
 // nodeAttempt scopes child callbacks to one attempt. Late callbacks cannot

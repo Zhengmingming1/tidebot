@@ -297,6 +297,11 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 			// turned away at its slot because free disk space is below the minimum
 			return "", workflow.ErrDiskFull
 		}
+		if errors.Is(err, errBudgetHeld) {
+			// turned away at its start because what is left of a daily budget is
+			// held by runs already going
+			return "", workflow.ErrBudgetHeld
+		}
 		if res.ErrorMessage != "" && !strings.Contains(err.Error(), res.ErrorMessage) {
 			// claude exits 1 after an API error: the provider's words (masked, as on
 			// the run page) say why, for the node's and the task's retry decision
@@ -399,6 +404,9 @@ func workflowRunError(status, msg string) error {
 		}
 		if strings.Contains(msg, workflow.ErrDiskFull.Error()) {
 			return &outsideStopError{err: err, cause: errDiskFull}
+		}
+		if strings.Contains(msg, workflow.ErrBudgetHeld.Error()) {
+			return &outsideStopError{err: err, cause: errBudgetHeld}
 		}
 		if strings.Contains(msg, workflow.ErrTaskDeleted.Error()) {
 			return &outsideStopError{err: err, cause: errTaskDeleted}

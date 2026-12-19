@@ -32,6 +32,10 @@ var (
 	// was about to start, so the workflow stopped rather than failing or tripping
 	// the task's breaker.
 	ErrDiskFull = errors.New("workflow stopped: disk full")
+	// ErrBudgetHeld: what is left of a daily budget was held by runs already going
+	// when a node was about to start, so the workflow stopped rather than failing
+	// or tripping the task's breaker; it can run once those runs end.
+	ErrBudgetHeld = errors.New("workflow stopped: budget held")
 )
 
 type Definition struct {

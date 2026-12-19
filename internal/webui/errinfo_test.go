@@ -215,6 +215,8 @@ func TestErrInfoRealErrors(t *testing.T) {
 		{"held back to save battery before this node started", "wf_not_started_power"},
 		{workflow.ErrDiskFull.Error(), "wf_task_disk"},
 		{"disk full before this node started", "wf_not_started_disk"},
+		{workflow.ErrBudgetHeld.Error(), "wf_task_budget"},
+		{"budget held before this node started", "wf_not_started_budget"},
 	} {
 		info := explainError(c.msg)
 		if info == nil || info.Code != c.code {

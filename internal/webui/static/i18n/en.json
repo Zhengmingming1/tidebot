@@ -2700,6 +2700,8 @@
   "wfe.wf_task_power": "On battery when its turn came, so the workflow was held back to save power. It runs once when power is back.",
   "wfe.wf_not_started_disk": "Low disk space, so this step did not start.",
   "wfe.wf_task_disk": "Free disk space is below the minimum, so the workflow stopped. Free some space and the next run will start normally.",
+  "wfe.wf_not_started_budget": "The rest of today's budget is held by runs already going, so this step did not start.",
+  "wfe.wf_task_budget": "The rest of today's budget is held by runs already going, so the workflow stopped. It can run once they finish, and the task isn't paused.",
   "wfe.wf_canceled": "Stopped while running.",
   "wfe.wf_deadline": "The workflow timed out.",
   "wfe.wf_panic": "The executor crashed.",

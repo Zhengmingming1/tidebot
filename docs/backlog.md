@@ -11759,3 +11759,33 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-19 08:10 Pacific/Honolulu (HST)：今日剩余预算被正在进行的运行预留时，工作流任务不再误判失败、发失败通知并触发熔断暂停（BUG，规则不一致 / 可靠性）
+
+接上一轮遗留的后续想法「同一套穿透链中，`errBudgetHeld` 在工作流任务上也尚未透传」。
+
+- **问题**：设置了可选的全局每日预算后，正在进行的运行会预留剩余额度；此时另一个单技能任务开始时 `holdRunBudget` 返回 `errBudgetHeld`，运行记为 `skipped`，不重试、不发 `run_failed`、不计熔断、不暂停任务，预留的运行结束后照常运行。但工作流任务的节点命中 `errBudgetHeld` 时，`executeWorkflowNode` 未转成工作流哨兵错误，引擎把节点与整次工作流判为 `failed`（`node a: skipped: budget blocked: … cap held by 1 running …`），发出 `run_failed`，连续 3 次即熔断暂停任务；第一步完成后第二步才遇到预留时，工作流同样 `failed` 并发 `run_failed`。
+- **改法**（不加任何限制；预算真正用完的拒绝、订阅类不计费的运行照旧）：
+  - `internal/workflow/types.go` 新增 `ErrBudgetHeld`（`workflow stopped: budget held`）；`internal/workflow/engine.go` 收到后不重试节点，取消同级与下游待执行节点（`budget held before this node started`），整次工作流以 `canceled` 结束（中途遇到时保留已完成步骤的结果）。
+  - `internal/app/workflow_run.go` 在 `executeWorkflowNode` 中将 `errBudgetHeld` 转为 `workflow.ErrBudgetHeld`，并在 `workflowRunError` 中解包为 `errBudgetHeld`，`runWithPolicy` 因此 0 重试、0 熔断；`canceled` 的工作流不发 `run_failed`。
+  - `internal/webui/errinfo.go` 与中英文 i18n 补 `wf_task_budget` / `wf_not_started_budget` 两条说明（无布局改动）。
+- **前后对比**（全局每日预算 $0.055，另一任务的长运行预留全部余额；deepseek 按量计费）：
+
+| 场景 | 改前（HEAD `f6a79d8`） | 改后 |
+|---|---|---|
+| 预算被预留时连续 4 次定时触发工作流任务 | 工作流 `failed`，发 `run_failed`，第 3 次后熔断暂停（复现运行中任务 paused、连续失败 3） | 4 次均 `canceled`「workflow stopped: budget held」，节点 `skipped`，0 `run_failed`、0 熔断、任务 `active` |
+| 预留的长运行结束后 | 任务已暂停，不再运行 | 下一次工作流成功 |
+| 第一步成功后预算被预留，第二步开始 | 第一步 `succeeded`、第二步 `failed`，工作流 `failed`，`run_failed` 1 条，连续失败 1 | 第一步 `succeeded`、第二步 `canceled`（子运行 `skipped`），工作流 `canceled`，0 `run_failed`、0 熔断 |
+
+- **测试**：`internal/app/workflow_budgetheld_test.go` 新增 `TestBudgetHeldSkipsWorkflowTask`、`TestBudgetHeldStopsWorkflowMidRun`（在 HEAD 上均失败复现）；`internal/workflow/task_gone_test.go` 新增 `TestBudgetHeldCancelsRunWithoutRetry`；`internal/webui/errinfo_test.go` 补两条新码。`go build ./...`、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1`（workflow、webui、app 相关）、`go vet ./...`（含 GOOS=windows / darwin）、`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过。
+- **界面**：只新增两条工作流报错文案，无布局改动，无需截图。
+- **灵感**：无。
+
+**心得**：复现预算相关问题时，先确认任务实际使用的服务商是按量计费的：测试默认服务商 `kimi-coding` 是订阅制，不预留金额，工作流节点照常成功，看起来像没有 bug。
+
+**后续想法**：
+- `runWithPolicy` 还会把 `errAccountingPending`（上一次运行的花费尚未写入账本）当作临时状况等待，工作流任务的节点遇到它时是否同样被判为失败，值得按同一穿透链检查。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
