@@ -17,9 +17,10 @@ import (
 // spent so far, which the live ledger already counts) is what it adds on top
 // of the ledger, so nothing is counted twice.
 type holdSet struct {
-	mu   sync.Mutex
-	next uint64
-	m    map[uint64]*hold
+	mu      sync.Mutex
+	next    uint64
+	m       map[uint64]*hold
+	changed chan struct{} // closed when a hold is released
 }
 
 type hold struct {
@@ -30,6 +31,7 @@ type hold struct {
 	tokens, spentTokens int64
 	accountingAt        time.Time
 	fx                  *pricing.FX // launch valuation for policy holds
+	group               string      // reservation group (nodes of one workflow run), "" otherwise
 }
 
 // Hold is one admitted run's reservation. The zero / nil Hold is a no-op.
@@ -85,8 +87,62 @@ func (h *Hold) Release() {
 	}
 	hs := &h.s.holds
 	hs.mu.Lock()
-	delete(hs.m, h.id)
+	if _, ok := hs.m[h.id]; ok {
+		delete(hs.m, h.id)
+		if hs.changed != nil {
+			close(hs.changed)
+			hs.changed = nil
+		}
+	}
 	hs.mu.Unlock()
+}
+
+// SetGroup marks which reservation group this hold belongs to (the workflow run
+// whose node took it). Holds of one group are nodes of the same workflow run.
+func (h *Hold) SetGroup(group string) {
+	if h == nil || h.s == nil {
+		return
+	}
+	hs := &h.s.holds
+	hs.mu.Lock()
+	if x := hs.m[h.id]; x != nil {
+		x.group = group
+	}
+	hs.mu.Unlock()
+}
+
+// HoldGroups lists the groups of today's holds that still reserve money or tokens
+// ("" for runs outside any group).
+func (s *Service) HoldGroups() []string {
+	if s == nil {
+		return nil
+	}
+	day := s.Today()
+	hs := &s.holds
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	var out []string
+	for _, x := range hs.m {
+		if x.day != day {
+			continue
+		}
+		if x.cap-x.spent > 0 || x.tokens-x.spentTokens > 0 {
+			out = append(out, x.group)
+		}
+	}
+	return out
+}
+
+// HoldReleased is closed the next time a hold is released (after the returned
+// channel is taken). Waiters re-check and take a new channel after each wake.
+func (s *Service) HoldReleased() <-chan struct{} {
+	hs := &s.holds
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	if hs.changed == nil {
+		hs.changed = make(chan struct{})
+	}
+	return hs.changed
 }
 
 // Held returns the unspent part of today's holds that count against a budget

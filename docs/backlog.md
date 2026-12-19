@@ -11866,3 +11866,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 00:02 Pacific/Honolulu (HST)：设了每日预算时，并行节点的工作流不再被自己的兄弟节点当成「预算被预留」而取消（BUG，预算 / 工作流）
+
+- **问题**：设置了可选的全局每日预算后，没有自带上限的节点开始时会把当天剩余额度全部预留（`ReserveRunPolicy`）。工作流默认最多 2 个节点并行；两个没有依赖关系的节点同时开始时，先开始的那个预留了全部余额，后开始的兄弟节点在 `AtStart` 被判为 `errBudgetHeld`（`skipped: budget blocked: global/ daily USD cap held by 1 running (0.0000+5.0000/5.0000)`），上一轮刚加上的透传把它变成 `workflow.ErrBudgetHeld`，整次工作流以 `canceled`「workflow stopped: budget held」结束——尽管没有任何别的运行在占用预算。每日预算只要设了且还有余额，这类并行工作流就跑不完。
+- **改法**（不放宽任何预算：仍由预留保证并发运行合计不超当天余额，只是兄弟节点等前一个节点结束、预留释放后再预留）：
+  - `internal/cost/hold.go`：`hold` 增加 `group`；`Hold.SetGroup`、`Service.HoldGroups`（仍在预留的今日 hold 所属分组）、`Service.HoldReleased`（下一次有 hold 释放时关闭的通道，先订阅再检查，不会漏掉释放）。
+  - `internal/app/admitstart.go`：`admitAtStart` 对工作流节点的运行把 hold 标为 `wf:<workflow run id>`；若预留返回 `errBudgetHeld` 且同一工作流运行的节点仍持有预留，就等 hold 释放后重试；兄弟节点都释放后若仍被别的运行预留，照旧返回 `errBudgetHeld`。运行被停止 / 退出时 `runCtx` 取消，等待立即结束。非工作流运行、真正的预算用完（breach）行为不变。
+- **前后对比**（全局每日预算 $5，deepseek 按量计费，两个并行节点、无其它运行）：
+
+| 场景 | 改前（HEAD `64b1e82`） | 改后 |
+|---|---|---|
+| 并行两节点工作流定时运行 | 工作流 `canceled`「workflow stopped: budget held」，一个节点 `skipped`（cap held by 1 running），另一个 `canceled` | 工作流 `succeeded`，2 个节点运行均 `succeeded`，0 `skipped`，0 `run_failed`，结束后 0 个 hold |
+| 另一任务的长运行占满余额 | `canceled`「workflow stopped: budget held」，0.04 s 返回 | 不变 |
+| 兄弟节点等待预算期间停止工作流 | — | 立即结束为 `canceled`「workflow stopped by user」 |
+
+- **测试**：`internal/app/workflow_parallel_budget_test.go` 新增 `TestParallelWorkflowNodesShareDailyBudget`（在 HEAD 的 `admitstart.go` 上失败复现）、`TestParallelWorkflowNodeHeldByOtherRunStillCancels`、`TestParallelWorkflowNodeBudgetWaitStops`。`go build ./...`、`go test -count=1 ./...`、`go test -race -count=1 ./internal/app ./internal/cost ./internal/workflow`、`go test -race -count=5`（新测试 + `TestBudgetHeld*`）、`go vet ./...`（含 GOOS=windows、darwin/arm64）、`gofmt -l`、`scripts/check-i18n.py` 全部通过。
+- **界面**：无 UI 改动。
+- **灵感**：无。
+
+**心得**：「预算被正在运行的运行预留」不一定是别的任务：同一工作流的并行节点彼此也会预留。凡是把 `errBudgetHeld` 当作「稍后再来」处理的地方，都要考虑持有者是不是同一次工作流自己的节点。
+
+**后续想法**：
+- 等待兄弟节点预算的节点占着运行名额，且运行页显示为运行中；可以考虑在等待时让出名额或显示「等待预算」（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

@@ -10,6 +10,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/db"
 	"github.com/Zhengmingming1/tidebot/internal/provider"
 	"github.com/Zhengmingming1/tidebot/internal/runner"
+	"github.com/Zhengmingming1/tidebot/internal/workflow"
 )
 
 // startReservation is the budget/quota hold taken at actual launch.
@@ -118,9 +119,49 @@ func (a *App) admitRunRetry(ctx context.Context, what, id, taskID, bucket string
 // stop or shutdown on runCtx still aborts before the run starts.
 func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket string, prof provider.Profile, callerCap float64) (startReservation, error) {
 	var res startReservation
-	err := a.retryStartOp(runCtx, "admit at start", o.RunID, func(wctx context.Context) error {
-		return a.admitAtStartOnce(wctx, o, bucket, prof, callerCap, &res)
-	})
+	attempt := func() error {
+		return a.retryStartOp(runCtx, "admit at start", o.RunID, func(wctx context.Context) error {
+			return a.admitAtStartOnce(wctx, o, bucket, prof, callerCap, &res)
+		})
+	}
+	err := attempt()
+	// Parallel nodes of one workflow run: a node with no cap of its own reserves
+	// all that is left of a daily budget, so a sibling starting meanwhile is
+	// turned away as "budget held" and the whole workflow ended canceled, though
+	// nothing else was running. The sibling's reservation only lasts until it
+	// ends: wait for a hold to be released and try again, as long as the budget
+	// is held by a node of this same workflow run. Held by another run, or any
+	// other refusal, is returned as before.
+	if ri, ok := workflow.RunFrom(runCtx); ok && ri.RunID != "" {
+		group := "wf:" + ri.RunID
+		for errors.Is(err, errBudgetHeld) {
+			// subscribe before looking, so a release in between is not missed
+			released := a.Cost.HoldReleased()
+			if !a.budgetHeldByGroup(group) {
+				// no node of this workflow run holds it any more: one last try
+				// tells whether it is free now or another run holds it
+				if runCtx.Err() == nil {
+					err = attempt()
+				}
+				if errors.Is(err, errBudgetHeld) && a.budgetHeldByGroup(group) {
+					continue // another node of this workflow run took it meanwhile
+				}
+				break
+			}
+			select {
+			case <-released:
+			case <-runCtx.Done():
+				return res, err
+			}
+			if runCtx.Err() != nil {
+				return res, err
+			}
+			err = attempt()
+		}
+		if res.hold != nil {
+			res.hold.SetGroup(group)
+		}
+	}
 	if err != nil {
 		a.releaseStartReservation(&res)
 		return startReservation{}, err
@@ -175,4 +216,18 @@ func (a *App) releaseStartReservationLocked(res *startReservation) {
 		delete(a.quotaHolds, res.launchedID)
 		res.launchedID = ""
 	}
+}
+
+// budgetHeldByGroup reports whether a node run of the workflow run group still
+// reserves part of today's budgets.
+func (a *App) budgetHeldByGroup(group string) bool {
+	if a.Cost == nil {
+		return false
+	}
+	for _, g := range a.Cost.HoldGroups() {
+		if g == group {
+			return true
+		}
+	}
+	return false
 }
