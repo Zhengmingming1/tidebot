@@ -232,6 +232,7 @@ func (a *App) Close() error {
 	if a.Sched != nil {
 		a.Sched.Stop()
 	}
+	a.stopPowerWatch()
 	a.stopPolicyRuns()
 	a.stopSkillSetEvals()
 	a.stopWorkflows()

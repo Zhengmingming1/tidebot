@@ -11985,3 +11985,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 16:03 Pacific/Honolulu (HST)：修复省电轮询在免打扰期间清空等待集合后永久卡死，以及退出时未停止轮询导致 goroutine 泄漏与关闭后访问数据库（BUG，电源感知 / 生命周期）
+
+- **问题**：
+  1. **免打扰期间等待集合清空导致省电轮询永久失活**：任务在低电量下被省电暂缓（`holdForPower`）后会启动 `watchPower` 后台轮询。若在免打扰时段内，等待中的最后一个任务被手动跑成功（`dropPowerHold`）或删除（`taskDeleted`），等待集合 `w.deferred` 变空；下一次轮询触发 `powerTick` 时，免打扰分支直接返回 `len(w.deferred) == 0` 而**未将 `w.watching` 置为 `false`**。`watchPower` 看到 `0` 后退出，但 `w.watching` 永久卡在 `true`；此后进程生命周期内再有任务被省电暂缓，`holdForPower` 见 `w.watching == true` 不再启动轮询，插回电源也永远不会补跑。
+  2. **`power.settings` 与 `watchPower` 并发竞争导致重复轮询**：切换省电模式时会直接调用 `powerTick` 清空 `w.watching`，但原本处于 `time.Sleep` 的旧 `watchPower` 未被唤醒退出；紧接着再有任务暂缓会再起一个 `watchPower`，造成多协程重复轮询。
+  3. **退出未停止 `watchPower`**：`watchPower` 使用不可中断的 `time.Sleep`，且 `App.Close` / `Daemon.Stop` 未停止或等待它；关闭后轮询仍继续读电量和访问已关闭数据库，测试中 1 小时周期的轮询协程也会泄漏到进程结束。
+- **改法**：
+  - `internal/app/powersave.go`：给 `powerWatch` 增加当前轮询专属的 `stop chan struct{}`、`closed bool` 与 `wg sync.WaitGroup`，新增 `stopWatcherLocked()` 与幂等的 `stopPowerWatch()`。`watchPower` 改用 `time.NewTimer` + `select <-stop`，`forgetPowerHold` 与 `powerTick`（含空集合前置短路与免打扰分支）在等待集合为空时统一调用 `stopWatcherLocked()` 立即唤醒并退出当前轮询；退出中（`w.closed`）不再起新轮询、也不删除已持久化的 `power.deferred`，重启后仍可恢复。
+  - `internal/app/app.go`、`internal/app/daemon.go`：`App.Close()` 与 `Daemon.Stop()` 在 `Sched.Stop()` 之后、`stopPolicyRuns()` 之前调用 `stopPowerWatch()`，确保退出前无在途补跑、无关闭后访问数据库、无协程泄漏。
+- **改前 / 改后**：
+  - 免打扰期间清空等待集合后再暂缓新任务并插电：改前 `TestPowerWatchSurvivesQuietHoursDrain` 超时失败（永远不补跑）；改后自动补跑成功且 `watching` 归 `false`。
+  - `App.Close()` 之后省电轮询读电量次数：改前 `TestPowerWatchStopsOnClose` 在关闭后仍继续读取（2 → 8 次）且长间隔协程不退出；改后 0 次关闭后读取、1 小时周期轮询在关闭时立即退出且 `power.deferred` 持久化保留。
+- **测试**：
+  - `internal/app/powersave_watch_test.go` 新增 `TestPowerWatchSurvivesQuietHoursDrain`、`TestPowerWatchSettingsToggleCatchUp`、`TestPowerWatchStopsOnClose`（覆盖短间隔立即停机与 1 小时间隔快速退出 + 重启恢复）。
+  - `gofmt -l`、`go build ./...`、`go vet ./...`（含 `GOOS=windows`、`GOOS=darwin GOARCH=arm64`）、`go test -count=1 ./...`、`go test -race -count=5 -run TestPowerWatch ./internal/app`、`go test -race -count=1 -run 'TestPower|TestQuiet|TestDaemon|TestTaskDeleted' ./internal/app` 全部通过。
+- **界面**：无 UI 改动。
+- **灵感**：无。
+
+**心得**：把「后台轮询协程是否存活」的状态位（`watching`）交给外部函数在不同提前返回分支里维护，极易在免打扰或外部手动触发等分支漏清或与在途协程错位。给每代轮询配独立 `stop` channel 并通过单一 `stopWatcherLocked` 收口，同时接入 `Close` / `Stop`，可一次性消除卡死、重复启动与退出泄漏三类问题。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

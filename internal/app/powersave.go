@@ -61,7 +61,20 @@ type powerWatch struct {
 	at       time.Time
 	deferred map[string]time.Time // task id → first held-back run
 	watching bool
+	closed   bool
+	stop     chan struct{} // closes the active watchPower goroutine (nil when !watching)
+	wg       sync.WaitGroup
 	every    time.Duration // tests shrink this
+}
+
+// stopWatcherLocked signals the active watchPower goroutine (if any) to exit
+// and clears watching. Caller must hold w.mu.
+func (w *powerWatch) stopWatcherLocked() {
+	if w.stop != nil {
+		close(w.stop)
+		w.stop = nil
+	}
+	w.watching = false
 }
 
 func validPowerMode(m string) bool {
@@ -220,9 +233,16 @@ func (a *App) holdForPower(taskID string, at time.Time) bool {
 	if !had {
 		w.deferred[taskID] = at
 	}
-	if !w.watching {
+	if !w.watching && !w.closed {
 		w.watching = true
-		go a.watchPower()
+		stop := make(chan struct{})
+		w.stop = stop
+		every := w.every
+		if every <= 0 {
+			every = powerRecheck
+		}
+		w.wg.Add(1)
+		go a.watchPower(stop, every)
 	}
 	return !had
 }
@@ -285,6 +305,9 @@ func (a *App) forgetPowerHold(ctx context.Context, taskID string) bool {
 	w.mu.Lock()
 	_, had := w.deferred[taskID]
 	delete(w.deferred, taskID)
+	if len(w.deferred) == 0 {
+		w.stopWatcherLocked()
+	}
 	w.mu.Unlock()
 	if had {
 		a.savePowerDeferred(ctx)
@@ -299,34 +322,78 @@ func (a *App) PowerWaiting() int {
 	return len(a.power.deferred)
 }
 
-func (a *App) watchPower() {
-	every := a.power.every
-	if every <= 0 {
-		every = powerRecheck
-	}
+// stopPowerWatch stops the power watcher (if running) and waits for any
+// in-flight tick to finish so shutdown neither spawns catch-up runs nor leaks
+// a sleeping goroutine. Persisted power.deferred entries are left intact for
+// the next startup. Safe to call more than once.
+func (a *App) stopPowerWatch() {
+	w := &a.power
+	w.mu.Lock()
+	w.closed = true
+	w.stopWatcherLocked()
+	w.mu.Unlock()
+	w.wg.Wait()
+}
+
+func (a *App) watchPower(stop <-chan struct{}, every time.Duration) {
+	w := &a.power
+	defer w.wg.Done()
+	timer := time.NewTimer(every)
+	defer timer.Stop()
 	for {
-		time.Sleep(every)
-		if a.powerTick(context.Background(), time.Now()) == 0 {
+		select {
+		case <-stop:
 			return
+		case <-timer.C:
 		}
+		a.powerTick(context.Background(), time.Now())
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		timer.Reset(every)
 	}
 }
 
 // powerTick releases the tasks that may run now and returns how many still wait.
-// When none wait, the watcher stops (watching is cleared under the same lock).
+// When none wait, the watcher is signaled to stop and watching is cleared under
+// the same lock.
 func (a *App) powerTick(ctx context.Context, now time.Time) int {
 	w := &a.power
+	w.mu.Lock()
+	if w.closed || len(w.deferred) == 0 {
+		left := len(w.deferred)
+		if left == 0 {
+			w.stopWatcherLocked()
+		}
+		w.mu.Unlock()
+		return left
+	}
+	w.mu.Unlock()
 	// Quiet hours hold scheduled runs, held-back ones too: they go once the window is over.
 	if a.Sched != nil {
 		if in, _ := a.Sched.QuietState(now); in {
 			w.mu.Lock()
-			defer w.mu.Unlock()
-			return len(w.deferred)
+			left := len(w.deferred)
+			if left == 0 {
+				w.stopWatcherLocked()
+			}
+			w.mu.Unlock()
+			return left
 		}
 	}
 	mode := a.PowerMode(ctx)
 	st := a.powerState(true)
 	w.mu.Lock()
+	if w.closed || len(w.deferred) == 0 {
+		left := len(w.deferred)
+		if left == 0 {
+			w.stopWatcherLocked()
+		}
+		w.mu.Unlock()
+		return left
+	}
 	ids := make([]string, 0, len(w.deferred))
 	for id := range w.deferred {
 		ids = append(ids, id)
@@ -339,6 +406,10 @@ func (a *App) powerTick(ctx context.Context, now time.Time) int {
 			continue
 		}
 		w.mu.Lock()
+		if w.closed {
+			w.mu.Unlock()
+			break
+		}
 		first, ok := w.deferred[id]
 		delete(w.deferred, id)
 		w.mu.Unlock()
@@ -352,11 +423,11 @@ func (a *App) powerTick(ctx context.Context, now time.Time) int {
 		a.savePowerDeferred(ctx)
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	left := len(w.deferred)
 	if left == 0 {
-		w.watching = false
+		w.stopWatcherLocked()
 	}
+	w.mu.Unlock()
 	return left
 }
 

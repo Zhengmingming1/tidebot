@@ -123,6 +123,7 @@ func (d *Daemon) Stop() {
 	d.once.Do(func() {
 		d.stopBackground()
 		d.a.Sched.Stop()
+		d.a.stopPowerWatch()
 		d.a.stopPolicyRuns()
 		d.a.stopSkillSetEvals()
 		d.a.stopWorkflows()
