@@ -430,6 +430,12 @@ func applyTaskHold(d *taskDTO, holds map[string]TaskHold) {
 	if !h.PowerSince.IsZero() {
 		d.PowerHeldSince = h.PowerSince.UTC().Format(time.RFC3339)
 	}
+	if !h.SchedSince.IsZero() {
+		d.SchedHeldSince, d.SchedHeldWhy = h.SchedSince.UTC().Format(time.RFC3339), h.SchedWhy
+		if !h.SchedUntil.IsZero() {
+			d.SchedHeldUntil = h.SchedUntil.UTC().Format(time.RFC3339)
+		}
+	}
 }
 
 // taskDetail: the body of GET /api/tasks/{id} (also embedded in the run page's answer).

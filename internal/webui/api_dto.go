@@ -78,6 +78,12 @@ type taskDTO struct {
 	RetryAt        string `json:"retry_at,omitempty"`
 	RetryAttempt   int    `json:"retry_attempt,omitempty"`
 	PowerHeldSince string `json:"power_held_since,omitempty"`
+	// SchedHeldSince: a scheduled run held at its slot by "pause all" or quiet hours
+	// (since then); it runs once both are over. SchedHeldWhy: "paused", "quiet" or
+	// "" (about to run); SchedHeldUntil: when the hold is known to end (RFC 3339 UTC).
+	SchedHeldSince string `json:"sched_held_since,omitempty"`
+	SchedHeldWhy   string `json:"sched_held_why,omitempty"`
+	SchedHeldUntil string `json:"sched_held_until,omitempty"`
 	// SkipRuns: upcoming fire times skipped by hand (RFC 3339 UTC, oldest first); the
 	// schedule stays on and next_run_at is already the run after them.
 	SkipRuns []string `json:"skip_runs,omitempty"`

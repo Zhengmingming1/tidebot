@@ -143,7 +143,7 @@ func (s *Server) policyWaitSig() string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		h := holds[id]
-		fmt.Fprintf(&b, "h%s=%d.%d.%d;", id, h.RetryAt.Unix(), h.RetryAttempt, h.PowerSince.Unix())
+		fmt.Fprintf(&b, "h%s=%d.%d.%d.%d.%d.%s;", id, h.RetryAt.Unix(), h.RetryAttempt, h.PowerSince.Unix(), h.SchedSince.Unix(), h.SchedUntil.Unix(), h.SchedWhy)
 	}
 	return shortHash(b.String())
 }

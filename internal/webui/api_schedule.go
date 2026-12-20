@@ -37,6 +37,11 @@ type scheduleItem struct {
 	Kind    string `json:"kind,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 	Since   string `json:"since,omitempty"`
+	// Why: kind "sched" only: "paused", "quiet", or "" when the hold is over.
+	Why string `json:"why,omitempty"`
+	// Until: kind "sched" only: when the hold is known to end (RFC3339 UTC); empty
+	// when all schedules are paused with no end time.
+	Until string `json:"until,omitempty"`
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -186,6 +191,16 @@ func (s *Server) promisedRuns(ctx context.Context, list []scheduleItem, now, end
 			// no time of its own: listed first, as the next thing that runs once plugged in
 			extra = append(extra, scheduleItem{TaskID: id, TaskName: x.name, Cron: x.cron, At: utc(now), Kind: "power", Since: utc(h.PowerSince)})
 		}
+		if !h.SchedSince.IsZero() {
+			// At = when the hold ends, if known; otherwise now (listed first, like power)
+			at := h.SchedUntil
+			if at.IsZero() || at.Before(now) {
+				at = now
+			}
+			if !at.After(end) {
+				extra = append(extra, scheduleItem{TaskID: id, TaskName: x.name, Cron: x.cron, At: utc(at), Kind: "sched", Since: utc(h.SchedSince), Why: h.SchedWhy, Until: utcOrEmpty(h.SchedUntil)})
+			}
+		}
 	}
 	for id, slot := range quiet {
 		if x, ok := names[id]; ok && !quietEnd.After(end) {
@@ -254,4 +269,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"active_runs": active,
 		"timezone":    s.loc().String(),
 	})
+}
+
+func utcOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

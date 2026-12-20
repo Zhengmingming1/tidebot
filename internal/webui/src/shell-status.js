@@ -80,6 +80,13 @@
     var label = T("td.wait_" + w), tip = T("td.wait_" + w + "_tip");
     return '<span class="pill info' + (small ? " sm" : "") + ' pw-pill" tabindex="0" data-tip="' + esc(tip) + '" aria-label="' + esc(label) + '">' + esc(label) + "</span>";
   }
+  // A scheduled run held at its slot by "pause all" or quiet hours: [label, tooltip].
+  // It runs once both are over (at the known end, or when schedules are resumed).
+  function schedHoldText(why, until, since) {
+    var k = why === "quiet" && until ? "quiet" : why === "paused" ? (until ? "paused" : "manual") : "soon";
+    var p = { t: until ? clock(until) : "", s: when(since), e: until ? when(until) : "" };
+    return [T("td.hold_sched_" + k, p), T("td.hold_sched_" + k + "_tip", p)];
+  }
   // A failed scheduled run waiting for its automatic retry, or one held back to
   // save battery until power is back: next to only "next: tomorrow 09:00" the
   // slot read as lost. Shown on active tasks (a paused task's retry does not run).
@@ -91,6 +98,10 @@
     };
     if (t.retry_at) out += pill("info th-retry", T("td.hold_retry", { t: clock(t.retry_at) }), T("td.hold_retry_tip", { t: when(t.retry_at), n: t.retry_attempt || 1 }));
     if (t.power_held_since) out += pill("warn th-power", T("td.hold_power"), T("td.hold_power_tip", { t: when(t.power_held_since) }));
+    if (t.sched_held_since) {
+      var sh = schedHoldText(t.sched_held_why, t.sched_held_until, t.sched_held_since);
+      out += pill("info th-sched", sh[0], sh[1]);
+    }
     return out;
   }
   // a workflow task's skills live in the workflow's nodes: a missing one is fixed there

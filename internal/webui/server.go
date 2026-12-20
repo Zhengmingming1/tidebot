@@ -122,6 +122,11 @@ type TaskHold struct {
 	RetryAt      time.Time // a failed scheduled run is retried then
 	RetryAttempt int       // which retry that is (1 = first)
 	PowerSince   time.Time // a scheduled run held back to save battery since then
+	// A scheduled run held at its slot by "pause all" or quiet hours since then
+	// (sched.deferred): it runs once when both are over, unless catch-up is off.
+	SchedSince time.Time
+	SchedUntil time.Time // when that hold is known to end (zero: paused with no end)
+	SchedWhy   string    // "paused", "quiet", or "" when both are over and it is about to run
 }
 
 // Server is a togglable HTTP listener.

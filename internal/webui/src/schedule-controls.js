@@ -239,12 +239,17 @@
       tm = ""; icon = "bolt";
       line = T("td.hold_power");
       tip = T("td.hold_power_tip", { t: when(s.since) });
+    } else if (s.kind === "sched") {
+      var sk = s.why === "quiet" && s.until ? "quiet" : s.why === "paused" ? (s.until ? "paused" : "manual") : "soon";
+      tm = s.until && sk !== "soon" ? clock(s.until) : ""; icon = sk === "quiet" ? "moon" : "pause";
+      line = T("td.hold_sched_" + sk, { t: s.until ? clock(s.until) : "" });
+      tip = T("td.hold_sched_" + sk + "_tip", { s: when(s.since), e: s.until ? when(s.until) : "" });
     } else {
       tm = clock(s.at); icon = "moon";
       line = T("home.row_catchup", { t: clock(s.since) });
       tip = T("home.row_catchup_tip", { t: when(s.since), e: when(s.at) });
     }
-    var rel = s.kind === "power" ? "" : relDay(s.at) + " · ";
+    var rel = tm ? relDay(s.at) + " · " : "";
     return '<li data-at="' + esc(s.at) + '" data-task="' + esc(s.task_id) + '" data-kind="' + esc(s.kind) + '" class="promised ' + esc("pr-" + s.kind) + '"><span class="tl-dot"></span><span class="tl-time">' + (tm ? esc(tm) : ic(icon, "sm")) + '</span><div class="tl-name"><strong>' + esc(s.task_name) + "</strong><small>" + esc(rel) + '<span class="tl-promised" data-tip="' + esc(tip + (s.cron ? "\n" + cronHuman(s.cron) : "")) + '">' + ic(icon, "sm") + esc(line) + "</span>" + homeSkillPill(s) + "</small></div>" +
       '<span class="tl-skip-ph" aria-hidden="true"></span><a class="link" href="#/tasks/' + enc(s.task_id) + '" aria-label="' + esc(s.task_name) + '">' + ic("chev", "sm") + "</a></li>";
   }
