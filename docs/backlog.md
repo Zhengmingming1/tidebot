@@ -12033,3 +12033,29 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+
+## 2026-12-20 06:01 Pacific/Honolulu (HST)：暂停全部定时与免打扰时段内，定时任务的自动重试不再照跑（BUG，调度 / 重试）
+
+- **问题**：定时运行失败后会在 1–5 分钟后触发自动重试（`runRetry`）。此前 `runRetry` 只检查单个任务是否被暂停或删除（`taskStillRunnable`）以及是否已被更新运行覆盖（`retrySuperseded`），完全不检查「暂停全部定时」（`Sched.PauseState`）与「免打扰时段」（`Sched.QuietState`）。结果：用户点击暂停全部定时或进入免打扰时段后，之前已排队的自动重试仍照常启动、占用资源并产生花费；若重启时仍处于暂停/免打扰，`restorePolicyRetries` 也会在 1 分钟后照跑。
+- **改法**（不加任何限制；手动运行、按钮、Webhook 照旧不受影响）：
+  - 新增 `internal/app/retry_gate.go`：`retryGate` 统一检查 `Sched.PauseState(now)` 与 `Sched.QuietState(now)`；命中时由 `parkPolicyRetry` 将重试暂存到 `policyRuns.gated`（不执行、也不在暂停/免打扰期间提前发送失败通知），并持久化到 `policy.retries`；有明确结束时间（定时暂停或免打扰）时同步更新 `TaskHolds()` 的预计重试时间并挂定时器到点自动唤醒。
+  - 在 `SetSchedPause`、`onSchedPauseEnded`、`SetQuiet` 中调用 `wakeGatedRetries`，提前恢复、修改暂停时长或关闭免打扰时立即重新评估（若此时仍落入另一闸门如免打扰则继续挂起）；唤醒后按 `taskStillRunnable`、`retrySuperseded` 及补跑策略（`Catchup == "skip"` 或超过宽限期则放弃并补发之前的失败通知，经免打扰挂起时宽限期从免打扰结束算起，与 `powersave.go` 一致）决定是否运行。
+  - `dropPendingRetries`（任务删除或手动成功恢复）、`stopPolicyRuns`（退出时冲刷失败通知并保留 `policy.retries` 供重启恢复）、`savePolicyRetries`、`TaskHolds` 全部覆盖 `s.gated`，并发与停机均纳入 `s.wg`。
+- **改前 / 改后**：
+  - 暂停全部定时（手动/定时）或免打扰期间到点的自动重试：改前照常启动运行并花费；改后 0 次运行、0 条期间失败通知，`policy.retries` 与 `TaskHolds()` 保留等待状态。
+  - 恢复定时 / 定时暂停到期 / 免打扰结束或关闭后：改后自动唤醒并按补跑规则恰好重试 1 次；期间手动成功或删除任务立即取消，不重复运行。
+- **测试**：
+  - `internal/app/retry_gate_test.go` 新增 8 项测试（`TestRetryWaitsForManualSchedulePause`、`TestRetryWaitsForTimedSchedulePause`、`TestRetryWaitsForQuietHours`、`TestGatedRetryCanceledByManualSuccessOrDelete`、`TestGatedRetryExpiredAndSkipPolicyOnResume`、`TestGatedRetrySurvivesRestartAndFlushesNoticeAtQuit`、`TestGatedRetryQuietHoursGraceCountsFromWindowEnd`、`TestGatedRetryResumeIntoQuietHoursStaysHeld`）。
+  - `gofmt -l`、`go build ./...`、`go vet ./...`（含 `GOOS=windows`、`GOOS=darwin GOARCH=arm64`）、`go test -count=1 ./...`（48 个包全部通过）、`go test -race -count=3 -run 'TestRetry|TestGatedRetry|TestPendingRetry|TestManualSuccess|TestDroppedRetry' ./internal/app`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：无 UI 改动（任务页与日程页复用 `TaskHolds()`，免打扰或定时暂停期间会直接显示到结束时间点的重试时间）。
+- **灵感**：延续 `internal/app/powersave.go` 跨免打扰/暂停全部定时挂起并按免打扰结束重算补跑窗口的做法，以及 Sidekiq retry set（`sidekiq/sidekiq` `lib/sidekiq/job_retry.rb`）将待重试任务留在持久化集合中直至可运行的思路。
+
+**心得**：把定时任务的三个「后台延后执行」入口对照起来看（调度器 poll、省电接电补跑、失败自动重试），前两者已收口到 `PauseState` + `QuietState`，补齐自动重试后「暂停全部定时」与「免打扰」的语义终于完整一致。
+
+**后续想法**：
+- 排队等名额、在免打扰开始或暂停全部定时之后才轮到的定时运行，是否应在拿到名额时再检查并转入补跑，待查。
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

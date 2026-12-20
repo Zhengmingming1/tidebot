@@ -136,8 +136,9 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 		rctx := context.WithValue(ctx, failureSinkKey{}, (*failureSink)(nil))
 		delay := a.retryDelay(wait)
 		since := time.Now()
+		due := since.Add(delay)
 		keep := newStoredRetry(task.ID, attempt+1, bucket, since, delay)
-		if a.schedulePolicyRetry(rctx, delay, next, &keep, func() { a.runRetry(rctx, task, bucket, attempt+1, next, since) }) {
+		if a.schedulePolicyRetry(rctx, delay, next, &keep, func() { a.runRetryDue(rctx, task, bucket, attempt+1, next, since, due) }) {
 			passed = true
 		}
 		return

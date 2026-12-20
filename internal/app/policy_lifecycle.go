@@ -31,7 +31,10 @@ type policyRunState struct {
 	timers map[*time.Timer]*Event
 	// kept: the pending retries as stored in settings (policy.retries), so a
 	// restart resumes them (see restorePolicyRetries); saveMu orders the writes
-	kept   map[*time.Timer]storedRetry
+	kept map[*time.Timer]storedRetry
+	// gated: retries that came due while schedules were paused or quiet hours
+	// were active; parked until the hold ends (retry_gate.go)
+	gated  map[*gatedRetry]struct{}
 	saveMu sync.Mutex
 	// dropped: failure notices whose retry will never run because tidebot is
 	// quitting; flushPolicyNotices writes them before the database closes
@@ -266,6 +269,15 @@ func (a *App) stopPolicyRuns() {
 		delete(s.timers, timer)
 		if held != nil {
 			notices = append(notices, *held)
+		}
+	}
+	for g := range s.gated {
+		if g.timer != nil {
+			g.timer.Stop()
+		}
+		delete(s.gated, g)
+		if g.held != nil {
+			notices = append(notices, *g.held)
 		}
 	}
 	s.dropped = append(s.dropped, notices...)

@@ -72,6 +72,16 @@ func (a *App) dropPendingRetries(ctx context.Context, taskID string) int {
 		delete(s.timers, timer)
 		n++
 	}
+	for g := range s.gated {
+		if g.task.ID != taskID {
+			continue
+		}
+		if g.timer != nil {
+			g.timer.Stop()
+		}
+		delete(s.gated, g)
+		n++
+	}
 	s.mu.Unlock()
 	if n > 0 {
 		a.savePolicyRetries(ctx)
@@ -83,8 +93,12 @@ func (a *App) dropPendingRetries(ctx context.Context, taskID string) int {
 type retrySinceKey struct{}
 
 // runRetry is a pending retry firing: it runs the attempt unless a later run made
-// it moot (retrySuperseded).
+// it moot (retrySuperseded) or schedules are paused / quiet hours are active.
 func (a *App) runRetry(ctx context.Context, task db.Task, bucket string, attempt int, held *Event, since time.Time) {
+	a.runRetryDue(ctx, task, bucket, attempt, held, since, time.Now())
+}
+
+func (a *App) runRetryDue(ctx context.Context, task db.Task, bucket string, attempt int, held *Event, since, due time.Time) {
 	ctx = context.WithValue(ctx, retrySinceKey{}, since)
 	if !a.taskStillRunnable(ctx, task.ID, "retry") {
 		// Paused or deleted while the retry waited. The runner only checks this
@@ -104,6 +118,14 @@ func (a *App) runRetry(ctx context.Context, task db.Task, bucket string, attempt
 	if why, rescued := a.retrySuperseded(ctx, task.ID, since); why != "" {
 		a.Log.Info("pending retry moot", "task_id", task.ID, "why", why)
 		if !rescued && held != nil {
+			a.emitPolicyNotice(*held)
+		}
+		return
+	}
+	now := time.Now()
+	if why, until := a.retryGate(now); why != "" {
+		a.Log.Info("pending retry held", "task_id", task.ID, "why", why)
+		if !a.parkPolicyRetry(ctx, task, bucket, attempt, held, since, due, why == "quiet hours", until) && held != nil {
 			a.emitPolicyNotice(*held)
 		}
 		return

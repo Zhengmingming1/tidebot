@@ -18,16 +18,22 @@ func (a *App) TaskHolds() map[string]webui.TaskHold {
 	s := &a.policyRuns
 	s.mu.Lock()
 	if !s.closing {
-		for _, r := range s.kept {
+		addRetry := func(r storedRetry) {
 			due, err := time.Parse(time.RFC3339, r.Due)
 			if err != nil || r.TaskID == "" {
-				continue
+				return
 			}
 			h := out[r.TaskID]
 			if h.RetryAt.IsZero() || due.Before(h.RetryAt) {
 				h.RetryAt, h.RetryAttempt = due, r.Attempt
 			}
 			out[r.TaskID] = h
+		}
+		for _, r := range s.kept {
+			addRetry(r)
+		}
+		for g := range s.gated {
+			addRetry(g.keep)
 		}
 	}
 	s.mu.Unlock()

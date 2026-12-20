@@ -57,9 +57,12 @@ func (a *App) savePolicyRetries(ctx context.Context) {
 		s.mu.Unlock()
 		return
 	}
-	list := make([]storedRetry, 0, len(s.kept))
+	list := make([]storedRetry, 0, len(s.kept)+len(s.gated))
 	for _, r := range s.kept {
 		list = append(list, r)
+	}
+	for g := range s.gated {
+		list = append(list, g.keep)
 	}
 	s.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool {
@@ -106,7 +109,7 @@ func (a *App) restorePolicyRetries(ctx context.Context) {
 		keep := newStoredRetry(task.ID, attempt, bucket, since, now.Add(delay).Sub(since))
 		rctx := context.WithValue(context.Background(), failureSinkKey{}, (*failureSink)(nil))
 		if a.schedulePolicyRetry(rctx, delay, nil, &keep, func() {
-			a.runRetry(rctx, task, bucket, attempt, nil, since)
+			a.runRetryDue(rctx, task, bucket, attempt, nil, since, due)
 		}) {
 			resumed++
 		}

@@ -18,6 +18,7 @@ func restartPolicyRuns(a *App) {
 	s.closing = false
 	s.timers = nil
 	s.kept = nil
+	s.gated = nil
 	s.dropped = nil
 	s.mu.Unlock()
 }
