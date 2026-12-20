@@ -164,17 +164,17 @@ func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket str
 				}
 				break
 			}
-			select {
-			case <-released:
-			case <-runCtx.Done():
-			}
-			if stop := runStartAborted(runCtx); stop != nil {
-				// stopped or shut down while waiting for a sibling: the run's own
-				// stop, not a budget refusal (and nothing to log)
-				a.releaseStartReservation(&res)
-				return startReservation{}, stop
-			}
-			err = attempt()
+			// Release the concurrency slot while waiting for the sibling's
+			// reservation to free so unrelated runs can use the slot.
+			a.releaseStartReservation(&res)
+			return startReservation{}, runner.YieldSlot(func(wctx context.Context) error {
+				select {
+				case <-released:
+					return nil
+				case <-wctx.Done():
+					return runStartAborted(wctx)
+				}
+			})
 		}
 	}
 	if err != nil {

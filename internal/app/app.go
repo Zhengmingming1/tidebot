@@ -414,21 +414,24 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 				h.SpentRequests = c.Totals.Requests
 			}
 		}
-		callerAt := opts.AtStart // e.g. the Run dialog's "before" snapshot of the folder
+		callerAt := opts.AtStart // e.g. capability runtime pinning & the Run dialog's "before" snapshot
 		opts.AtStart = func(sctx context.Context, o *runner.Options) error {
-			if callerAt != nil {
-				if err := callerAt(sctx, o); err != nil {
-					return err
-				}
-			}
 			// Admit and reserve with a short independent timeout, retried
 			// while the database is busy. Do not use the (possibly canceled)
 			// run context for those calls: that used to skip a run before the
 			// snapshot was written. A user stop is still honored. The snapshot
 			// is written after the policy lock is released.
+			// Run before callerAt so yielding a slot or failing admission never
+			// snapshots or pins capabilities prematurely.
 			res, err := a.admitAtStart(sctx, o, bucket, prof, callerCap)
 			if err != nil {
 				return err
+			}
+			if callerAt != nil {
+				if err := callerAt(sctx, o); err != nil {
+					a.releaseStartReservation(&res)
+					return err
+				}
 			}
 			hold.Store(res.hold)
 			accountingAt = res.accountingAt
@@ -481,12 +484,18 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 				return why
 			}
 		}
-		rm, ncc, err := a.admitRunRetry(sctx, "admit before start", o.RunID, o.TaskID, bucket, prof, callerCap)
-		if err != nil {
-			return err
+		// When a.Cost != nil, AtStart runs admitAtStart right after this under
+		// policyMu (and handles yielding for a parallel workflow sibling's hold).
+		// Calling admitRunRetry here too would reject a queued sibling node as
+		// "budget held" before AtStart ever gets to wait for its sibling.
+		if a.Cost == nil {
+			rm, ncc, err := a.admitRunRetry(sctx, "admit before start", o.RunID, o.TaskID, bucket, prof, callerCap)
+			if err != nil {
+				return err
+			}
+			o.Cost = ncc
+			o.ExtraArgs = a.budgetArgs(o.ExtraArgs, prof, rm)
 		}
-		o.Cost = ncc
-		o.ExtraArgs = a.budgetArgs(o.ExtraArgs, prof, rm)
 		return nil
 	}
 	if err := a.planRunContext(ctx, &opts); err != nil {

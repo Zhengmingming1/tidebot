@@ -143,3 +143,21 @@ type withdrawnError struct{ why error }
 
 func (w withdrawnError) Error() string { return w.why.Error() }
 func (w withdrawnError) Unwrap() error { return w.why }
+
+// YieldSlot, returned from Options.AtStart, tells RunOnce to release its
+// concurrency slot, wait for wait(ctx) without holding a slot, and then
+// re-acquire a slot and re-run StartCheck, BeforeStart, and AtStart.
+// If wait returns a non-nil error, RunOnce finishes the run unstarted (when
+// canceled or shutting down) or skipped.
+func YieldSlot(wait func(context.Context) error) error {
+	if wait == nil {
+		return nil
+	}
+	return &yieldSlotError{wait: wait}
+}
+
+type yieldSlotError struct {
+	wait func(context.Context) error
+}
+
+func (e *yieldSlotError) Error() string { return "yield slot" }

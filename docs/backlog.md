@@ -11956,3 +11956,32 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 12:07 Pacific/Honolulu (HST)：并行工作流节点等待兄弟节点预算时让出并发名额，并修复排队后唤醒的兄弟节点误被 BeforeStart 取消工作流（BUG，预算 / 调度 / 工作流）
+
+- **问题**：
+  1. **占坑浪费并发名额**（上轮遗留）：并行工作流（默认 `MaxParallel: 2`）节点 B 在 `admitAtStart` 中等待兄弟节点 A 释放每日预算预留期间，一直占着 runner 的并发槽位（`r.slots`）。在默认并发上限为 2 时，实际只有 1 个 Claude Code 进程在跑，却占满了 2 个名额，其它不冲突的任务或快速运行被迫排队等到节点 A 结束。
+  2. **排队唤醒的兄弟节点误取消整条工作流**：当并行节点 B 在拿到名额前排过队（`waited == true`，例如并发名额暂时被其它运行占用）时，`runner.RunOnce` 会先调用 `BeforeStart` 再调用 `AtStart`。`BeforeStart` 里冗余调用了 `admitRunRetry`（既不延迟记账也不等兄弟预留），直接把兄弟节点 A 的预留判成 `errBudgetHeld`、写入虚假 `held` 预算事件、跳过节点 B 并把整条工作流 `canceled`。
+  3. **前置钩子顺序**：`opts.AtStart` 原先先执行 `callerAt`（能力绑定写入 `capability_run_bindings`、编辑目录快照）再执行 `admitAtStart`，让出名额或预算拒绝时会提前产生副作用或重入。
+- **改法**：
+  - `internal/runner/queue.go`、`internal/runner/runner.go`：新增 `runner.YieldSlot(wait)`。`AtStart` 返回该错误时，`RunOnce` 立即释放并发槽位（`r.slots.release()`），在无槽位状态下等待 `wait(ctx)`（同时监听 `runCtx` 与 `r.quit`，停止或退出时立即结束且无 goroutine 泄漏），唤醒后标记 `waited = true` 重新排队获取槽位并重跑 `StartCheck` / `BeforeStart` / `AtStart`。
+  - `internal/app/admitstart.go`：兄弟节点仍持有同一工作流分组的预算预留时，`admitAtStart` 返回 `runner.YieldSlot` 等待 `HoldReleased()`，不再占着并发名额死等。
+  - `internal/app/app.go`：`AtStart` 先执行 `admitAtStart` 再执行 `callerAt`（若 `callerAt` 失败则立即释放预留）；当 `a.Cost != nil` 时，`BeforeStart` 不再重复调用 `admitRunRetry`（由紧随其后的 `AtStart` 在 `policyMu` 下统一准入并处理兄弟预留等待）。
+- **改前 / 改后**：
+  - 并行节点等兄弟预算时占用的并发槽位：由 1 个（阻塞无关运行直至兄弟结束）降为 0 个（无关运行立即拿到第 2 个槽位并在兄弟仍在运行时完成）。
+  - 排过队（`waited == true`）的并行兄弟节点：由直接被 `BeforeStart` 判 `errBudgetHeld` 取消整条工作流并记虚假 `held` 事件，变为正常等待兄弟释放后完成、工作流 `succeeded`、0 条 `held` 记录。
+- **测试**：
+  - `internal/runner/beforestart_test.go` 新增 `TestAtStartYieldSlotReleasesAndReacquires`（1 槽位下运行 1 让出槽位期间运行 2 立即跑完，恢复后按 `check,at-yield,check,before,at-ok` 顺序完成）、`TestAtStartYieldSlotCancelAndQuit`（`Cancel` 与 `quit` 立即结束且不漏槽位）。
+  - `internal/app/workflow_parallel_budget_test.go` 新增 `TestParallelWorkflowSiblingWaitYieldsSlot`（并发 2 下兄弟等待期间无关运行立即跑完且节点 1 仍在运行）、`TestParallelWorkflowQueuedSiblingSharesDailyBudget`（另一运行短暂占槽使兄弟节点 `waited == true` 后仍正常完成、0 条 `held` 记录）。
+  - `gofmt -l`、`go build ./...`、`go vet ./...`（含 `GOOS=windows`、`GOOS=darwin GOARCH=arm64`）、`go test -count=1 ./...`、`go test -race -count=1 ./internal/runner ./internal/cost ./internal/workflow ./internal/app`、`go test -race -count=3` 定向测试全部通过。
+- **界面**：无 UI 改动。
+- **灵感**：无。
+
+**心得**：把「等待条件」放在已持有的稀缺资源（并发槽位）内部，既会导致跨任务饥饿，也会在重入路径上暴露重复校验（`BeforeStart` 与 `AtStart` 各做一次准入）。通过显式的 `YieldSlot` 把等待移出槽位持有期，并收拢单一准入点，两类问题可以一起根除。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 暂停任务时，其排队中的定时运行（cron / retry）同样会在轮到时跳过，可用 `Withdraw` 当场撤出（需注意暂停后马上恢复的情况）（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

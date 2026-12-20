@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,4 +159,158 @@ func TestAtStartRunsForEveryRun(t *testing.T) {
 	if res, _ := r.RunOnce(context.Background(), o); res.Status != "timeout" {
 		t.Fatalf("tightened: %+v", res)
 	}
+}
+
+// AtStart returning YieldSlot releases the concurrency slot while waiting so
+// other runs can proceed, then re-acquires a slot and re-runs StartCheck,
+// BeforeStart (since time passed while waiting), and AtStart.
+func TestAtStartYieldSlotReleasesAndReacquires(t *testing.T) {
+	skipOnWindows(t)
+	r, _, dir := drainRunner(t, 1)
+	r.LogDir = t.TempDir()
+	bin := slowClaude(t, dir, "0")
+
+	yielding := make(chan struct{})
+	resume := make(chan struct{})
+	var mu sync.Mutex
+	var order []string
+	record := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	attempts := 0
+
+	o1 := drainOpts(bin, dir)
+	o1.StartCheck = func(context.Context) error { record("check"); return nil }
+	o1.BeforeStart = func(context.Context, *Options) error { record("before"); return nil }
+	o1.AtStart = func(context.Context, *Options) error {
+		attempts++
+		if attempts == 1 {
+			record("at-yield")
+			return YieldSlot(func(ctx context.Context) error {
+				close(yielding)
+				select {
+				case <-resume:
+					return nil
+				case <-ctx.Done():
+					return context.Cause(ctx)
+				}
+			})
+		}
+		record("at-ok")
+		return nil
+	}
+
+	done1 := make(chan Result, 1)
+	err1 := make(chan error, 1)
+	go func() {
+		res, err := r.RunOnce(context.Background(), o1)
+		done1 <- res
+		err1 <- err
+	}()
+
+	select {
+	case <-yielding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("run 1 did not yield its slot")
+	}
+
+	// With only 1 slot in the runner, run 2 can only finish if run 1 released it.
+	res2, err2 := r.RunOnce(context.Background(), drainOpts(bin, dir))
+	if err2 != nil || res2.Status != "succeeded" {
+		t.Fatalf("run 2 while run 1 yielded: res=%+v err=%v", res2, err2)
+	}
+
+	close(resume)
+	select {
+	case res := <-done1:
+		err := <-err1
+		if err != nil || res.Status != "succeeded" {
+			t.Fatalf("run 1 after resume: res=%+v err=%v", res, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run 1 did not finish after resume")
+	}
+
+	mu.Lock()
+	got := strings.Join(order, ",")
+	mu.Unlock()
+	if got != "check,at-yield,check,before,at-ok" {
+		t.Fatalf("hook order = %q, want %q", got, "check,at-yield,check,before,at-ok")
+	}
+}
+
+// Stopping a run or shutting down the runner while it is waiting in YieldSlot
+// ends the wait immediately as canceled with no leaked slot.
+func TestAtStartYieldSlotCancelAndQuit(t *testing.T) {
+	skipOnWindows(t)
+	t.Run("cancel", func(t *testing.T) {
+		r, _, dir := drainRunner(t, 1)
+		r.LogDir = t.TempDir()
+		bin := slowClaude(t, dir, "0")
+		yielding := make(chan struct{})
+		ids := make(chan string, 1)
+		o := drainOpts(bin, dir)
+		o.OnStart = func(id string) { ids <- id }
+		o.AtStart = func(context.Context, *Options) error {
+			return YieldSlot(func(ctx context.Context) error {
+				close(yielding)
+				<-ctx.Done()
+				return context.Cause(ctx)
+			})
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.RunOnce(context.Background(), o)
+			done <- err
+		}()
+		id := recvID(t, ids)
+		<-yielding
+		if !r.Cancel(id) {
+			t.Fatal("Cancel returned false for yielding run")
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrStoppedByUser) {
+				t.Fatalf("err = %v, want ErrStoppedByUser", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("yielding run did not stop on Cancel")
+		}
+		// Slot must still be usable.
+		if res, err := r.RunOnce(context.Background(), drainOpts(bin, dir)); err != nil || res.Status != "succeeded" {
+			t.Fatalf("follow-up run: res=%+v err=%v", res, err)
+		}
+	})
+
+	t.Run("quit", func(t *testing.T) {
+		r, _, dir := drainRunner(t, 1)
+		r.LogDir = t.TempDir()
+		bin := slowClaude(t, dir, "0")
+		yielding := make(chan struct{})
+		o := drainOpts(bin, dir)
+		o.AtStart = func(context.Context, *Options) error {
+			return YieldSlot(func(ctx context.Context) error {
+				close(yielding)
+				<-ctx.Done()
+				return context.Cause(ctx)
+			})
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.RunOnce(context.Background(), o)
+			done <- err
+		}()
+		<-yielding
+		close(r.quit)
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrShuttingDown) {
+				t.Fatalf("err = %v, want ErrShuttingDown", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("yielding run did not stop on quit")
+		}
+	})
 }

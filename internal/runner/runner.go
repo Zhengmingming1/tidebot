@@ -361,58 +361,110 @@ func (r *Runner) RunOnce(ctx context.Context, opts Options) (outcome Result, run
 	}
 
 	waited := false
-	queuedAt := time.Now()
-	err := r.slots.acquire(runCtx, r.quit, runID, func(ahead int) {
-		waited = true
-		notifyStart() // already in waiting[]; QueuePos > 0
-		fmt.Fprintf(logW, "[%s] queued: waiting for a free slot (%d ahead)\n", time.Now().Format("15:04:05"), ahead)
-		log.Info("run queued", "run_id", runID, "task_id", opts.TaskID, "ahead", ahead)
-	})
-	if waited {
-		r.metrics.queued.Add(1)
-		r.metrics.queueNS.Add(uint64(time.Since(queuedAt)))
-	}
-	if err == nil {
-		select { // a slot and quitting may have come together; quitting wins
-		case <-r.quit:
+	holdingSlot := false
+	defer func() {
+		if holdingSlot {
 			r.slots.release()
-			err = errQuit
-		default:
 		}
-	}
-	if err != nil {
-		notifyStart() // row exists; launch() still needs the id
-		return r.finishUnstarted(runID, opts, logW, err)
-	}
-	notifyStart()
-	defer r.slots.release()
-	if runCtx.Err() != nil {
-		return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
-	}
+	}()
+	for {
+		queuedAt := time.Now()
+		queuedThisTry := false
+		err := r.slots.acquire(runCtx, r.quit, runID, func(ahead int) {
+			waited = true
+			queuedThisTry = true
+			notifyStart() // already in waiting[]; QueuePos > 0
+			fmt.Fprintf(logW, "[%s] queued: waiting for a free slot (%d ahead)\n", time.Now().Format("15:04:05"), ahead)
+			log.Info("run queued", "run_id", runID, "task_id", opts.TaskID, "ahead", ahead)
+		})
+		if queuedThisTry {
+			r.metrics.queued.Add(1)
+			r.metrics.queueNS.Add(uint64(time.Since(queuedAt)))
+		}
+		if err == nil {
+			select { // a slot and quitting may have come together; quitting wins
+			case <-r.quit:
+				r.slots.release()
+				err = errQuit
+			default:
+			}
+		}
+		if err != nil {
+			notifyStart() // row exists; launch() still needs the id
+			return r.finishUnstarted(runID, opts, logW, err)
+		}
+		holdingSlot = true
+		notifyStart()
+		if runCtx.Err() != nil {
+			return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+		}
 
-	if opts.StartCheck != nil {
-		if why := opts.StartCheck(runCtx); why != nil {
-			if runCtx.Err() != nil {
-				return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+		if opts.StartCheck != nil {
+			if why := opts.StartCheck(runCtx); why != nil {
+				if runCtx.Err() != nil {
+					return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+				}
+				return r.finishSkipped(runID, opts, logW, why)
 			}
-			return r.finishSkipped(runID, opts, logW, why)
 		}
-	}
-	if waited && opts.BeforeStart != nil {
-		if why := opts.BeforeStart(runCtx, &opts); why != nil {
-			if runCtx.Err() != nil {
-				return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+		if waited && opts.BeforeStart != nil {
+			if why := opts.BeforeStart(runCtx, &opts); why != nil {
+				if runCtx.Err() != nil {
+					return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+				}
+				return r.finishSkipped(runID, opts, logW, why)
 			}
-			return r.finishSkipped(runID, opts, logW, why)
 		}
-	}
-	if opts.AtStart != nil {
-		if why := opts.AtStart(runCtx, &opts); why != nil {
-			if runCtx.Err() != nil {
-				return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+		if opts.AtStart != nil {
+			if why := opts.AtStart(runCtx, &opts); why != nil {
+				var y *yieldSlotError
+				if errors.As(why, &y) {
+					holdingSlot = false
+					r.slots.release()
+					waited = true // time may pass while waiting; re-run BeforeStart on re-acquire
+					fmt.Fprintf(logW, "[%s] waiting before start (released slot)\n", time.Now().Format("15:04:05"))
+					waitCtx, cancelWait := context.WithCancelCause(runCtx)
+					stopQuit := make(chan struct{})
+					quitDone := make(chan struct{})
+					go func() {
+						defer close(quitDone)
+						select {
+						case <-r.quit:
+							cancelWait(errQuit)
+						case <-stopQuit:
+						case <-waitCtx.Done():
+						}
+					}()
+					werr := y.wait(waitCtx)
+					close(stopQuit)
+					cancelWait(nil)
+					<-quitDone
+					if werr != nil {
+						if runCtx.Err() != nil {
+							return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+						}
+						if errors.Is(werr, errQuit) {
+							return r.finishUnstarted(runID, opts, logW, errQuit)
+						}
+						return r.finishSkipped(runID, opts, logW, werr)
+					}
+					select {
+					case <-r.quit:
+						return r.finishUnstarted(runID, opts, logW, errQuit)
+					default:
+					}
+					if runCtx.Err() != nil {
+						return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+					}
+					continue
+				}
+				if runCtx.Err() != nil {
+					return r.finishUnstarted(runID, opts, logW, context.Cause(runCtx))
+				}
+				return r.finishSkipped(runID, opts, logW, why)
 			}
-			return r.finishSkipped(runID, opts, logW, why)
 		}
+		break
 	}
 
 	if opts.Timeout > 0 {

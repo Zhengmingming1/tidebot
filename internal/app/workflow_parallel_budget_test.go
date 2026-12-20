@@ -258,3 +258,142 @@ func TestParallelWorkflowSiblingWaitStopReturnsStop(t *testing.T) {
 		t.Errorf("after stop: held budget_events=%d notifications=%d runs saying held=%d, want 0 / 0 / 0: %v", be, nt, heldRuns, nodeOutcomes(t, a, tv.Task.ID))
 	}
 }
+
+// A sibling node waiting for another node's budget reservation must yield its
+// concurrency slot instead of hogging it: with max_concurrent=2 and a
+// task-scoped daily budget on the parallel workflow, an unrelated run must be
+// able to acquire the second slot and finish while the workflow's first node
+// is still running.
+func TestParallelWorkflowSiblingWaitYieldsSlot(t *testing.T) {
+	t.Setenv("TIDEBOT_MOCK_STEPS", "20")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.2")
+	a := newTestApp(t)
+	fakeHome(t)
+	a.retryScale = 0.0001
+	ctx := context.Background()
+	a.Cfg.DefaultProvider = "deepseek"
+	a.Runner = runner.New(a.Store, a.Log, 2)
+	if calculator(mustProfile(t, a, "deepseek")).Billing.Mode != pricing.ModeMetered {
+		t.Skip("deepseek preset is not metered")
+	}
+	// Remove any default global budget so only the workflow task's daily budget applies.
+	if _, err := a.DB.ExecContext(ctx, `DELETE FROM budgets WHERE scope='global'`); err != nil {
+		t.Fatal(err)
+	}
+	tv := parallelWorkflowTask(t, a, "par yield slot")
+	f := a.cachedFX()
+	if err := a.Cost.UpsertBudget(ctx, cost.Budget{Scope: "task", ScopeID: tv.Task.ID, Period: "day", Action: "pause_notify", WarnAtPct: 100,
+		MaxUSD: sql.NullFloat64{Float64: f.Convert(5, pricing.USD, f.Display), Valid: true}, Currency: f.Display}); err != nil {
+		t.Fatal(err)
+	}
+
+	wfDone := make(chan struct{})
+	go func() {
+		a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0)
+		close(wfDone)
+	}()
+
+	// Wait until one node of the parallel workflow is running and its sibling
+	// has created its run row and is waiting for the budget.
+	waitFor(t, 10*time.Second, func() bool {
+		var running, queued int
+		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='running'`, tv.Task.ID).Scan(&running)
+		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='queued'`, tv.Task.ID).Scan(&queued)
+		return running == 1 && queued == 1
+	})
+
+	// Run an unrelated quick prompt (using a fast mock) on the second slot while
+	// node 1 of the workflow is still running. Before yielding, node 2 hogged
+	// slot 2 so this run was stuck in the queue until node 1 finished.
+	t.Setenv("TIDEBOT_MOCK_STEPS", "1")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.01")
+	otherRes, err := a.RunPromptEx(ctx, runner.Options{
+		Prompt: "unrelated quick run", TriggerKind: "quick", CostBucket: cost.BucketProduction, RunMode: "read",
+	}, "deepseek", 0)
+	if err != nil || otherRes.Status != "succeeded" {
+		t.Fatalf("unrelated run while sibling waited for budget: res=%+v err=%v", otherRes, err)
+	}
+
+	// Verify node 1 was still running when the unrelated run finished (i.e. it
+	// genuinely ran in parallel on the yielded slot, not after node 1 ended).
+	var stillRunning int
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='running'`, tv.Task.ID).Scan(&stillRunning)
+	if stillRunning != 1 {
+		t.Errorf("expected workflow node 1 to still be running when unrelated run finished, running=%d", stillRunning)
+	}
+
+	select {
+	case <-wfDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("parallel workflow did not finish")
+	}
+	got := workflowStatuses(t, a, tv.Task.ID)
+	if len(got) != 1 || got[0][0] != "succeeded" {
+		t.Fatalf("workflow runs = %+v, want one succeeded: %v", got, nodeOutcomes(t, a, tv.Task.ID))
+	}
+	if be, nt := heldBudgetRecords(t, a); be != 0 || nt != 0 {
+		t.Errorf("held records: budget_events=%d notifications=%d, want 0 / 0", be, nt)
+	}
+}
+
+// When a parallel workflow's sibling node has to queue for a concurrency slot
+// (waited == true) before reaching AtStart, BeforeStart must not reject it as
+// "budget held" against its own sibling. Before, BeforeStart redundantly called
+// admitRunRetry without sibling-wait deferral, logging a held event, skipping
+// the node, and canceling the entire workflow.
+func TestParallelWorkflowQueuedSiblingSharesDailyBudget(t *testing.T) {
+	t.Setenv("TIDEBOT_MOCK_STEPS", "6")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.2")
+	a := newTestApp(t)
+	fakeHome(t)
+	a.retryScale = 0.0001
+	ctx := context.Background()
+	a.Cfg.DefaultProvider = "deepseek"
+	a.Runner = runner.New(a.Store, a.Log, 2)
+	if calculator(mustProfile(t, a, "deepseek")).Billing.Mode != pricing.ModeMetered {
+		t.Skip("deepseek preset is not metered")
+	}
+	if _, err := a.DB.ExecContext(ctx, `DELETE FROM budgets WHERE scope='global'`); err != nil {
+		t.Fatal(err)
+	}
+	tv := parallelWorkflowTask(t, a, "par queued sibling")
+	f := a.cachedFX()
+	if err := a.Cost.UpsertBudget(ctx, cost.Budget{Scope: "task", ScopeID: tv.Task.ID, Period: "day", Action: "pause_notify", WarnAtPct: 100,
+		MaxUSD: sql.NullFloat64{Float64: f.Convert(5, pricing.USD, f.Display), Valid: true}, Currency: f.Display}); err != nil {
+		t.Fatal(err)
+	}
+
+	// One slot is occupied by an unrelated quick run while the parallel workflow
+	// starts: node 1 takes slot 2 and holds the task's daily budget, and node 2
+	// enters the slot queue (waited = true). When the quick run frees slot 1,
+	// node 2 wakes up into BeforeStart while node 1 still holds the budget.
+	blockerDone := make(chan struct{})
+	go func() {
+		defer close(blockerDone)
+		_, _ = a.RunPromptEx(ctx, runner.Options{
+			Prompt: "short slot occupier", TriggerKind: "quick", CostBucket: cost.BucketProduction, RunMode: "read",
+		}, "deepseek", 0)
+	}()
+	waitFor(t, 5*time.Second, func() bool {
+		var n int
+		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE status='running'`).Scan(&n)
+		return n == 1
+	})
+
+	a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0)
+	<-blockerDone
+
+	got := workflowStatuses(t, a, tv.Task.ID)
+	if len(got) != 1 || got[0][0] != "succeeded" {
+		t.Fatalf("workflow runs = %+v, want one succeeded: %v", got, nodeOutcomes(t, a, tv.Task.ID))
+	}
+	var ok, skipped int
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='succeeded'`, tv.Task.ID).Scan(&ok)
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='skipped'`, tv.Task.ID).Scan(&skipped)
+	if ok != 2 || skipped != 0 {
+		t.Errorf("node runs: succeeded=%d skipped=%d, want 2 / 0: %v", ok, skipped, nodeOutcomes(t, a, tv.Task.ID))
+	}
+	if be, nt := heldBudgetRecords(t, a); be != 0 || nt != 0 {
+		t.Errorf("held records: budget_events=%d notifications=%d, want 0 / 0", be, nt)
+	}
+}
