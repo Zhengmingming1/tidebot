@@ -371,9 +371,14 @@ func (a *App) powerTick(ctx context.Context, now time.Time) int {
 		return left
 	}
 	w.mu.Unlock()
-	// Quiet hours hold scheduled runs, held-back ones too: they go once the window is over.
+	// Quiet hours, and "pause all schedules", hold scheduled runs, held-back ones
+	// too: they go once the window is over or the pause ends (or runs out).
 	if a.Sched != nil {
-		if in, _ := a.Sched.QuietState(now); in {
+		in, _ := a.Sched.QuietState(now)
+		if !in {
+			in, _ = a.Sched.PauseState(now)
+		}
+		if in {
 			w.mu.Lock()
 			left := len(w.deferred)
 			if left == 0 {
