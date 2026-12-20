@@ -160,3 +160,101 @@ func TestParallelWorkflowNodeBudgetWaitStops(t *testing.T) {
 	}
 	t.Logf("after stop: %+v %v", got, nodeOutcomes(t, a, tv.Task.ID))
 }
+
+func heldBudgetRecords(t *testing.T, a *App) (events, notes int) {
+	t.Helper()
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM budget_events WHERE kind='held'`).Scan(&events)
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE event='budget_held'`).Scan(&notes)
+	return events, notes
+}
+
+// A parallel node that only waits for its sibling's reservation is not a run
+// skipped for budget: before, every such wait wrote a "held" budget event and a
+// budget_held notification, so a workflow that succeeded still showed up as
+// budget held in the budget event list.
+func TestParallelWorkflowSiblingWaitLogsNoHeldEvent(t *testing.T) {
+	t.Setenv("TIDEBOT_MOCK_STEPS", "8")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.3")
+	a := newTestApp(t)
+	fakeHome(t)
+	a.retryScale = 0.0001
+	ctx := context.Background()
+	setGlobalDayBudget(t, a, 5)
+	tv := parallelWorkflowTask(t, a, "par quiet")
+
+	a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0)
+
+	got := workflowStatuses(t, a, tv.Task.ID)
+	if len(got) != 1 || got[0][0] != "succeeded" {
+		t.Fatalf("workflow runs = %+v, want one succeeded: %v", got, nodeOutcomes(t, a, tv.Task.ID))
+	}
+	if be, nt := heldBudgetRecords(t, a); be != 0 || nt != 0 {
+		t.Errorf("held records after a successful parallel workflow: budget_events=%d notifications=%d, want 0 / 0", be, nt)
+	}
+}
+
+// Held by another run is still a skipped run and is logged once, as before.
+func TestParallelWorkflowHeldByOtherRunLogsHeldEvent(t *testing.T) {
+	t.Setenv("TIDEBOT_MOCK_STEPS", "40")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.5")
+	a := newTestApp(t)
+	fakeHome(t)
+	a.retryScale = 0.0001
+	ctx := context.Background()
+	running := holdGlobalBudget(t, a)
+	defer a.StopRun(ctx, running)
+	tv := parallelWorkflowTask(t, a, "par held log")
+
+	a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0)
+
+	got := workflowStatuses(t, a, tv.Task.ID)
+	if len(got) != 1 || got[0][0] != "canceled" || got[0][1] != "workflow stopped: budget held" {
+		t.Fatalf("workflow runs = %+v, want canceled / workflow stopped: budget held", got)
+	}
+	if be, nt := heldBudgetRecords(t, a); be < 1 || nt != be {
+		t.Errorf("held records: budget_events=%d notifications=%d, want at least 1 and equal", be, nt)
+	}
+}
+
+// Stopping the workflow while a node waits for its sibling's reservation ends
+// the wait as the user's stop: before, the waiting node returned "budget
+// blocked: … held by …" and, had it been the workflow's outcome, would have
+// been recorded as budget held.
+func TestParallelWorkflowSiblingWaitStopReturnsStop(t *testing.T) {
+	t.Setenv("TIDEBOT_MOCK_STEPS", "60")
+	t.Setenv("TIDEBOT_MOCK_STEP_SLEEP", "0.5")
+	a := newTestApp(t)
+	fakeHome(t)
+	a.retryScale = 0.0001
+	ctx := context.Background()
+	setGlobalDayBudget(t, a, 5)
+	tv := parallelWorkflowTask(t, a, "par stop quiet")
+
+	done := make(chan struct{})
+	go func() { a.runWithPolicy(ctx, tv.Task, "cron", cost.BucketProduction, 0); close(done) }()
+	var rid string
+	waitFor(t, 10*time.Second, func() bool {
+		_ = a.DB.QueryRow(`SELECT id FROM workflow_runs WHERE task_id=? AND status='running'`, tv.Task.ID).Scan(&rid)
+		var n int
+		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND status='running'`, tv.Task.ID).Scan(&n)
+		return rid != "" && n == 1
+	})
+	time.Sleep(500 * time.Millisecond) // the sibling is now waiting for the budget
+	if err := a.Workflows.Stop(rid); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("workflow did not end after stop")
+	}
+	got := workflowStatuses(t, a, tv.Task.ID)
+	if len(got) != 1 || got[0][0] != "canceled" || got[0][1] != "workflow stopped by user" {
+		t.Fatalf("workflow runs = %+v, want canceled / workflow stopped by user", got)
+	}
+	var heldRuns int
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=? AND error_message LIKE '%held by%'`).Scan(&heldRuns)
+	if be, nt := heldBudgetRecords(t, a); be != 0 || nt != 0 || heldRuns != 0 {
+		t.Errorf("after stop: held budget_events=%d notifications=%d runs saying held=%d, want 0 / 0 / 0: %v", be, nt, heldRuns, nodeOutcomes(t, a, tv.Task.ID))
+	}
+}

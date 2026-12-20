@@ -728,6 +728,13 @@ var errBudgetBlocked = errors.New("budget blocked")
 // pauses the task. A Held refusal is only logged: the task stays on.
 func (a *App) budgetBreach(ctx context.Context, taskID, bucket string, chk cost.CheckResult) error {
 	if chk.Held {
+		if p, ok := ctx.Value(deferSiblingHeldKey{}).(**cost.CheckResult); ok && p != nil && a.budgetHeldByGroup(cost.HoldGroupOf(ctx)) {
+			// a sibling node of the same workflow run holds it: the node waits,
+			// so this is not a skipped run; log it only if it ends up final
+			c := chk
+			*p = &c
+			return fmt.Errorf("%w: %s", errBudgetHeld, chk.Reason)
+		}
 		_ = a.Cost.LogBreach(ctx, chk.BreachScope, taskID, bucket, "held", chk.Reason, chk.BreachAction)
 		a.Log.Info("run skipped: budget held by running runs", "task_id", taskID, "detail", chk.Reason)
 		return fmt.Errorf("%w: %s", errBudgetHeld, chk.Reason)

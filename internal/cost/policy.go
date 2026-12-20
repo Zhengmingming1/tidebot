@@ -175,7 +175,7 @@ func (s *Service) ReserveRunPolicy(ctx context.Context, taskID, bucket string, c
 	hs.next++
 	at := s.now()
 	f := s.GetFX()
-	hs.m[hs.next] = &hold{taskID: taskID, bucket: bucket, day: at.In(s.loc()).Format("2006-01-02"), cap: f.Convert(out.RunMaxUSD, out.Currency, pricing.USD), currency: pricing.USD, fx: &f, mode: mode, tokens: out.RunMaxTokens, accountingAt: at}
+	hs.m[hs.next] = &hold{taskID: taskID, bucket: bucket, day: at.In(s.loc()).Format("2006-01-02"), cap: f.Convert(out.RunMaxUSD, out.Currency, pricing.USD), currency: pricing.USD, fx: &f, mode: mode, tokens: out.RunMaxTokens, accountingAt: at, group: HoldGroupOf(ctx)}
 	return &Hold{s: s, id: hs.next}, out.RunMaxUSD, out, nil
 }
 

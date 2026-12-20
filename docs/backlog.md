@@ -11925,3 +11925,34 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-19 13:45 Pacific/Honolulu (HST)：并行工作流节点等待兄弟节点预算预留时不再写入虚假的「预算被预留」记录，等待期间被停止按停止返回（BUG，预算 / 工作流 / 记录准确性）
+
+- **问题**：上一轮（`6f9cc5a`）让并行节点在兄弟节点预留了每日预算时等待，而不是取消整个工作流；但等待过程还有三处遗留问题：
+  1. 兄弟节点的 hold 在 `admitAtStartOnce` 释放 `policyMu` 之后才 `SetGroup`，窗口内兄弟节点看到的是无分组的 hold，可能把它当成「其它运行的预留」而取消工作流（竞态窗口虽小，但正是上一轮要修的症状）。
+  2. 等待兄弟节点时，每次「held」拒绝都经 `budgetBreach` 写入 `budget_events`（kind=held）和一条 `budget_held` 通知：一个最终成功的并行工作流也会在支出页的预算事件列表里留下「预算被预留」记录；等待中被停止的工作流同样留下。
+  3. 等待兄弟节点期间工作流被停止 / 退出，等待返回的是 `errBudgetHeld` 而不是停止原因。
+- **改法**（不改变预算判定本身：并发运行合计仍不超当天余额；被其它运行预留时照旧取消并记录）：
+  - `internal/cost/hold.go`：新增 `WithHoldGroup` / `HoldGroupOf`；`internal/cost/policy.go`：`ReserveRunPolicy` 创建 hold 时直接写入 ctx 上的分组，不再事后 `SetGroup`（删除已无调用方的 `Hold.SetGroup`）。
+  - `internal/app/admitstart.go`：工作流节点的每次准入尝试带上 `wf:<workflow run id>` 分组；通过 ctx 传入 `deferSiblingHeldKey`，拒绝时若同一工作流的兄弟节点仍持有预留，则暂不记录，留到最后判定；等待中或最后一次尝试前 `runCtx` 已取消时返回 `runStartAborted(runCtx)`；若延后的拒绝最终成立（被其它运行预留），补记一次 held 事件与日志。
+  - `internal/app/app.go`：`budgetBreach` 对 Held 拒绝，在兄弟节点持有预留时只保存拒绝内容、不写事件与通知。
+- **前后对比**（全局每日预算 $5，deepseek 按量计费，两个并行节点）：
+
+| 场景 | 改前（HEAD `5dcb6da`） | 改后 |
+|---|---|---|
+| 并行两节点工作流成功 | 工作流 `succeeded`，held `budget_events` 1 条、`budget_held` 通知 1 条 | 工作流 `succeeded`，held 记录 0 条、通知 0 条 |
+| 等待兄弟节点期间停止工作流 | `canceled`「workflow stopped by user」，held 记录 1 条、通知 1 条 | 同为 `canceled`「workflow stopped by user」，held 记录 0 条、通知 0 条 |
+| 另一任务的长运行占满余额 | `canceled`「workflow stopped: budget held」，held 记录 ≥1 条 | 不变 |
+| hold 分组 | 取出后再设置，存在无分组窗口 | 创建时即带分组 |
+
+- **测试**：`internal/app/workflow_parallel_budget_test.go` 新增 `TestParallelWorkflowSiblingWaitLogsNoHeldEvent`、`TestParallelWorkflowSiblingWaitStopReturnsStop`（两者在 HEAD `5dcb6da` 的 app 代码上均失败：各多出 1 条 held 事件与 1 条通知）、`TestParallelWorkflowHeldByOtherRunLogsHeldEvent`（确认真正被其它运行预留时仍记录）；`internal/cost/policy_test.go` 新增 `TestReserveRunPolicyGroupFromContext`。`go build ./...`、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/app ./internal/cost ./internal/workflow ./internal/webui`、`go test -race -count=5 ./internal/app -run TestParallelWorkflow`、`go vet ./...`（含 GOOS=windows、darwin/arm64）、`gofmt -l`、`scripts/check-i18n.py` 全部通过。
+- **界面**：无 UI 改动（只是预算事件列表不再出现误导记录）。
+- **灵感**：无。
+
+**心得**：把一次「拒绝」记成事件之前，要先确定它是最终结果；会等待重试的临时拒绝应当延后记录，否则成功的运行也会在历史里留下失败痕迹。另外，给共享对象打标签应在对象对外可见的同一时刻完成，事后补标签总会留下窗口。
+
+**后续想法**：
+- 等待兄弟节点预算的节点占着运行名额，且运行页显示为运行中；可以考虑在等待时让出名额或显示「等待预算」（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

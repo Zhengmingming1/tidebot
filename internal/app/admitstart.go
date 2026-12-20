@@ -119,12 +119,6 @@ func (a *App) admitRunRetry(ctx context.Context, what, id, taskID, bucket string
 // stop or shutdown on runCtx still aborts before the run starts.
 func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket string, prof provider.Profile, callerCap float64) (startReservation, error) {
 	var res startReservation
-	attempt := func() error {
-		return a.retryStartOp(runCtx, "admit at start", o.RunID, func(wctx context.Context) error {
-			return a.admitAtStartOnce(wctx, o, bucket, prof, callerCap, &res)
-		})
-	}
-	err := attempt()
 	// Parallel nodes of one workflow run: a node with no cap of its own reserves
 	// all that is left of a daily budget, so a sibling starting meanwhile is
 	// turned away as "budget held" and the whole workflow ended canceled, though
@@ -132,17 +126,39 @@ func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket str
 	// ends: wait for a hold to be released and try again, as long as the budget
 	// is held by a node of this same workflow run. Held by another run, or any
 	// other refusal, is returned as before.
+	//
+	// A node's hold carries its workflow run's group from the moment it is taken
+	// (cost.WithHoldGroup), so a sibling never sees it ungrouped. A "held"
+	// refusal while a sibling holds the budget is not logged as a budget event:
+	// it is only a wait. It is logged once if it turns out to be final.
+	group := ""
 	if ri, ok := workflow.RunFrom(runCtx); ok && ri.RunID != "" {
-		group := "wf:" + ri.RunID
+		group = "wf:" + ri.RunID
+	}
+	var unlogged *cost.CheckResult // sibling-held refusal whose log was deferred
+	attempt := func() error {
+		unlogged = nil
+		return a.retryStartOp(runCtx, "admit at start", o.RunID, func(wctx context.Context) error {
+			wctx = cost.WithHoldGroup(wctx, group)
+			if group != "" {
+				wctx = context.WithValue(wctx, deferSiblingHeldKey{}, &unlogged)
+			}
+			return a.admitAtStartOnce(wctx, o, bucket, prof, callerCap, &res)
+		})
+	}
+	err := attempt()
+	if group != "" {
 		for errors.Is(err, errBudgetHeld) {
 			// subscribe before looking, so a release in between is not missed
 			released := a.Cost.HoldReleased()
 			if !a.budgetHeldByGroup(group) {
 				// no node of this workflow run holds it any more: one last try
 				// tells whether it is free now or another run holds it
-				if runCtx.Err() == nil {
-					err = attempt()
+				if stop := runStartAborted(runCtx); stop != nil {
+					a.releaseStartReservation(&res)
+					return startReservation{}, stop
 				}
+				err = attempt()
 				if errors.Is(err, errBudgetHeld) && a.budgetHeldByGroup(group) {
 					continue // another node of this workflow run took it meanwhile
 				}
@@ -151,23 +167,32 @@ func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket str
 			select {
 			case <-released:
 			case <-runCtx.Done():
-				return res, err
 			}
-			if runCtx.Err() != nil {
-				return res, err
+			if stop := runStartAborted(runCtx); stop != nil {
+				// stopped or shut down while waiting for a sibling: the run's own
+				// stop, not a budget refusal (and nothing to log)
+				a.releaseStartReservation(&res)
+				return startReservation{}, stop
 			}
 			err = attempt()
 		}
-		if res.hold != nil {
-			res.hold.SetGroup(group)
-		}
 	}
 	if err != nil {
+		if unlogged != nil && errors.Is(err, errBudgetHeld) {
+			// the deferred refusal was final after all (held by another run)
+			chk := *unlogged
+			_ = a.Cost.LogBreach(context.Background(), chk.BreachScope, o.TaskID, bucket, "held", chk.Reason, chk.BreachAction)
+			a.Log.Info("run skipped: budget held by running runs", "task_id", o.TaskID, "detail", chk.Reason)
+		}
 		a.releaseStartReservation(&res)
 		return startReservation{}, err
 	}
 	return res, nil
 }
+
+// deferSiblingHeldKey points to where admitAtStart keeps the "held" refusal
+// whose budget event was deferred because a sibling node held the budget.
+type deferSiblingHeldKey struct{}
 
 func (a *App) admitAtStartOnce(wctx context.Context, o *runner.Options, bucket string, prof provider.Profile, callerCap float64, res *startReservation) error {
 	policyMu := db.CostPolicyMutex(a.Store.DB)

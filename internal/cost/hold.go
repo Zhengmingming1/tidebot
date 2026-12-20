@@ -97,18 +97,26 @@ func (h *Hold) Release() {
 	hs.mu.Unlock()
 }
 
-// SetGroup marks which reservation group this hold belongs to (the workflow run
-// whose node took it). Holds of one group are nodes of the same workflow run.
-func (h *Hold) SetGroup(group string) {
-	if h == nil || h.s == nil {
-		return
+type holdGroupKey struct{}
+
+// WithHoldGroup marks ctx so holds taken under it (ReserveRunPolicy) belong to
+// the reservation group from the moment they exist. Setting the group after the
+// hold was taken left a window in which a sibling node saw it as ungrouped and
+// took it for another run's reservation.
+func WithHoldGroup(ctx context.Context, group string) context.Context {
+	if group == "" {
+		return ctx
 	}
-	hs := &h.s.holds
-	hs.mu.Lock()
-	if x := hs.m[h.id]; x != nil {
-		x.group = group
+	return context.WithValue(ctx, holdGroupKey{}, group)
+}
+
+// HoldGroupOf returns the reservation group ctx was marked with ("" = none).
+func HoldGroupOf(ctx context.Context) string {
+	if ctx == nil {
+		return ""
 	}
-	hs.mu.Unlock()
+	g, _ := ctx.Value(holdGroupKey{}).(string)
+	return g
 }
 
 // HoldGroups lists the groups of today's holds that still reserve money or tokens

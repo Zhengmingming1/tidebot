@@ -243,3 +243,27 @@ func TestPolicyHoldConservativeAcrossFXChanges(t *testing.T) {
 		})
 	}
 }
+
+// A hold taken under WithHoldGroup belongs to its group from the moment it
+// exists, so a sibling never observes it ungrouped.
+func TestReserveRunPolicyGroupFromContext(t *testing.T) {
+	s := holdService(t)
+	ctx := context.Background()
+	h, _, chk, err := s.ReserveRunPolicy(WithHoldGroup(ctx, "wf:r1"), "t", BucketProduction, 0, pricing.USD, ModeTask)
+	if err != nil || !chk.OK || h == nil {
+		t.Fatalf("reserve: %v %+v", err, chk)
+	}
+	defer h.Release()
+	h2, _, _, _ := s.ReserveRunPolicy(ctx, "t", BucketProduction, 0, pricing.USD, ModeBypass)
+	defer h2.Release()
+	groups := map[string]int{}
+	for _, g := range s.HoldGroups() {
+		groups[g]++
+	}
+	if groups["wf:r1"] != 1 {
+		t.Fatalf("HoldGroups = %v, want one wf:r1", s.HoldGroups())
+	}
+	if g := HoldGroupOf(WithHoldGroup(ctx, "")); g != "" {
+		t.Fatalf("empty group = %q", g)
+	}
+}
