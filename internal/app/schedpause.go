@@ -102,6 +102,7 @@ func (a *App) onSchedPauseEnded() {
 	if err := a.Auth.SetSetting(context.Background(), setSchedPause, ""); err != nil {
 		a.Log.Warn("scheduler pause: clear", "error", err)
 	}
+	a.wakeSchedHolds()
 	a.wakeGatedRetries(context.Background())
 }
 
@@ -114,6 +115,7 @@ func (a *App) SetSchedPause(ctx context.Context, paused bool, choice string) (Sc
 		if err := a.Auth.SetSetting(ctx, setSchedPause, ""); err != nil {
 			return SchedPauseView{}, err
 		}
+		a.wakeSchedHolds()
 		a.wakeGatedRetries(ctx)
 		a.Log.Info("scheduler resumed")
 		return a.SchedPause(ctx), nil
@@ -137,6 +139,7 @@ func (a *App) SetSchedPause(ctx context.Context, paused bool, choice string) (Sc
 		return SchedPauseView{}, err
 	}
 	a.Sched.PauseUntil(true, until)
+	a.wakeSchedHolds()
 	a.wakeGatedRetries(ctx)
 	a.Log.Info("scheduler paused", "until", rec.Until)
 	return a.SchedPause(ctx), nil

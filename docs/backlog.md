@@ -12059,3 +12059,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 删除确认框可在任务有正在进行的运行时提示「正在进行的运行会跑完，可在运行页停止」（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 10:10 Pacific/Honolulu (HST)：排队等名额的定时运行，在「暂停全部定时」或免打扰开始后才轮到时不再照跑（BUG，调度 / 排队）
+
+- **问题**：上一轮「后续想法」记下的待查项。定时运行（cron 及其自动重试）在调度正常时被派发，但并发名额被占满，只能排队。若排队期间用户「暂停全部定时」或进入免打扰时段，轮到它时 `BeforeStart` 只检查任务本身是否暂停/删除，不看这两个全局闸门，于是照常启动、照样花费。工作流任务的节点以 `workflow` 触发运行，同样漏掉。实测改前：排队的 cron 运行在暂停全部定时后轮到，`succeeded` 并已开始。
+- **改法**（不加任何限制；手动运行、按钮、Webhook 不受这两个闸门影响，照旧）：
+  - 在 `BeforeStart`（只对排过队或让出名额后重新排队的运行执行）中，任务状态检查之后调用新增的 `schedGateHold`（`internal/app/schedgate.go`）：cron / retry 触发且 `retryGate` 命中时，本次运行以 `skipped: schedules held: schedules paused|quiet hours` 结束（不重试、不计熔断、不发通知），任务记入等待集合并持久化到 `sched.deferred`。
+  - 工作流任务：`workflowNodeSchedGate` 在本工作流尚无节点开始时按工作流自身的触发类型做同样检查；执行器把 `errSchedHeld` 映射为 `workflow.ErrSchedHeld`，引擎以 `canceled`「workflow stopped: schedules held」结束，后续节点记「schedules held before this node started」，不重试。已开始的工作流照常跑完。
+  - 新增等待集合的监视协程：暂停/免打扰设置变化、定时暂停到期时立即唤醒，另每 30 秒兜底检查（覆盖免打扰自然结束）。闸门都解除后逐个按补跑规则处理：任务仍 active、期间没有成功的运行、补跑策略不是 skip、未超过补跑宽限（经免打扰挂起时从免打扰结束算起），然后以 cron 触发补跑一次。任务删除、之后有成功运行时丢弃；退出时停止协程并保留 `sched.deferred`，启动时恢复。
+  - 界面：运行详情与工作流执行页新增中英文说明文案。
+- **改前 / 改后**：
+  - 排队的 cron 运行，排队期间暂停全部定时：改前轮到后 succeeded；改后 skipped「schedules held: schedules paused」、未开始，暂停期间 0 次运行，恢复后恰好补跑 1 次。
+  - 免打扰同理，关闭免打扰后补跑 1 次。
+  - 排队的手动运行在暂停期间照旧 succeeded。
+  - 排队的工作流入口节点：改后节点 skipped、工作流 canceled「workflow stopped: schedules held」，0 熔断、0 通知；恢复后补跑的工作流 succeeded。
+  - 挂起期间手动运行成功：丢弃，恢复后不再补跑。重启后恢复等待集合，闸门解除后补跑。
+- **测试**：`internal/app/schedgate_test.go` 新增 7 项（`TestQueuedCronHeldBySchedulePauseRunsOnResume`、`TestQueuedCronHeldByQuietHoursRunsAfter`、`TestQueuedManualRunNotHeldBySchedulePause`、`TestSchedHoldDroppedByManualSuccess`、`TestSchedHoldRestoredAfterRestart`、`TestSchedHoldSkipPolicyNotCaughtUp`、`TestSchedPauseHoldsQueuedScheduledWorkflow`）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`、`go test -race -count=3 -run 'TestQueuedCronHeld|TestQueuedManualRunNotHeld|TestSchedHold|TestSchedPauseHoldsQueued|TestRetry|TestPower|TestQueued' ./internal/app`、`go test -race -count=2 ./internal/workflow`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：仅新增跳过原因文案，无布局改动，无需截图。
+- **灵感**：延续 `internal/app/powersave.go` 把暂缓的任务持久化、等条件恢复后按补跑规则执行的做法。
+
+**心得**：`BeforeStart` 只在排过队的运行上执行，正好对应「派发时允许、轮到时已被闸门拦住」的情形；若放在每次都执行的 `StartCheck`，会把测试和省电补跑里直接以模拟时间触发的 cron 运行也拦下，语义也超出了排队场景。
+
+**后续想法**：
+- 任务页 / 日程页的 `TaskHolds()` 尚未列出因排队被「暂停全部定时」或免打扰挂起的任务，可补上预计补跑时间。
+- 派发后、尚未排队就遇到闸门开始的极短窗口（未排队的运行不经过 `BeforeStart`）未处理，影响很小，待评估。
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

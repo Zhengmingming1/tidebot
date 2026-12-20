@@ -586,6 +586,8 @@ if(/^interrupted: quit/.test(msg))return T("rd.err_quit");
 if(/^stopped: by user/.test(msg))return T("rd.err_stopped");
 if(/^skipped: task paused/.test(msg))return T("rd.err_skip_paused");
 if(/^skipped: task deleted/.test(msg))return T("rd.err_skip_deleted");
+var sg=/^skipped: schedules held: (schedules paused|quiet hours)/.exec(msg);
+if(sg)return T(sg[1]==="quiet hours"?"rd.err_skip_sched_quiet":"rd.err_skip_sched_paused");
 var pw=/^skipped: power saving: (battery|low|saver) (-?\d+)/.exec(msg);
 if(pw)return T("rd.err_skip_power_"+pw[1],{p:Number(pw[2])>=0?pw[2]+"%":"—"});
 var dk=/^skipped: disk full: (\d+)\/(\d+)/.exec(msg);

@@ -82,6 +82,7 @@ type App struct {
 	dataSize dataSizeCache // data folder size for the dashboard (datasize.go)
 	gzRaw    gzRawCache    // original sizes of packed run logs (storage_scan.go)
 	power    powerWatch
+	sgate    schedHoldWatch                // scheduled runs held at their slot by "pause all" / quiet hours (schedgate.go)
 	loc      atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
 	deskHeld desktopHeld                   // desktop notices held during quiet hours (desktop_quiet.go)
 
@@ -233,6 +234,7 @@ func (a *App) Close() error {
 		a.Sched.Stop()
 	}
 	a.stopPowerWatch()
+	a.stopSchedHoldWatch()
 	a.stopPolicyRuns()
 	a.stopSkillSetEvals()
 	a.stopWorkflows()
@@ -480,8 +482,16 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		if why := a.taskStartRefusal(sctx, o.TaskID, o.TriggerKind); why != nil {
 			return why
 		}
+		// dispatched while schedules ran, then queued; "pause all" or quiet hours
+		// began meanwhile: hold it back until they end (schedgate.go)
+		if err := a.schedGateHold(sctx, o.TaskID, o.TriggerKind); err != nil {
+			return err
+		}
 		if isWF && wfInfo.RunID != "" {
 			if why := a.workflowNodePauseRefusal(sctx, wfInfo); why != nil {
+				return why
+			}
+			if why := a.workflowNodeSchedGate(sctx, wfInfo); why != nil {
 				return why
 			}
 		}

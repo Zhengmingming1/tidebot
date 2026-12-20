@@ -293,6 +293,11 @@ func (a *App) executeWorkflowNode(ctx context.Context, n workflow.Node, prompt, 
 			// held back at its slot to save battery before any node started
 			return "", workflow.ErrPowerSaving
 		}
+		if errors.Is(err, errSchedHeld) {
+			// held back at its start because every schedule is paused or quiet hours
+			// are active, before any node started
+			return "", workflow.ErrSchedHeld
+		}
 		if errors.Is(err, errDiskFull) {
 			// turned away at its slot because free disk space is below the minimum
 			return "", workflow.ErrDiskFull
@@ -421,6 +426,9 @@ func workflowRunErrorWait(status, msg string, accountingWait bool) error {
 		}
 		if strings.Contains(msg, workflow.ErrPowerSaving.Error()) {
 			return &outsideStopError{err: err, cause: errPowerSaving}
+		}
+		if strings.Contains(msg, workflow.ErrSchedHeld.Error()) {
+			return &outsideStopError{err: err, cause: errSchedHeld}
 		}
 		if strings.Contains(msg, workflow.ErrDiskFull.Error()) {
 			return &outsideStopError{err: err, cause: errDiskFull}

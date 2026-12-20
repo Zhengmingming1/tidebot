@@ -173,4 +173,7 @@ AND finished_at IS NOT NULL AND finished_at<>'' AND julianday(finished_at) > jul
 func (a *App) taskRecovered(ctx context.Context, taskID string) {
 	a.cancelPendingRetries(ctx, taskID)
 	a.dropPowerHold(ctx, taskID)
+	if a.forgetSchedHold(ctx, taskID) {
+		a.Log.Info("held scheduled run dropped: a later run succeeded", "task_id", taskID)
+	}
 }

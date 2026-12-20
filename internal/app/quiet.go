@@ -47,6 +47,7 @@ func (a *App) SetQuiet(ctx context.Context, q scheduler.Quiet) (QuietView, error
 		return QuietView{}, err
 	}
 	a.Sched.SetQuiet(n)
+	a.wakeSchedHolds()
 	a.wakeGatedRetries(ctx)
 	a.Log.Info("quiet hours saved", "on", n.On, "from", n.From, "to", n.To, "days", n.Days)
 	return a.QuietView(ctx), nil

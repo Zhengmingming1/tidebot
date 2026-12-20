@@ -28,6 +28,10 @@ var (
 	// before any node started and was held back to save power (caught up once
 	// power is back), so the workflow did not start.
 	ErrPowerSaving = errors.New("workflow stopped: power saving")
+	// ErrSchedHeld: a scheduled run of a workflow task was about to start while every
+	// schedule is paused or quiet hours are active, before any node started, and was
+	// held back (caught up once the pause ends and quiet hours are over).
+	ErrSchedHeld = errors.New("workflow stopped: schedules held")
 	// ErrDiskFull: free disk space fell below the configured minimum when a node
 	// was about to start, so the workflow stopped rather than failing or tripping
 	// the task's breaker.

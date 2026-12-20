@@ -97,7 +97,7 @@ func (a *App) runPolicyAttempt(ctx context.Context, task db.Task, trigger, bucke
 	if a.policyRunsClosing() || ctx.Err() != nil {
 		return
 	}
-	if errors.Is(err, runner.ErrShuttingDown) || errors.Is(err, runner.ErrStoppedByUser) || errors.Is(err, errTaskInactive) || errors.Is(err, errDiskFull) || errors.Is(err, errBudgetHeld) || errors.Is(err, errBudgetBlocked) || errors.Is(err, errPowerSaving) || errors.Is(err, errAccountingStopped) {
+	if errors.Is(err, runner.ErrShuttingDown) || errors.Is(err, runner.ErrStoppedByUser) || errors.Is(err, errTaskInactive) || errors.Is(err, errDiskFull) || errors.Is(err, errBudgetHeld) || errors.Is(err, errBudgetBlocked) || errors.Is(err, errPowerSaving) || errors.Is(err, errSchedHeld) || errors.Is(err, errAccountingStopped) {
 		// quitting, a user stop, a task paused while its run waited, a full disk, a
 		// budget held by runs already going or saving battery is not the task's fault: no retry, no breaker strike
 		return

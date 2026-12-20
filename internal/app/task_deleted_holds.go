@@ -34,6 +34,9 @@ func (a *App) taskDeleted(ctx context.Context, taskID string) {
 	if a.forgetPowerHold(ctx, taskID) {
 		a.Log.Info("held-back run dropped: task deleted", "task_id", taskID)
 	}
+	if a.forgetSchedHold(ctx, taskID) {
+		a.Log.Info("held scheduled run dropped: task deleted", "task_id", taskID)
+	}
 	if n := a.withdrawQueuedRuns(ctx, taskID); n > 0 {
 		a.Log.Info("queued runs withdrawn: task deleted", "task_id", taskID, "count", n)
 	}

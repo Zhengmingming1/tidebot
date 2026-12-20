@@ -92,6 +92,8 @@ var errPatterns = func() []errPattern {
 		p("wf_task_paused", `workflow stopped: task paused`),
 		p("wf_not_started_power", `held back to save battery before this node started`),
 		p("wf_task_power", `workflow stopped: power saving`),
+		p("wf_not_started_sched", `schedules held before this node started`),
+		p("wf_task_sched", `workflow stopped: schedules held`),
 		p("wf_not_started_disk", `disk full before this node started`),
 		p("wf_task_disk", `workflow stopped: disk full`),
 		p("wf_not_started_budget", `budget held before this node started`),
