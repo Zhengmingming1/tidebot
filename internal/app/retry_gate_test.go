@@ -49,17 +49,20 @@ func TestRetryWaitsForManualSchedulePause(t *testing.T) {
 	t.Setenv("TIDEBOT_MOCK_FAIL_MSG", "API Error: overloaded_error")
 	t.Setenv("TIDEBOT_MOCK_FAIL_COUNTER", counter) // first attempt fails, retry succeeds
 	a := newTestApp(t)
-	a.retryScale = 1.0 / 600 // backoff 1-5 min -> 0.1-0.5 s
+	a.retryScale = 1.0 / 60 // backoff 1-5 min -> 0.8-1.2 s
 	ctx := context.Background()
 	task, err := a.EnsureTask(ctx, "paused retry", "do it", "", "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := a.Events.Subscribe(64)
+	// the scheduled attempt fails while schedules run, then "pause all" begins
+	// before its retry is due (a cron run dispatched during the pause would be
+	// held at its start, schedgate.go)
+	a.runWithPolicy(ctx, task, "cron", "production", 0)
 	if _, err := a.SetSchedPause(ctx, true, "manual"); err != nil {
 		t.Fatal(err)
 	}
-	a.runWithPolicy(ctx, task, "cron", "production", 0)
 	waitGatedCount(t, a, 1)
 	time.Sleep(300 * time.Millisecond)
 
@@ -111,15 +114,15 @@ func TestRetryWaitsForTimedSchedulePause(t *testing.T) {
 		t.Setenv("TIDEBOT_MOCK_FAIL_MSG", "API Error: overloaded_error")
 		t.Setenv("TIDEBOT_MOCK_FAIL_COUNTER", counter)
 		a := newTestApp(t)
-		a.retryScale = 1.0 / 1200 // ~50-250ms
+		a.retryScale = 1.0 / 60 // backoff 1-5 min -> 0.8-1.2 s
 		ctx := context.Background()
 		task, err := a.EnsureTask(ctx, "timed pause retry", "do it", "", "", t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		until := time.Now().Add(700 * time.Millisecond)
-		a.Sched.PauseUntil(true, until)
 		a.runWithPolicy(ctx, task, "cron", "production", 0)
+		until := time.Now().Add(1500 * time.Millisecond)
+		a.Sched.PauseUntil(true, until)
 		waitGatedCount(t, a, 1)
 		if n := countRuns(t, a, task.ID, "succeeded"); n != 0 {
 			t.Fatalf("retry ran before timed pause ended: %d", n)
@@ -141,16 +144,16 @@ func TestRetryWaitsForTimedSchedulePause(t *testing.T) {
 		t.Setenv("TIDEBOT_MOCK_FAIL_MSG", "API Error: overloaded_error")
 		t.Setenv("TIDEBOT_MOCK_FAIL_COUNTER", counter)
 		a := newTestApp(t)
-		a.retryScale = 1.0 / 1200
+		a.retryScale = 1.0 / 60 // backoff 1-5 min -> 0.8-1.2 s
 		ctx := context.Background()
 		task, err := a.EnsureTask(ctx, "early resume retry", "do it", "", "", t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
+		a.runWithPolicy(ctx, task, "cron", "production", 0)
 		if _, err := a.SetSchedPause(ctx, true, "1h"); err != nil {
 			t.Fatal(err)
 		}
-		a.runWithPolicy(ctx, task, "cron", "production", 0)
 		waitGatedCount(t, a, 1)
 		if _, err := a.SetSchedPause(ctx, false, ""); err != nil {
 			t.Fatal(err)
@@ -173,7 +176,7 @@ func TestRetryWaitsForQuietHours(t *testing.T) {
 	t.Setenv("TIDEBOT_MOCK_FAIL_MSG", "API Error: overloaded_error")
 	t.Setenv("TIDEBOT_MOCK_FAIL_COUNTER", counter)
 	a := newTestApp(t)
-	a.retryScale = 1.0 / 1200
+	a.retryScale = 1.0 / 60 // backoff 1-5 min -> 0.8-1.2 s
 	ctx := context.Background()
 	task, err := a.EnsureTask(ctx, "quiet retry", "do it", "", "", t.TempDir())
 	if err != nil {
@@ -188,7 +191,15 @@ func TestRetryWaitsForQuietHours(t *testing.T) {
 		t.Fatalf("expected quiet hours active for %+v", q)
 	}
 	ch := a.Events.Subscribe(64)
+	q.On = false
+	if _, err := a.SetQuiet(ctx, q); err != nil {
+		t.Fatal(err)
+	}
 	a.runWithPolicy(ctx, task, "cron", "production", 0)
+	q.On = true
+	if _, err := a.SetQuiet(ctx, q); err != nil {
+		t.Fatal(err)
+	}
 	waitGatedCount(t, a, 1)
 	time.Sleep(250 * time.Millisecond)
 

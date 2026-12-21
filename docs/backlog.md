@@ -12107,3 +12107,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-20 22:38 Pacific/Honolulu (HST)：派发后、拿到名额前任务被暂停 / 删除或「暂停全部定时」/ 免打扰开始的运行，即使没排过队也不再照跑（BUG，调度 / 任务状态）
+
+- **问题**：上一轮「后续想法」记下的待办。运行器只对排过队（`waited == true`）的运行调用 `BeforeStart`，而任务状态检查（`taskStartRefusal`：已删除，或已暂停任务的定时 / 外部触发）、`schedGateHold`（暂停全部定时 / 免打扰）、工作流任务入口节点的 `workflowNodePauseRefusal` 与 `workflowNodeSchedGate` 都只放在 `BeforeStart` 里。定时运行由调度器派发后还要编译提示词、准备技能、规划上下文，之后才向运行器要名额；这段时间里任务被暂停 / 删除，或「暂停全部定时」/ 免打扰开始，而此时恰有空闲名额（没有排队）的运行，会完整运行并花费。已删除的任务连手动运行也会照跑。
+- **改法**（不加任何限制；暂停任务上的手动运行、按钮照旧）：把上述四项检查从 `BeforeStart` 移到 `StartCheck`（每个拿到名额的运行都会执行，排过队的也一样；`YieldSlot` 让出名额后重新拿名额时也会再查），顺序仍在磁盘与省电检查之后，与原先排过队的运行一致。`BeforeStart` 只保留排队运行才需要的免费池 key 刷新与（无花费模块时的）预算复核。
+- **改前 / 改后**（测试钩子 `beforeRunOnceHook` 把运行停在要名额之前，期间改变状态，名额空闲）：
+  - 未排队的定时运行，准备期间开始「暂停全部定时」或免打扰：改前 `succeeded`、已开始；改后 `skipped: schedules held: …`、未开始，记入 `sched.deferred`，0 熔断，恢复 / 免打扰结束后恰好补跑 1 次。
+  - 未排队的运行，准备期间任务被删除（cron、manual）或被暂停（cron、webhook）：改前均 `succeeded`；改后 `skipped: task deleted` / `skipped: task paused`，0 熔断、0 重试。
+  - 未排队的工作流任务定时运行，准备期间开始「暂停全部定时」：改前两个节点都 `succeeded`；改后入口节点 skipped、工作流 `canceled`（`workflow.ErrSchedHeld`），0 通知，恢复后补跑成功。
+  - 暂停任务 + 暂停全部定时下的手动运行：改前改后都照常成功。
+- **测试**：新增 `internal/app/unqueued_start_gate_test.go`（`TestUnqueuedCronHeldBySchedulePauseRunsOnResume`、`TestUnqueuedCronHeldByQuietHoursRunsAfter`、`TestUnqueuedRunOfDeletedOrPausedTaskSkipped` 4 个子用例、`TestUnqueuedManualRunNotHeldByPause`、`TestSchedPauseHoldsUnqueuedScheduledWorkflow`），在改前逻辑上除手动运行用例外全部失败。调整了依赖旧漏洞的既有测试：`retry_gate_test.go` 4 处原先在暂停 / 免打扰期间直接调 `runWithPolicy(…, "cron")` 让首次运行失败以产生重试，现在首次运行会被挂起，改为首次运行失败后再开始暂停 / 免打扰；`powersave_schedpause_test.go` 的 `TestPowerCatchUpAfterTimedSchedulePause` 用未来时间调用 `powerTick` 模拟定时暂停到期，但补跑运行按真实时间复查暂停，改为让暂停在真实时间里到期；`workflow_task_deleted_test.go` 的 `TestDeletedWorkflowTaskStartsNoFurtherNode` 原先以节点 `child_run_id` 已关联判断节点 a 在运行，改为等子运行 `started_at` 非空（-race 下改前 20 次失败 2 次，改后 20 次 0 次）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/app ./internal/webui`、`go test -race -count=2 ./internal/runner ./internal/workflow`、`go test -race -count=3` 定向测试、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。另：`TestBudgetWarningOncePerDay` 在 -race 下单独运行时于 HEAD 与本轮都失败（整包 -race 时通过），与本轮改动无关，待查。
+- **界面**：无 UI 改动。
+- **灵感**：无。
+
+**心得**：同一个「开始前复查」分散在 `StartCheck`（所有运行）与 `BeforeStart`（只限排过队的运行）两处时，新加的检查很容易放错地方；凡是「轮到时状态可能已变」的条件都应放在 `StartCheck`。另外，测试若靠直接调用内部入口绕过调度器的前置闸门来制造场景，会把漏洞当成前提。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- `TestBudgetWarningOncePerDay` 在 -race 下单独运行失败（HEAD 同样），待查。

@@ -466,8 +466,24 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 		if err := a.powerStartCheck(sctx, taskID, trigger); err != nil { // scheduled runs of non-urgent tasks on battery
 			return err
 		}
+		// A dispatched run that got a free slot at once never queued, so BeforeStart
+		// doesn't run for it. The task may have been paused or deleted, or "pause
+		// all" / quiet hours may have begun, while it was being prepared (prompt,
+		// skills, context): check here, where every run passes once it has a slot.
+		if why := a.taskStartRefusal(sctx, taskID, trigger); why != nil {
+			return why
+		}
+		if err := a.schedGateHold(sctx, taskID, trigger); err != nil {
+			return err
+		}
 		if isWF && wfInfo.RunID != "" {
-			return a.workflowNodePowerHold(sctx, wfInfo)
+			if err := a.workflowNodePowerHold(sctx, wfInfo); err != nil {
+				return err
+			}
+			if why := a.workflowNodePauseRefusal(sctx, wfInfo); why != nil {
+				return why
+			}
+			return a.workflowNodeSchedGate(sctx, wfInfo)
 		}
 		return nil
 	}
@@ -479,22 +495,9 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 			}
 			o.APIKey = currentKey
 		}
-		if why := a.taskStartRefusal(sctx, o.TaskID, o.TriggerKind); why != nil {
-			return why
-		}
-		// dispatched while schedules ran, then queued; "pause all" or quiet hours
-		// began meanwhile: hold it back until they end (schedgate.go)
-		if err := a.schedGateHold(sctx, o.TaskID, o.TriggerKind); err != nil {
-			return err
-		}
-		if isWF && wfInfo.RunID != "" {
-			if why := a.workflowNodePauseRefusal(sctx, wfInfo); why != nil {
-				return why
-			}
-			if why := a.workflowNodeSchedGate(sctx, wfInfo); why != nil {
-				return why
-			}
-		}
+		// The task's status (paused / deleted), "pause all" / quiet hours and the
+		// workflow task's pause / gate are checked in StartCheck, which also runs
+		// for a run that never queued (and again after a YieldSlot wait).
 		// When a.Cost != nil, AtStart runs admitAtStart right after this under
 		// policyMu (and handles yielding for a parallel workflow sibling's hold).
 		// Calling admitRunRetry here too would reject a queued sibling node as
@@ -511,6 +514,9 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 	}
 	if err := a.planRunContext(ctx, &opts); err != nil {
 		return runner.Result{}, err
+	}
+	if h := beforeRunOnceHook; h != nil {
+		h(opts.TaskID, opts.TriggerKind)
 	}
 	res, err := a.Runner.RunOnce(ctx, opts)
 	a.recordRunMeta(ctx, res.RunID)
@@ -658,6 +664,10 @@ func (a *App) taskStartRefusal(ctx context.Context, taskID, trigger string) erro
 	}
 	return nil
 }
+
+// beforeRunOnceHook is called for every run after it was prepared and before it
+// asks the runner for a slot (tests only).
+var beforeRunOnceHook func(taskID, trigger string)
 
 // admitRunHook is used by tests to inject a busy or permanent error into
 // admitRun. Production leaves it nil.

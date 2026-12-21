@@ -108,12 +108,14 @@ func TestPowerCatchUpAfterTimedSchedulePause(t *testing.T) {
 	}
 	a.deferForPower(ctx, fresh.ID, time.Now())
 	a.deferForPower(ctx, old.ID, time.Now().Add(-7*time.Hour)) // grace is 6 h by default
-	a.Sched.PauseUntil(true, time.Now().Add(time.Hour))
+	a.Sched.PauseUntil(true, time.Now().Add(500*time.Millisecond))
 	if left := a.powerTick(ctx, time.Now()); left != 2 {
 		t.Fatalf("during timed pause left %d, want 2", left)
 	}
-	// The pause's end has passed.
-	if left := a.powerTick(ctx, time.Now().Add(2*time.Hour)); left != 0 {
+	// The pause's end has passed (in real time too: the catch-up run checks the
+	// pause again when it gets its slot).
+	time.Sleep(600 * time.Millisecond)
+	if left := a.powerTick(ctx, time.Now()); left != 0 {
 		t.Fatalf("after the timed pause ran out left %d, want 0", left)
 	}
 	waitRuns(t, a, fresh.ID, "succeeded", 1)
