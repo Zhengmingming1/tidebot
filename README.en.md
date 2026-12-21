@@ -116,7 +116,7 @@ Buttons and plugins. Plugins install from Extensions, same as capability package
 
 Keeping lots of tasks in order. Tasks take tags, which you can filter by and add or remove in bulk. Tasks export to a JSON file you can import on another machine (with a preview of each one first). Imported and copied tasks start paused, labelled "Imported · to review" or "Copy · to review", so you look before turning them on. Need a break? Pause all schedules with one click, or pause a single task for 1 hour, 4 hours or until 9 tomorrow, and it resumes on its own. Tasks that got paused automatically say why, e.g. repeated failures or an exhausted budget.
 
-Schedules you can trust. Schedules follow the timezone you set (searchable in Settings → General), and the day clocks change for DST nothing is skipped or run twice. On a laptop running on battery, low-priority tasks can wait; when the disk is nearly full no new runs start, and they pick up again once there's space.
+Schedules you can trust. Schedules follow the timezone you set (searchable in Settings → General), and the day clocks change for DST nothing is skipped or run twice. On a laptop running on battery, low-priority tasks can wait, and when the disk is nearly full no new runs start until there's space again; pending auto-retries, power-deferred runs, and runs held by quiet hours or Pause All show up on Home ("Next 24 hours") and task views, and survive restarts.
 
 Notifications that don't nag. Success notifications include the first few lines of the answer, and email gets the whole thing. You can also notify only when the answer changed, so a daily report that says the same thing every day stays quiet; that works for workflow tasks too. When a scheduled run fails and retries, you get one notice only if the last attempt fails as well, saying how many retries it took and quoting the provider's message. Notifications held during quiet hours (desktop banners included) go out as one summary when the window ends; urgent ones like over-budget or breaker pauses still go out right away. Each channel shows whether its last message went out, and you get a heads-up after 3 failures in a row.
 
@@ -206,7 +206,7 @@ Whichever you pick, you still need the `claude` CLI installed to actually run ta
 - **Desktop app**: `.dmg` on macOS (universal, Intel and Apple silicon), `-Windows-x64-Setup.exe` on Windows (per-user, no admin),
   `.deb` or `.AppImage` on Linux (the AppImage doesn't bundle WebKitGTK; you need `libwebkit2gtk-4.1` on the system).
   Unsigned builds: on macOS right-click → Open the first time; Windows shows a SmartScreen prompt.
-- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.12`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
+- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.13`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
 
 Auto-update: the desktop app and the server check for a new version once a day (you can turn that off in Settings → About → Updates). By hand it's `agentctl update check` / `agentctl update apply`: the update manifest's signature and the package's sha256 are verified, the binaries are swapped in place (the old ones stay as `.prev`), and if the new version doesn't come up within 90 seconds it rolls back. Installs owned by a package manager, like `.deb` or Docker, only get a notification. If GitHub is slow or blocked where you are, Settings → Network has proxy and download mirror options.
 
@@ -344,7 +344,7 @@ Works today:
 
 - Scheduling (configurable scheduling timezone, DST-safe), manual runs, quick runs, concurrency limit, timeouts; timed pause for everything or one task; runs deferred on battery or when the disk is nearly full; stop a running run or drop a queued one; retries with backoff, a breaker after 3 failures in a row, catch-up after downtime, overlap rules; quitting lets running runs finish
 - The run page and workflow run pages show the final answer and can diff it against the last one, with a ✓ in the lists when it's unchanged; rerun, edit-and-rerun and save-as-task; duplicate a task; prompt drafts are saved automatically
-- Task tags, last-10-runs strips and a "Failing" filter; task export/import; runs filtered by date, search snippets, CSV / JSONL export
+- Task tags, last-10-runs strips and a "Failing" filter; task export/import; runs filtered by date and "Changed", search snippets, CSV / JSONL export (with answer-change comparison)
 - Immutable task versions, rollback, version tree
 - Plain-language amendments: structured items, conflict detection, batch confirm; it offers to consolidate once items pile up
 - Skill import, versions, pinning, rollback; auto-optimization (off / suggest / canary), and a canary that does worse gets withdrawn automatically
