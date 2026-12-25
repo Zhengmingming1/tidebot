@@ -232,8 +232,11 @@ func TestPausedWorkflowTaskMidRunFinishes(t *testing.T) {
 	}()
 	var rid string
 	waitFor(t, 20*time.Second, func() bool {
-		_ = a.DB.QueryRow(`SELECT workflow_run_id FROM workflow_run_nodes n JOIN workflow_runs r ON r.id=n.workflow_run_id
-			WHERE r.task_id=? AND n.node_id='a' AND n.status='running' AND n.child_run_id IS NOT NULL AND n.child_run_id<>''`, tv.Task.ID).Scan(&rid)
+		// child_run_id is linked before the node run gets its slot and passes the
+		// start checks; wait until it has really started (started_at)
+		_ = a.DB.QueryRow(`SELECT n.workflow_run_id FROM workflow_run_nodes n JOIN workflow_runs r ON r.id=n.workflow_run_id
+			JOIN runs c ON c.id=n.child_run_id
+			WHERE r.task_id=? AND n.node_id='a' AND n.status='running' AND c.started_at IS NOT NULL`, tv.Task.ID).Scan(&rid)
 		return rid != ""
 	})
 	if err := a.Tasks.SetStatus(ctx, tv.Task.ID, "paused", "paused mid-run"); err != nil {

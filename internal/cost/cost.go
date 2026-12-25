@@ -177,6 +177,14 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 	return nil
 }
 
+// BudgetWarning describes one budget scope that has crossed its warn_at_pct threshold.
+type BudgetWarning struct {
+	Scope   string // "global" or "task"
+	ScopeID string // "" for global, task ID for task
+	Metric  string // "money" or "tokens"
+	Detail  string
+}
+
 // CheckResult is the outcome of a pre-run budget check.
 type CheckResult struct {
 	LimitSources []string // applicable nonzero limits, stable machine-readable labels
@@ -185,6 +193,7 @@ type CheckResult struct {
 	Reason       string
 	Warn         bool
 	WarnDetail   string
+	Warnings     []BudgetWarning
 	RunMaxTokens int64   // effective remaining token cap; zero means unlimited
 	RunMaxUSD    float64 // per-run cap, in Currency (name kept for compatibility)
 	Currency     string  // display currency of RunMaxUSD
@@ -193,6 +202,19 @@ type CheckResult struct {
 	// Held (ReserveRun only): the budget is not used up, but what is left is held
 	// by runs already going. Not the task's fault: skipped, the task stays on.
 	Held bool
+}
+
+func (r *CheckResult) addWarning(scope, scopeID, metric, detail string) {
+	r.Warn = true
+	if r.WarnDetail == "" {
+		r.WarnDetail = detail
+	}
+	r.Warnings = append(r.Warnings, BudgetWarning{
+		Scope:   scope,
+		ScopeID: scopeID,
+		Metric:  metric,
+		Detail:  detail,
+	})
 }
 
 // CheckBeforeRun validates global/task daily caps and returns per-run max.
@@ -247,17 +269,24 @@ func (s *Service) CheckBeforeRun(ctx context.Context, taskID, bucket string, run
 				return out, nil
 			}
 			if b.WarnAtPct > 0 && pct >= float64(b.WarnAtPct) {
-				out.Warn = true
-				out.WarnDetail = fmt.Sprintf("%s spend at %.0f%% of daily %s cap", c.scope, pct, b.Currency)
+				out.addWarning(c.scope, c.scopeID, "money", fmt.Sprintf("%s spend at %.0f%% of daily %s cap", c.scope, pct, b.Currency))
 			}
 			out.RunMaxUSD = lowerCap(out.RunMaxUSD, f.Convert(b.MaxUSD.Float64-usedUSD, b.Currency, f.Display))
 		}
-		if c.scope == "task" && b.MaxTokens.Valid && b.MaxTokens.Int64 > 0 && usedTok >= b.MaxTokens.Int64 {
-			out.OK = false
-			out.Reason = fmt.Sprintf("%s/%s daily token cap reached (%d/%d)", c.scope, c.scopeID, usedTok, b.MaxTokens.Int64)
-			out.BreachScope = c.scope
-			out.BreachAction = b.Action
-			return out, nil
+		if c.scope == "task" && b.MaxTokens.Valid && b.MaxTokens.Int64 > 0 {
+			if usedTok >= b.MaxTokens.Int64 {
+				out.OK = false
+				out.Reason = fmt.Sprintf("%s/%s daily token cap reached (%d/%d)", c.scope, c.scopeID, usedTok, b.MaxTokens.Int64)
+				out.BreachScope = c.scope
+				out.BreachAction = b.Action
+				return out, nil
+			}
+			if b.WarnAtPct > 0 {
+				pct := float64(usedTok) / float64(b.MaxTokens.Int64) * 100
+				if pct >= float64(b.WarnAtPct) {
+					out.addWarning(c.scope, c.scopeID, "tokens", fmt.Sprintf("%s token spend at %.0f%% of daily token cap", c.scope, pct))
+				}
+			}
 		}
 	}
 	return out, nil

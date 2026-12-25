@@ -128,9 +128,11 @@ func (s *Service) checkPolicy(ctx context.Context, taskID, bucket string, capAmt
 				return breach(fmt.Sprintf("%s/%s daily %s cap held by %d running (%.4f+%.4f/%.4f)", c.scope, c.scopeID, b.Currency, n, used, held, b.MaxUSD.Float64), true)
 			}
 			out.RunMaxUSD = lowerCap(out.RunMaxUSD, f.Convert(room, b.Currency, cur))
-			if b.WarnAtPct > 0 && used/b.MaxUSD.Float64*100 >= float64(b.WarnAtPct) {
-				out.Warn = true
-				out.WarnDetail = fmt.Sprintf("%s spend approaching daily cap", c.scope)
+			if b.WarnAtPct > 0 {
+				pct := used / b.MaxUSD.Float64 * 100
+				if pct >= float64(b.WarnAtPct) {
+					out.addWarning(c.scope, c.scopeID, "money", fmt.Sprintf("%s spend at %.0f%% of daily %s cap", c.scope, pct, b.Currency))
+				}
 			}
 		}
 		if c.scope == "task" && b.MaxTokens.Valid && b.MaxTokens.Int64 > 0 {
@@ -143,6 +145,12 @@ func (s *Service) checkPolicy(ctx context.Context, taskID, bucket string, capAmt
 				return breach(fmt.Sprintf("%s/%s token budget held by running tasks", c.scope, c.scopeID), true)
 			}
 			out.RunMaxTokens = lowerTokens(out.RunMaxTokens, room)
+			if b.WarnAtPct > 0 {
+				pct := float64(tokens) / float64(b.MaxTokens.Int64) * 100
+				if pct >= float64(b.WarnAtPct) {
+					out.addWarning(c.scope, c.scopeID, "tokens", fmt.Sprintf("%s token spend at %.0f%% of daily token cap", c.scope, pct))
+				}
+			}
 		}
 	}
 	return out, nil

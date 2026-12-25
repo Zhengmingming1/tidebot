@@ -77,14 +77,15 @@ type App struct {
 	PluginHost        *plugin.Host
 	freePool          freePoolState
 
-	trig     *triggerState
-	disk     diskWatch
-	dataSize dataSizeCache // data folder size for the dashboard (datasize.go)
-	gzRaw    gzRawCache    // original sizes of packed run logs (storage_scan.go)
-	power    powerWatch
-	sgate    schedHoldWatch                // scheduled runs held at their slot by "pause all" / quiet hours (schedgate.go)
-	loc      atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
-	deskHeld desktopHeld                   // desktop notices held during quiet hours (desktop_quiet.go)
+	trig       *triggerState
+	disk       diskWatch
+	dataSize   dataSizeCache // data folder size for the dashboard (datasize.go)
+	gzRaw      gzRawCache    // original sizes of packed run logs (storage_scan.go)
+	power      powerWatch
+	sgate      schedHoldWatch                // scheduled runs held at their slot by "pause all" / quiet hours (schedgate.go)
+	loc        atomic.Pointer[time.Location] // scheduling timezone (see timezone.go)
+	deskHeld   desktopHeld                   // desktop notices held during quiet hours (desktop_quiet.go)
+	budgetWarn budgetWarnState               // once-per-day budget warning dedup (budget_warn.go)
 
 	capState   capabilityState
 	skillEvals skillEvalState
@@ -709,8 +710,7 @@ func (a *App) admitRun(ctx context.Context, taskID, bucket string, prof provider
 			return 0, nil, a.budgetBreach(ctx, taskID, bucket, chk)
 		}
 		if chk.Warn {
-			a.Log.Warn("budget warning", "detail", chk.WarnDetail)
-			a.warnOnce(chk.WarnDetail)
+			a.warnBudget(chk)
 		}
 		runMax, tokenMax = chk.RunMaxUSD, chk.RunMaxTokens
 		sources = chk.LimitSources

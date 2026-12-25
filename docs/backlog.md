@@ -12128,3 +12128,30 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - `TestBudgetWarningOncePerDay` 在 -race 下单独运行失败（HEAD 同样），待查。
+
+## 2026-12-25 06:18 Pacific/Honolulu (HST)：预算预警按「范围 + 任务 + 金额/Token」分别每天提醒一次，全局与任务预警不再互相吞掉，Token 每日上限也会预警
+
+- **问题**：上一轮记下的 `TestBudgetWarningOncePerDay` 待查项。预算预警去重用进程级 `sync.Map`，键是「日期 + 预警文字的第一个词」，于是：
+  - 所有任务的预警共用键 `task`：任务 A 预警过之后，同一天任务 B 达到自己的预警线也不再提醒。
+  - 全局与任务同时越过预警线时，`CheckResult` 只有一个 `WarnDetail`，后检查的任务预警覆盖全局预警，只发出 1 条。
+  - 任务每日 Token 上限设了 `warn_at_pct` 也从不预警（只在达到上限时拦截）。
+  - 去重表是进程级的，同一进程里的多个 App 实例互相影响；`TestBudgetWarningOncePerDay` 在同一进程重复运行（`-count>1`）时第 2 次起拿到 0 条而失败。
+  - 去重表按天累积，不清理旧日期。
+- **改法**（只改提醒，不改任何预算拦截与上限，不加限制）：`CheckResult` 新增 `Warnings []BudgetWarning{Scope, ScopeID, Metric, Detail}`，`CheckBeforeRun` 与 `checkPolicy` 在每个越过预警线的范围各追加一条（保留首条到 `WarnDetail` 兼容旧字段）；策略路径的金额预警文字由「approaching daily cap」改为与另一路径一致的百分比写法。`budget_warn.go` 改为 App 实例内的去重状态，键为「范围|任务 ID|金额或 Token」，跨天时整体清空；任务预警事件带上 `TaskID` 与任务名，正文前加任务名，便于区分是哪个任务。
+- **改前 / 改后**（同一测量用例：全局 $10 与任务 Alpha $5 都已花到 85%，Alpha 准入；随后任务 Beta 上限 $1 花到 85%，Beta 准入；再把全局上限调到 $1000，任务 Gamma 只设 Token 上限 1000 且已用 850，Gamma 准入）：
+  - Alpha 准入：改前 1 条（`task spend approaching daily cap`，全局预警被覆盖）；改后 2 条（全局 85%，以及带 Alpha 任务名的任务 85%）。
+  - Beta 准入：改前 0 条（被 Alpha 的任务预警吞掉）；改后 1 条（Beta）。
+  - Gamma 准入：改前 0 条；改后 1 条（Gamma 的 Token 预警）。
+  - `TestBudgetWarningOncePerDay -race -count=10`：改前失败 9 次；改后失败 0 次。
+- **顺带修复偶发测试**：`TestPausedWorkflowTaskMidRunFinishes` 以节点 a 的 `child_run_id` 已关联判断「已开始」，但关联发生在拿到名额并通过开始前检查之前；上一提交把暂停检查移到 `StartCheck` 后，在这之间暂停任务会取消尚未开始的工作流。改为等子运行 `started_at` 非空。`-race -count=20`：改前失败 3 次，改后 `-count=40` 失败 0 次。
+- **测试**：新增 `internal/app/budget_warn_test.go`（不同 App 实例互不影响、全局 + 各任务 + Token 分别提醒、同日去重、跨天重新提醒并清理旧键、16 个并发只发 1 条）与 `internal/cost/budget_warn_test.go`（两条检查路径都保留全局与任务两条预警、Token 预警）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/app ./internal/webui ./internal/cost`、定向 `-race -count=3/5`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：无 UI 改动（通知正文多了任务名前缀）。
+- **灵感**：无。
+
+**心得**：`-count>1` 或整包运行时失败、单独运行通过的测试，常常是进程级全局状态在用例之间泄漏；去重、缓存这类状态应挂在实例上。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- 预算预警正文仍是英文（`global spend at 85% of daily USD cap`），通知里可按语言本地化（遗留）。
