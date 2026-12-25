@@ -62,9 +62,9 @@ func (a *App) EventToMessage(e Event) (notify.Message, bool) {
 		m.Params["count"] = strconv.Itoa(e.Count)
 		m.Title, m.Body = i18n.T("desktop.n.approval", shown), i18n.T("desktop.n.approval_body", e.Count)
 	case EventBudgetBreached:
-		m.Title, m.Body = i18n.T("desktop.n.budget", shown), e.Detail
+		m.Title, m.Body = i18n.T("desktop.n.budget", shown), formatBudgetDetail(e.Detail, e.TaskID, e.TaskName)
 	case EventBudgetWarning:
-		m.Title, m.Body = i18n.T("desktop.n.budget_warn"), e.Detail
+		m.Title, m.Body = i18n.T("desktop.n.budget_warn"), formatBudgetDetail(e.Detail, e.TaskID, e.TaskName)
 	case EventBreakerTripped:
 		// The detail is a failure class (rate_limit, unknown…): chat channels, email and the
 		// tray get its words, not the class name; the WebUI renders it from params.

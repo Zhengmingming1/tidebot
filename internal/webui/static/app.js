@@ -602,13 +602,20 @@ if(via!==(raw||""))return via;
 return errInfoText(info,raw);
 }
 function budgetWhy(d){
+var m=/^(?:(.+):\s+)?(global|task|bucket)\s+spend at (\d+(?:\.\d+)?)% of daily ([A-Z]{3}) cap$/.exec(d);
+if(m)return T("be.warn_money",{name:m[1]||T("sp.scope_"+m[2]),pct:m[3],cur:m[4]});
+m=/^(?:(.+):\s+)?(global|task|bucket)\s+token spend at (\d+(?:\.\d+)?)% of daily token cap$/.exec(d);
+if(m)return T("be.warn_token",{name:m[1]||T("sp.scope_"+m[2]),pct:m[3]});
 var sc=/^(global|task|bucket)\//.exec(d),name=sc?T("sp.scope_"+sc[1]):"";
-var m=/daily (USD|CNY) cap reached \(([\d.]+)\/([\d.]+)\)/.exec(d);
+m=/daily (USD|CNY) cap reached \(([\d.]+)\/([\d.]+)\)/.exec(d);
 if(m){var sym=m[1]==="CNY"?"¥":"$";return T("be.usd_cap",{name:name,used:sym+m[2],cap:sym+m[3]});}
+if(/daily (USD|CNY) cap reached$/.test(d))return T("be.usd_cap_plain",{name:name||T("sp.scope_global")});
 m=/daily (USD|CNY) cap held by (\d+) running \(([\d.]+)\+([\d.]+)\/([\d.]+)\)/.exec(d);
 if(m){var hs=m[1]==="CNY"?"¥":"$";return T("be.held",{name:name,n:m[2],used:hs+m[3],held:hs+m[4],cap:hs+m[5]});}
 m=/daily token cap reached \((\d+)\/(\d+)\)/.exec(d);
 if(m)return T("be.token_cap",{name:name,used:m[1],cap:m[2]});
+if(/daily token cap reached$/.test(d))return T("be.token_cap_plain",{name:name||T("sp.scope_global")});
+if(/token budget held by running tasks$/.test(d))return T("be.token_held",{name:name||T("sp.scope_task")});
 if(/remaining daily budget is zero/.test(d))return T("be.zero",{name:name||T("sp.scope_global")});
 return d;
 }
@@ -769,6 +776,11 @@ Object.keys(src).forEach(function(k){p[k]=src[k];});
 if(!p.name)p.name=T("ntf.quick_task");
 if(/^update_/.test(n.key)){var full=notesPlain(p.detail||"");p.detail=notesSummary(p.detail||"");}
 if(n.key==="breaker_tripped")p.c=pauseClass(p.detail);
+if(n.key==="budget_breached"||n.key==="budget_warning"){
+var bd=p.detail||"";
+if(n.key==="budget_warning"&&src.name&&/^task\s+/.test(bd))bd=src.name+": "+bd;
+p.detail=budgetWhy(bd);
+}
 var bk="ntf."+n.key+".b",b=T(bk,p);
 b=b===bk?"":b.trim();
 if(n.key==="run_failed"&&/^[1-9]\d{0,2}$/.test(p.retries||""))b=T("ntf.retried",{n:p.retries})+(b?" "+b:"");

@@ -50,6 +50,15 @@ func parseBudgetDetail(d string) (code, used, limit string) {
 	if m := reUSDHeld.FindStringSubmatch(d); m != nil {
 		return "held", curSym(m[1]) + m[3], curSym(m[1]) + m[5]
 	}
+	if strings.HasSuffix(d, "daily USD cap reached") || strings.HasSuffix(d, "daily CNY cap reached") {
+		return "usd_cap_plain", "", ""
+	}
+	if strings.HasSuffix(d, "daily token cap reached") {
+		return "token_cap_plain", "", ""
+	}
+	if strings.HasSuffix(d, "token budget held by running tasks") {
+		return "token_held", "", ""
+	}
 	if strings.Contains(d, "remaining daily budget is zero") {
 		return "zero", "", ""
 	}

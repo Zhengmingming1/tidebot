@@ -121,7 +121,7 @@ func (s *Service) checkPolicy(ctx context.Context, taskID, bucket string, capAmt
 		if b.MaxUSD.Valid && b.MaxUSD.Float64 > 0 && enforceMoney {
 			out.LimitSources = append(out.LimitSources, c.scope+"/day/money")
 			if used >= b.MaxUSD.Float64 {
-				return breach(fmt.Sprintf("%s/%s daily %s cap reached", c.scope, c.scopeID, b.Currency), false)
+				return breach(fmt.Sprintf("%s/%s daily %s cap reached (%.4f/%.4f)", c.scope, c.scopeID, b.Currency, used, b.MaxUSD.Float64), false)
 			}
 			room := b.MaxUSD.Float64 - used - held
 			if room <= 0 || (n > 0 && room < f.Convert(0.01, pricing.USD, b.Currency)) {
@@ -138,7 +138,7 @@ func (s *Service) checkPolicy(ctx context.Context, taskID, bucket string, capAmt
 		if c.scope == "task" && b.MaxTokens.Valid && b.MaxTokens.Int64 > 0 {
 			out.LimitSources = append(out.LimitSources, c.scope+"/day/tokens")
 			if tokens >= b.MaxTokens.Int64 {
-				return breach(fmt.Sprintf("%s/%s daily token cap reached", c.scope, c.scopeID), false)
+				return breach(fmt.Sprintf("%s/%s daily token cap reached (%d/%d)", c.scope, c.scopeID, tokens, b.MaxTokens.Int64), false)
 			}
 			room := b.MaxTokens.Int64 - tokens - heldTokens
 			if room <= 0 {

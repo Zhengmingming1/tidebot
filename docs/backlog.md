@@ -12155,3 +12155,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - 预算预警正文仍是英文（`global spend at 85% of daily USD cap`），通知里可按语言本地化（遗留）。
+
+## 2026-12-25 10:14 Pacific/Honolulu (HST)：预算预警与超限通知按语言本地化，补齐策略路径超限数值与 WebUI 结构化通知翻译（BUG / i18n，通知 / 预算）
+
+- **问题**：上一轮「后续想法」记下的预算预警英文正文待查项，排查时发现整条链路共有三处断层：
+  - 通知渠道（邮件、Slack、微信、托盘）与桌面系统通知里，`EventBudgetWarning` 与 `EventBudgetBreached` 直接把英文原文（如 `global spend at 85% of daily USD cap`、`task/tsk_xxx daily USD cap reached (5.1000/5.0000)`）塞进正文，中文模式下依然显示英文且渠道通知暴露内部 `task/<id>`。
+  - WebUI 通知铃铛 `notifText` 只对旧版无 `key` 的记录调用 `budgetWhy`，新版结构化通知（`key: "budget_breached" | "budget_warning"`）绕过了 `budgetWhy`，直接渲染英文 `{detail}`；且 `budgetWhy` 不识别预算预警文案、无数值超限文案及 Token 预留文案。
+  - 策略准入路径 `internal/cost/policy.go` 返回每日金额/Token 超限时漏掉了 `(used/cap)` 数值，导致花费页 `parseBudgetDetail`、任务暂停气泡与运行跳过详情都匹配不到、直接退回英文原文。
+- **改法**（只改展示与文案，不改任何预算规则或限制）：
+  - `internal/cost/policy.go`：每日金额与 Token 达上限原因补齐 `(%.4f/%.4f)` 与 `(%d/%d)`，与 `cost.go` / `hold.go` 一致。
+  - 新增 `internal/app/budget_i18n.go`（`formatBudgetDetail`）与中英文词条（`internal/i18n/locales/{zh-CN,en}.json`），在 `EventToMessage`（渠道与托盘）和 `DesktopNotice`（桌面通知）里按当前语言格式化金额/Token 预警、达上限（含/不含数值旧记录）、预算预留、剩余为 0 等原因，未识别文案回退时把 `task/<id>` 替换为任务名；`m.Params["detail"]` 保留规范原文供 WebUI 按访客语言实时渲染。
+  - `internal/webui/src/shell-status.js` 与 `internal/webui/api_errors.go`：`budgetWhy` 与 `parseBudgetDetail` 补齐预算预警（金额/Token，支持任务名含冒号）、无数值旧超限记录及 Token 预留文案；`notifText` 对结构化 `budget_breached` / `budget_warning` 调用 `budgetWhy`，并重新构建 `internal/webui/static/app.js`。
+- **测试**：新增 `internal/app/budget_i18n_test.go`（13 组中英文通知与桌面通知用例）、`internal/cost/policy_breach_reason_test.go`（策略路径金额与 Token 超限带数值）、`internal/webui/budget_notif_ui_test.go`（`parseBudgetDetail` 与 node 执行 `budgetWhy` + `notifText` 覆盖结构化与旧版通知）。`gofmt -l`、`scripts/check-i18n.py`、`scripts/build-webui.py --check`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包全部通过）、`go test -race -count=1 ./internal/cost ./internal/webui` 及定向 `-race -count=3 ./internal/app` 全部通过。
+- **界面**：WebUI 通知铃铛、花费页预算事件表、运行跳过与暂停提示中的预算预警/超限文案按语言本地化（无布局变更）。
+- **灵感**：无。
+
+**心得**：策略路径改写旧逻辑时，错误/原因字符串少了一截 `(used/cap)` 不会让后端单测报错，却会让前端正则解析静默退回英文原文；把规范字符串的前后端解析都纳入跨语言单测能早发现这类断层。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。

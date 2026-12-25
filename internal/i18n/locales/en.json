@@ -108,5 +108,17 @@
   "cli.update_self_built_dev": "Development build (compiled from source): no automatic updates. The latest official release is %v.",
   "cli.update_none": "Up to date (%v).",
   "notify.answer_more": "Full answer on the run page in tidebot",
-  "notify.answer_capped": "(The answer was over 128 KB; the rest was not saved.)"
+  "notify.answer_capped": "(The answer was over 128 KB; the rest was not saved.)",
+  "budget.scope.global": "global",
+  "budget.scope.task": "task",
+  "budget.scope.bucket": "bucket",
+  "budget.warn_money": "%s: at %s%% of daily %s spend cap",
+  "budget.warn_token": "%s: at %s%% of daily token cap",
+  "budget.usd_cap": "%s: daily spend cap reached (%s of %s)",
+  "budget.usd_cap_plain": "%s: daily spend cap reached",
+  "budget.held": "%s: what's left is held by %s running run(s) (%s spent, %s held, cap %s)",
+  "budget.token_cap": "%s: daily token cap reached (%s of %s)",
+  "budget.token_cap_plain": "%s: daily token cap reached",
+  "budget.token_held": "%s: remaining token budget is held by running tasks",
+  "budget.zero": "%s: no daily budget left"
 }

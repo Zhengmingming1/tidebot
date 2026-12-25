@@ -47,10 +47,7 @@ func (a *App) DesktopNotice(e Event) (title, body string, ok bool) {
 	case EventApprovalNeeded:
 		return i18n.T("desktop.n.approval", name), i18n.T("desktop.n.approval_body", e.Count), true
 	case EventBudgetBreached:
-		detail := e.Detail
-		if e.TaskID != "" {
-			detail = strings.ReplaceAll(detail, "task/"+e.TaskID, name)
-		}
+		detail := formatBudgetDetail(e.Detail, e.TaskID, name)
 		return i18n.T("desktop.n.budget", name), truncateRunes(detail, 160), true
 	case EventBreakerTripped:
 		// same words as the bell, chat channels and email: why it paused, how to resume
