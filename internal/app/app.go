@@ -206,8 +206,8 @@ func Open(cfg config.Config) (*App, error) {
 		Tasks: a.Tasks, Amend: a.Amend, Skills: a.Skills, Workflows: a.Workflows, Ver: ver, Reg: reg, Log: log,
 		RunTask: a.startTaskAsync, QuickRun: a.startQuickRunAsync, CapabilityBindings: a, CapabilitySecrets: a, RunCapabilityButton: a.startCapabilityButton,
 		StopRun:  func(id string) (string, error) { return a.StopRun(context.Background(), id) },
-		QueuePos: a.Runner.QueuePos,
-		LogPath:  a.Runner.LogPath, LogWait: a.Runner.LogWait, Location: cfg.Location(), LocFn: a.Loc,
+		QueuePos: a.Runner.QueuePos, QueueWait: a.Runner.QueueWait,
+		LogPath: a.Runner.LogPath, LogWait: a.Runner.LogWait, Location: cfg.Location(), LocFn: a.Loc,
 		Ext: a.CallExt,
 		ClaudeStatus: func(ctx context.Context, force bool) any {
 			st := a.ClaudeStatus(ctx, force)

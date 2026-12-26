@@ -68,7 +68,10 @@ type Deps struct {
 	// queued run's place in line (0 = not waiting). Both optional.
 	StopRun  func(runID string) (string, error)
 	QueuePos func(runID string) int
-	LogPath  func(runID string) string
+	// QueueWait (optional) says why a queued run waits without a place in line
+	// ("budget": a parallel workflow node waiting for a sibling's budget hold).
+	QueueWait func(runID string) string
+	LogPath   func(runID string) string
 	// LogWait (optional) returns a channel closed when the run's log grows; the live
 	// log stream then sleeps until there is output instead of polling every 500ms.
 	LogWait  func(runID string) (<-chan struct{}, func())

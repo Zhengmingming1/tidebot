@@ -389,6 +389,9 @@ type workflowRunDTO struct {
 type workflowNodeDTO struct {
 	workflow.NodeRun
 	ErrorInfo *errInfo `json:"error_info,omitempty"`
+	// QueueWait: as on the step's run, why a queued step waits without a place in
+	// line ("budget" = waiting for a sibling step's daily budget hold).
+	QueueWait string `json:"queue_wait,omitempty"`
 }
 
 // workflowRunView explains the run's and each step's error for the provider the run
@@ -413,6 +416,11 @@ func (s *Server) workflowRunViews(ctx context.Context, runs []workflow.Run) []wo
 	base := s.providerBaseLookup(ctx)
 	for i, r := range runs {
 		out[i] = workflowRunView(r, base)
+		for j := range out[i].Nodes {
+			if n := &out[i].Nodes[j]; n.Status == "queued" && n.ChildRunID != "" {
+				n.QueueWait = s.queueWait(n.ChildRunID)
+			}
+		}
 		out[i].TaskName = names[r.TaskID]
 		if r.AnswerSameAs != "" {
 			out[i].AnswerSame = &answerSameDTO{RunID: r.AnswerSameAs, At: r.AnswerSameAt}

@@ -12216,3 +12216,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 最近几次 main 的 CI 只有 macOS 任务因托管 runner 容量不足未被分配而失败（15 分钟后放弃），代码任务均通过；可留意是否持续。
+
+## 2026-12-25 22:05 Pacific/Honolulu (HST)：并行工作流节点等待兄弟节点预算时显示「等待预算」，不再显示「排队中」（改进，可见性 / 工作流 / 预算）
+
+接 2026-12-20 12:07 的遗留项：并行节点等待兄弟节点的每日预算预留时已让出并发名额，运行页仍显示为排队中。
+
+- **问题**：并行工作流（设了每日预算时）节点 B 在 `admitAtStart` 里等兄弟节点 A 释放预算预留，期间通过 `runner.YieldSlot` 让出并发名额，既不在等名额的队列里（`queue_pos` 为 0），运行行仍是 `queued`。于是运行页、运行列表、任务页运行列表和首页「正在运行」都只显示「排队中」，看起来像在等并发名额；工作流执行页的步骤卡片和流程图同样把子运行 `queued` 的步骤显示为「排队中」。用户无法区分「名额满了在排队」和「在等同一工作流的兄弟步骤」。
+- **改法**（只改显示，不改准入、预算或调度规则，不加任何限制）：
+  - `internal/runner/queue.go`：新增 `YieldSlotFor(reason, wait)`（`YieldSlot` 等价于空原因），`Runner` 记录让出名额、正在无槽位等待的运行及其原因，`QueueWait(runID)` 返回该原因；`internal/runner/runner.go` 在让出后登记、等待结束（含停止 / 退出）后清除。
+  - `internal/app/admitstart.go`：兄弟预算等待改用 `YieldSlotFor("budget", …)`。
+  - `internal/webui`：新增可选 `Deps.QueueWait`（`app.go` 接入 `Runner.QueueWait`）；运行 DTO 在 `queued` 时带 `queue_wait`（运行详情、运行列表、任务页、`/api/dashboard` 共用）；工作流执行的步骤 DTO 在步骤显示为 `queued` 时按子运行带 `queue_wait`。
+  - 前端：`statusPill` 增加第 4 个参数，`queued` 且 `queue_wait === "budget"` 时显示「等待预算」/「Waiting for budget」，说明放在 tooltip；首页「正在运行」列表、工作流执行页步骤状态和工作流执行流程图节点文字同样显示。zh-CN / en 双语。
+- **改前 / 改后**：兄弟节点等待预算期间，节点运行与工作流步骤的接口：改前只有 `status: queued`、无 `queue_pos`，界面显示「排队中」；改后带 `queue_wait: "budget"`，界面显示「等待预算」，tooltip 说明在等兄弟步骤释放每日预算预留、不占并发名额。等名额的运行仍显示「排队中 · 第 n 位」，等待结束后 `queue_wait` 清空。
+- **测试**：新增 `internal/runner/yield_wait_test.go` `TestQueueWaitReportsYieldReason`（让出期间为 budget、无队列位置，正常恢复与停止后清空）、`internal/app/workflow_budget_wait_reason_test.go` `TestParallelWorkflowSiblingWaitReportsBudgetReason`（真实并行工作流 + 任务每日预算，等待中的节点报告 budget，结束后清空，工作流 succeeded）、`internal/webui/queue_wait_test.go` `TestQueuedRunWaitingForBudgetReason`（详情、列表、dashboard、工作流执行步骤带 queue_wait，等名额的运行不带；前端接线）。按新签名更新 `skiprun_test.go`、`stoprun_test.go`、`workflow_canvas_test.go`、`workflow_skill_gone_test.go` 的源码断言。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/runner ./internal/app ./internal/webui ./internal/workflow`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动。路由：`#/runs/<节点运行 id>`、`#/runs`、任务页运行列表、`#/`（首页正在运行）、`#/workflow-runs/<id>`（步骤卡片与流程图），状态为并行节点等待兄弟预算期间。
+- **灵感**：无。
+
+**心得**：运行状态只有一个 `queued`，但「排队」背后可能是不同的等待原因；把等待原因作为运行时状态从 runner 透出，比在界面上猜（例如没有 queue_pos 就当某种等待）可靠，也不会把重启后遗留的 queued 行误标。
+
+**后续想法**：
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 最近几次 main 的 CI 只有 macOS 任务因托管 runner 容量不足未被分配而失败（15 分钟后放弃），代码任务均通过；可留意是否持续。

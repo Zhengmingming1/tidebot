@@ -573,7 +573,8 @@ wrap.setAttribute("role","region");wrap.setAttribute("aria-label",T("layout.tabl
 table.parentNode.insertBefore(wrap,table);wrap.appendChild(table);
 });
 }
-function statusPill(st,pos,err){
+function statusPill(st,pos,err,wait){
+if(st==="queued"&&wait==="budget")return '<span class="pill info" data-tip="'+esc(T("st.wait_budget_tip"))+'">'+esc(T("st.wait_budget"))+"</span>";
 if(st==="queued"&&pos>0)return '<span class="pill info" data-tip="'+esc(T("st.queued_tip"))+'">'+esc(T("st.queued_n",{n:pos}))+"</span>";
 var tip=(st==="skipped"||st==="canceled")&&err?' data-tip="'+esc(runErr(err))+'"':"";
 var map={succeeded:["ok",T("st.succeeded")],running:["run",T("st.running")],queued:["info",T("st.queued")],failed:["bad",T("st.failed")],timeout:["bad",T("st.timeout")],canceled:["warn",T("st.canceled")],skipped:["",T("st.skipped")]};
@@ -2065,7 +2066,7 @@ return '<a class="chg-badge'+(c.undone?" undone":c.undone_n>0?" partly":"")+'" h
 }
 function runStatusCell(r){
 var mark=wfSameMark(r);
-return mark?'<span class="wf-status-cell">'+statusPill(r.status,r.queue_pos,r.error)+mark+"</span>":statusPill(r.status,r.queue_pos,r.error);
+return mark?'<span class="wf-status-cell">'+statusPill(r.status,r.queue_pos,r.error,r.queue_wait)+mark+"</span>":statusPill(r.status,r.queue_pos,r.error,r.queue_wait);
 }
 function runsTable(runs,rerun,q){
 var lq=(q||"").trim().toLowerCase();
@@ -2396,7 +2397,7 @@ return "<"+tag+(x[3]?' data-tip="'+esc(x[3])+'"':"")+"><small>"+esc(x[0])+'</sma
 $("#run-n").textContent=d.running.length?T("home.n_running",{n:d.running.length}):"";
 setDocTitle({running:d.running.filter(function(x){return x.status==="running";}).length});
 $("#running").innerHTML=d.running.length?'<ul class="live-list">'+d.running.map(function(x){
-return '<li data-href="#/runs/'+enc(x.id)+'"><span class="spin" aria-hidden="true"></span><div><strong>'+esc(x.task_name||T("run.adhoc"))+"</strong><small>"+(x.status==="queued"?esc(x.queue_pos?T("st.queued_n",{n:x.queue_pos}):T("st.queued")):tAgo("home.started_ago",null,"t",x.started_at||x.created_at))+'</small></div><span class="num muted" data-since="'+esc(x.started_at||"")+'">'+esc(x.started_at?dur(Date.now()-new Date(x.started_at).getTime()):"—")+'</span><strong class="num">'+esc(usd(x.cost_usd,3))+"</strong></li>";
+return '<li data-href="#/runs/'+enc(x.id)+'"><span class="spin" aria-hidden="true"></span><div><strong>'+esc(x.task_name||T("run.adhoc"))+"</strong><small>"+(x.status==="queued"?esc(x.queue_wait==="budget"?T("st.wait_budget"):x.queue_pos?T("st.queued_n",{n:x.queue_pos}):T("st.queued")):tAgo("home.started_ago",null,"t",x.started_at||x.created_at))+'</small></div><span class="num muted" data-since="'+esc(x.started_at||"")+'">'+esc(x.started_at?dur(Date.now()-new Date(x.started_at).getTime()):"—")+'</span><strong class="num">'+esc(usd(x.cost_usd,3))+"</strong></li>";
 }).join("")+"</ul>":'<p class="hc-empty" data-tip="'+esc(T("home.idle_sub"))+'"><span class="idle-dot" aria-hidden="true"></span><span>'+esc(T("home.idle"))+"</span></p>";
 $("#next24").innerHTML=d.next.length?'<ul class="timeline tl-sk">'+d.next.slice(0,4).map(next24Row).join("")+"</ul>":'<p class="hc-empty">'+ic("calendar","sm")+"<span><strong>"+esc(T("home.no_sched"))+"</strong> · "+esc(T("home.no_sched_sub"))+"</span></p>";
 wireNext24(d.next);
@@ -3691,7 +3692,10 @@ $('[data-set-delete]',card).addEventListener("click",function(){confirmDialog({t
 });
 }
 var workflowDraftGuard=null;
-function wfStatus(s){return '<span class="pill '+(s==='succeeded'?'ok':s==='failed'||s==='interrupted'?'bad':s==='running'||s==='queued'?'info':'')+'">'+esc(T('wf.status_'+s))+'</span>';}
+function wfStatus(s,wait){
+if(s==='queued'&&wait==='budget')return '<span class="pill info" data-tip="'+esc(T('st.wait_budget_tip'))+'">'+esc(T('st.wait_budget'))+'</span>';
+return '<span class="pill '+(s==='succeeded'?'ok':s==='failed'||s==='interrupted'?'bad':s==='running'||s==='queued'?'info':'')+'">'+esc(T('wf.status_'+s))+'</span>';
+}
 function wfRunTask(r){
 if(!r.task_id)return '';
 if(r.task_name)return '<a class="tag" href="#/tasks/'+enc(r.task_id)+'" data-tip="'+esc(T('wf.from_task_tip'))+'">'+esc(r.task_name)+'</a>';
@@ -3727,16 +3731,16 @@ var out='',used=0,chars=Array.from(text||'');
 for(var i=0;i<chars.length;i++){var size=chars[i].charCodeAt(0)>127?2:1;if(used+size>units)return out+'…';out+=chars[i];used+=size;}
 return out;
 }
-function wfScene(def,selected,states,gone){
+function wfScene(def,selected,states,gone,waits){
 var nodes=def.nodes||[],points=Object.create(null),width=nodes.length?0:640,height=nodes.length?0:360,lines=[],boxes=[];
 nodes.forEach(function(n,i){var p=n.position||{x:40+(i%3)*260,y:40+Math.floor(i/ 3)*116};points[n.id]=p;width=Math.max(width,p.x+240);height=Math.max(height,p.y+126);});
 nodes.forEach(function(n){var p=points[n.id];(n.needs||[]).forEach(function(d){var q=points[d.node_id];if(!q)return;var y=q.y+(d.branch==='true'?30:d.branch==='false'?65:43);lines.push('<path class="wf-edge" d="M '+(q.x+200)+' '+y+' C '+(q.x+250)+' '+y+' '+(p.x-50)+' '+(p.y+43)+' '+p.x+' '+(p.y+43)+'"/>');if(d.branch)lines.push('<text class="wf-edge-label" x="'+(q.x+214)+'" y="'+(y-10)+'">'+esc(T('wf.branch_'+d.branch))+'</text>');});
 var status=states&&states[n.id],lost=!status&&!!(gone&&gone[n.id]),title=wfClip(n.name||n.id,22),sub=wfClip(n.id,30),cut=title!==(n.name||n.id)||sub!==n.id,tip=(cut?(n.name||n.id)+(n.name&&n.name!==n.id?' · '+n.id:''):'')+(lost?(cut?'\n':'')+T('wf.node_skill_gone_tip'):'');
-boxes.push('<g class="wf-node '+(n.kind==='condition'?'condition ':'')+(selected===n.id?'selected ':'')+(lost?'skill-gone ':'')+esc(status||'')+'" data-node="'+esc(n.id)+'" tabindex="0" role="button" aria-label="'+esc((n.name||n.id)+(lost?' · '+T('wf.node_skill_gone'):''))+'"'+(tip?' data-tip="'+esc(tip)+'"':'')+' transform="translate('+p.x+' '+p.y+')"><rect class="wf-node-bg" width="200" height="86" rx="14"/><text x="16" y="27" class="wf-node-title">'+esc(title)+'</text><text x="16" y="49" class="wf-node-sub">'+esc(sub)+'</text><text x="16" y="70" class="wf-node-sub'+(lost?' wf-node-bad':'')+'">'+esc(status?T('wf.status_'+status):T(lost?'wf.node_skill_gone':n.kind==='condition'?'wf.condition':'wf.skill_step'))+'</text><circle class="wf-port in" data-in="'+esc(n.id)+'" cx="0" cy="43" r="8"/>'+(n.kind==='condition'?'<circle class="wf-port true" data-out="'+esc(n.id)+'" data-branch="true" cx="200" cy="30" r="8"/><circle class="wf-port false" data-out="'+esc(n.id)+'" data-branch="false" cx="200" cy="65" r="8"/>':'<circle class="wf-port out" data-out="'+esc(n.id)+'" data-branch="" cx="200" cy="43" r="8"/>')+'</g>');
+boxes.push('<g class="wf-node '+(n.kind==='condition'?'condition ':'')+(selected===n.id?'selected ':'')+(lost?'skill-gone ':'')+esc(status||'')+'" data-node="'+esc(n.id)+'" tabindex="0" role="button" aria-label="'+esc((n.name||n.id)+(lost?' · '+T('wf.node_skill_gone'):''))+'"'+(tip?' data-tip="'+esc(tip)+'"':'')+' transform="translate('+p.x+' '+p.y+')"><rect class="wf-node-bg" width="200" height="86" rx="14"/><text x="16" y="27" class="wf-node-title">'+esc(title)+'</text><text x="16" y="49" class="wf-node-sub">'+esc(sub)+'</text><text x="16" y="70" class="wf-node-sub'+(lost?' wf-node-bad':'')+'">'+esc(status?(status==='queued'&&waits&&waits[n.id]==='budget'?T('st.wait_budget'):T('wf.status_'+status)):T(lost?'wf.node_skill_gone':n.kind==='condition'?'wf.condition':'wf.skill_step'))+'</text><circle class="wf-port in" data-in="'+esc(n.id)+'" cx="0" cy="43" r="8"/>'+(n.kind==='condition'?'<circle class="wf-port true" data-out="'+esc(n.id)+'" data-branch="true" cx="200" cy="30" r="8"/><circle class="wf-port false" data-out="'+esc(n.id)+'" data-branch="false" cx="200" cy="65" r="8"/>':'<circle class="wf-port out" data-out="'+esc(n.id)+'" data-branch="" cx="200" cy="43" r="8"/>')+'</g>');
 });return{html:lines.join('')+boxes.join(''),width:width,height:height};
 }
 function wfDiagram(def,results){
-var states=Object.create(null);(results||[]).forEach(function(n){states[n.node_id]=n.status;});var copy=JSON.parse(JSON.stringify(def));if(copy.nodes.some(function(n){return!n.position;}))wfArrange(copy);var scene=wfScene(copy,'',states);
+var states=Object.create(null);var waits=Object.create(null);(results||[]).forEach(function(n){states[n.node_id]=n.status;if(n.queue_wait)waits[n.node_id]=n.queue_wait;});var copy=JSON.parse(JSON.stringify(def));if(copy.nodes.some(function(n){return!n.position;}))wfArrange(copy);var scene=wfScene(copy,'',states,null,waits);
 return '<div class="wf-trace-graph"><svg role="img" aria-label="'+esc(T('wf.graph'))+'" viewBox="0 0 '+scene.width+' '+scene.height+'">'+scene.html+'</svg></div>';
 }
 function wfMode(d){return(d&&d.run_mode)||'read';}
@@ -3919,7 +3923,7 @@ return api('/api/workflow-runs/'+enc(id)).then(function(r){paintWorkflowRun(id,r
 }
 function paintWorkflowRun(id,r,keep,live){
 var active=r.status==='queued'||r.status==='running',byID=Object.create(null),order=Object.create(null);r.snapshot.nodes.forEach(function(n,i){byID[n.id]=n;order[n.id]=i;});var ordered=r.nodes.slice().sort(function(a,b){return order[a.node_id]-order[b.node_id];});
-mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span>'+wfAnswerSame(r)+'<span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section>'+runAnswerHtml(wfAnswerView(r),ansMode(wfAnswerView(r)))+'<div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
+mount('<div class="page-head wf-page-head"><div><a href="#/workflows/'+enc(r.workflow_id)+'">← '+esc(r.snapshot.name)+'</a><h1>'+esc(T('wf.execution'))+'</h1></div><div class="row-actions actions">'+wfStatus(r.status)+(active?'<button class="btn danger" id="wf-stop">'+esc(T('btn.stop'))+'</button>':'')+'</div></div><section class="card"><div class="row-actions"><span class="tag">v'+esc(r.workflow_version)+'</span>'+wfRunTask(r)+'<span class="muted">'+esc(fmtTime(r.created_at))+'</span>'+wfAnswerSame(r)+'<span>'+esc(r.provider)+'</span></div><p class="hint">'+esc(T('wf.snapshot_hint'))+'</p><details data-wf-d="input"><summary>'+esc(T('wf.input'))+'</summary><pre class="wf-output">'+esc(r.input)+'</pre></details>'+(r.error?'<p class="notice bad">'+esc(errInfoText(r.error_info,r.error))+'</p>':'')+wfDiagram(r.snapshot,r.nodes)+'</section>'+runAnswerHtml(wfAnswerView(r),ansMode(wfAnswerView(r)))+'<div class="wf-execution">'+ordered.map(function(n){var step=byID[n.node_id]||{};return '<article class="card"><div class="card-head"><strong>'+esc(step.name||n.node_id)+'</strong><code>'+esc(n.node_id)+'</code><span class="grow"></span>'+wfStatus(n.status,n.queue_wait)+'</div>'+(n.child_run_id?'<a class="btn sm" href="#/runs/'+enc(n.child_run_id)+'">'+ic('terminal','sm')+esc(T('wf.open_log'))+'</a>':'')+(n.branch?'<p>'+esc(T('wf.branch_result'))+' '+esc(T('wf.branch_'+n.branch))+'</p>':'')+(n.error?'<p class="notice bad">'+esc(errInfoText(n.error_info,n.error))+'</p>':'')+(n.output?'<details open data-wf-d="out:'+esc(n.node_id)+'"><summary>'+esc(T('wf.output'))+'</summary><pre class="wf-output">'+esc(n.output)+'</pre></details>':'')+((step.skill_bindings||[]).length?'<details data-wf-d="sk:'+esc(n.node_id)+'"><summary>'+esc(T('wf.skill_snapshot'))+'</summary><ul class="list-plain">'+step.skill_bindings.map(function(b){return '<li>'+esc(b.skill_name||b.skill_id)+' · '+esc(T(b.role==='primary'?'ss.primary':'ss.auxiliary'))+' · <code>'+esc(b.version_id)+'</code></li>';}).join('')+'</ul></details>':'')+'</article>';}).join('')+'</div>','workflows',[[T('nav.workflows'),'#/workflows'],[r.snapshot.name,'#/workflows/'+enc(r.workflow_id)],[T('wf.execution')]]);
 if(keep)wfRunRestore(page(),keep);
 var ansCard=$('#rd-ans',page());if(ansCard)bindRunAnswer(ansCard,wfAnswerView(r));
 var here=location.hash;
@@ -7205,13 +7209,13 @@ binds.catch(function(){});
 return api(runDetailPath(id)).then(runChatPreload).then(function(r){
 var live=r.status==="running"||r.status==="queued",queued=r.status==="queued";
 var turn=r.trigger==="session"||!!(r.chat_session&&r.chat_session.turn>0);
-mount('<div class="run-workspace" id="run-workspace"><header class="rw-head"><div class="rw-title"><h1>'+esc(runTitle(r))+'</h1><div>'+statusPill(r.status,r.queue_pos,r.error)+'<span class="muted">'+esc(when(r.started_at||r.created_at))+'</span>'+runChatOfHtml(r)+'</div></div><div class="rw-actions">'+
+mount('<div class="run-workspace" id="run-workspace"><header class="rw-head"><div class="rw-title"><h1>'+esc(runTitle(r))+'</h1><div>'+statusPill(r.status,r.queue_pos,r.error,r.queue_wait)+'<span class="muted">'+esc(when(r.started_at||r.created_at))+'</span>'+runChatOfHtml(r)+'</div></div><div class="rw-actions">'+
 (live?'<button type="button" class="btn sm danger rd-stop" id="rd-stop" data-tip="'+esc(T(queued?"run.dequeue_tip":"run.stop_tip"))+'">'+ic("stop","sm")+esc(T(queued?"run.dequeue":"run.stop"))+"</button>":"")+
 (r.task_id?"":'<button type="button" class="btn sm" id="rd-save-task" data-tip="'+esc(T("rd.save_task_tip"))+'">'+ic("tasks","sm")+esc(T("rd.save_task"))+"</button>")+
 (turn?"":'<button type="button" class="btn sm" id="rd-rerun"'+(live||r.task_deleted?" disabled":"")+' data-tip="'+esc(r.task_deleted?T("rd.rerun_deleted_tip"):T(r.task_id?"rd.rerun_tip":"rd.rerun_tip_q")+" · r")+'">'+ic("refresh","sm")+esc(T("runs.rerun"))+"</button>")+
 (r.task_id||turn?"":'<button type="button" class="icon-btn sm" id="rd-edit" aria-label="'+esc(T("qr.edit_title"))+'" data-tip="'+esc(T("rd.edit_tip"))+' · e">'+ic("edit","sm")+"</button>")+
 '<button type="button" class="btn sm" id="rd-inspect-toggle" aria-expanded="false" aria-controls="rd-inspector">'+ic("info","sm")+esc(T("rw.inspector"))+'</button></div></header><div class="grid g4 rw-stats">'+
-'<div class="card stat"><small>'+esc(T("col.status"))+"</small><strong>"+statusPill(r.status,r.queue_pos,r.error)+"</strong><span class=\"ell\""+(r.workspace?' data-tip="'+esc(r.workspace)+'"':"")+">"+esc(runCtxText(r,true))+"</span></div>"+
+'<div class="card stat"><small>'+esc(T("col.status"))+"</small><strong>"+statusPill(r.status,r.queue_pos,r.error,r.queue_wait)+"</strong><span class=\"ell\""+(r.workspace?' data-tip="'+esc(r.workspace)+'"':"")+">"+esc(runCtxText(r,true))+"</span></div>"+
 '<div class="card stat"><small>'+esc(T("col.duration"))+"</small><strong>"+esc(queued?T("rd.waiting"):live?T("rd.running"):r.started_at?dur(r.duration_ms):"—")+"</strong><span>"+esc(r.started_at||!r.finished_at?T(queued?"rd.queued_at":"rd.started",{t:when(r.started_at||r.created_at)}):T("rd.never_started"))+"</span></div>"+
 '<div class="card stat" id="rd-cost">'+runCostStat(r,live)+"</div>"+
 '<div class="card stat" id="rd-tok">'+runTokStat(r,live)+"</div></div>"+

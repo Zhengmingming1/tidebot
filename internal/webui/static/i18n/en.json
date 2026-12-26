@@ -1736,6 +1736,8 @@
   "st.open_folder": "Open data folder",
   "st.queued_n": "Queued · #{n}",
   "st.queued_tip": "All run slots are busy. It starts on its own, in order, when one frees up. Its timeout counts from the start.",
+  "st.wait_budget": "Waiting for budget",
+  "st.wait_budget_tip": "A parallel step is waiting for another step of the same workflow to release its daily budget reservation. It holds no run slot and continues on its own when that step ends.",
   "toast.queued_n": "Queued (#{n}) — it starts when a run slot frees up",
   "run.stop": "Stop",
   "run.stop_tip": "End this run; tokens used so far still count in spend",

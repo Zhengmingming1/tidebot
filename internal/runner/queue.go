@@ -150,14 +150,48 @@ func (w withdrawnError) Unwrap() error { return w.why }
 // If wait returns a non-nil error, RunOnce finishes the run unstarted (when
 // canceled or shutting down) or skipped.
 func YieldSlot(wait func(context.Context) error) error {
+	return YieldSlotFor("", wait)
+}
+
+// YieldSlotFor is YieldSlot with a reason QueueWait reports while the run waits
+// without a slot, so the UI can say what it is waiting for instead of "queued"
+// ("budget": a parallel workflow node waiting for a sibling node's budget hold).
+func YieldSlotFor(reason string, wait func(context.Context) error) error {
 	if wait == nil {
 		return nil
 	}
-	return &yieldSlotError{wait: wait}
+	return &yieldSlotError{wait: wait, reason: reason}
 }
 
 type yieldSlotError struct {
-	wait func(context.Context) error
+	wait   func(context.Context) error
+	reason string
+}
+
+// QueueWait reports why a run of this process is waiting without a concurrency
+// slot after yielding it ("" when it isn't).
+func (r *Runner) QueueWait(runID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.yields[runID]
+}
+
+func (r *Runner) setYield(runID, reason string) {
+	if reason == "" {
+		return
+	}
+	r.mu.Lock()
+	if r.yields == nil {
+		r.yields = map[string]string{}
+	}
+	r.yields[runID] = reason
+	r.mu.Unlock()
+}
+
+func (r *Runner) clearYield(runID string) {
+	r.mu.Lock()
+	delete(r.yields, runID)
+	r.mu.Unlock()
 }
 
 func (e *yieldSlotError) Error() string { return "yield slot" }

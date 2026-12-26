@@ -226,7 +226,7 @@
   // previous successful run (answer_same, the same mark as the workflow run lists).
   function runStatusCell(r) {
     var mark = wfSameMark(r);
-    return mark ? '<span class="wf-status-cell">' + statusPill(r.status, r.queue_pos, r.error) + mark + "</span>" : statusPill(r.status, r.queue_pos, r.error);
+    return mark ? '<span class="wf-status-cell">' + statusPill(r.status, r.queue_pos, r.error, r.queue_wait) + mark + "</span>" : statusPill(r.status, r.queue_pos, r.error, r.queue_wait);
   }
   function runsTable(runs, rerun, q) {
     var lq = (q || "").trim().toLowerCase();

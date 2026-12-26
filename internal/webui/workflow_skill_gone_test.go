@@ -149,7 +149,7 @@ func TestWorkflowSkillGoneUI(t *testing.T) {
 		}
 	}
 	// the run diagram passes no gone set: a finished run shows its own states
-	if !strings.Contains(src, `var scene=wfScene(copy,'',states);`) {
+	if !strings.Contains(src, `var scene=wfScene(copy,'',states,null,waits);`) {
 		t.Error("run diagram changed")
 	}
 	pill := regexpFunc(t, src, "  function wfSkillPill(w) {")
@@ -191,7 +191,7 @@ func TestWorkflowSkillGoneUI(t *testing.T) {
 	script := `function T(k, v) { return k + (v ? "[" + Object.keys(v).map(function (n) { return n + "=" + v[n]; }).join("|") + "]" : ""); }
 function enc(v) { return encodeURIComponent(String(v)); }
 function ic() { return ""; }
-` + regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfClip(text, units) {") + regexpFunc(t, src, "  function wfScene(def, selected, states, gone) {") + pill + `
+` + regexpFunc(t, src, "  function esc(v) {") + regexpFunc(t, src, "  function wfClip(text, units) {") + regexpFunc(t, src, "  function wfScene(def, selected, states, gone, waits) {") + pill + `
 const assert = require('node:assert/strict');
 const hostile = '"><img src=x onerror=attack()>';
 const w = { id: 'wf/1', definition: { nodes: [{ id: 'a', name: hostile }, { id: 'b', name: 'Collect' }, { id: 'c' }] } };

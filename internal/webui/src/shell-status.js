@@ -2,7 +2,10 @@
   // A queued run shows its place in line ("排队中 · 第 2 位"); what it waits for is in the tooltip.
   // A run that ended without starting (skipped at its slot, stopped while queued)
   // says why in the pill's tooltip, so the reason is visible without scrolling.
-  function statusPill(st, pos, err) {
+  // wait: queue_wait of a queued run that waits without a place in line ("budget": a
+  // parallel workflow step waiting for a sibling step's daily budget hold).
+  function statusPill(st, pos, err, wait) {
+    if (st === "queued" && wait === "budget") return '<span class="pill info" data-tip="' + esc(T("st.wait_budget_tip")) + '">' + esc(T("st.wait_budget")) + "</span>";
     if (st === "queued" && pos > 0) return '<span class="pill info" data-tip="' + esc(T("st.queued_tip")) + '">' + esc(T("st.queued_n", { n: pos })) + "</span>";
     var tip = (st === "skipped" || st === "canceled") && err ? ' data-tip="' + esc(runErr(err)) + '"' : "";
     var map = { succeeded: ["ok", T("st.succeeded")], running: ["run", T("st.running")], queued: ["info", T("st.queued")], failed: ["bad", T("st.failed")], timeout: ["bad", T("st.timeout")], canceled: ["warn", T("st.canceled")], skipped: ["", T("st.skipped")] };

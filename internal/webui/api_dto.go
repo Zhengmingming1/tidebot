@@ -191,6 +191,9 @@ type runDTO struct {
 	TaskDeleted bool `json:"task_deleted,omitempty"`
 	// QueuePos is a queued run's place in line for a free slot (1 = next).
 	QueuePos int `json:"queue_pos,omitempty"`
+	// QueueWait: why a queued run waits without a place in line ("budget" = a parallel
+	// workflow node waiting for a sibling node to release its daily budget hold).
+	QueueWait string `json:"queue_wait,omitempty"`
 	// Match: with search text, which field matched and an excerpt around the hit.
 	Match *runHit `json:"match,omitempty"`
 	// Changes: how much an edit run changed in its folder (files, lines added/removed),
@@ -270,6 +273,7 @@ func (s *Server) queryRunsOpt(ctx context.Context, promptMax int, where string, 
 		}
 		if d.Status == "queued" {
 			d.QueuePos = s.queuePos(d.ID)
+			d.QueueWait = s.queueWait(d.ID)
 		}
 		if s.internalDir(d.Workspace) {
 			d.Workspace = "" // a scratch folder of tidebot's (command runs without a folder)

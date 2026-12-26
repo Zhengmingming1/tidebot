@@ -120,6 +120,13 @@ func (s *Server) writeStarted(w http.ResponseWriter, runID string) {
 	writeJSON(w, 202, out)
 }
 
+func (s *Server) queueWait(runID string) string {
+	if s.deps.QueueWait == nil {
+		return ""
+	}
+	return s.deps.QueueWait(runID)
+}
+
 func (s *Server) queuePos(runID string) int {
 	if s.deps.QueuePos == nil {
 		return 0

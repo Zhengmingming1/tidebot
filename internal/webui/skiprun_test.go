@@ -19,7 +19,7 @@ func TestSkippedRunUI(t *testing.T) {
 		`if (b) return T(/ cap held by \d+ running /.test(b[1]) ? "rd.err_skip_held" : "rd.err_skip_budget", { why: budgetWhy(b[1]) });`,
 		`esc(runErrText(r.error_info, r.error))`,
 		`function budgetWhy(d) {`,
-		`statusPill(r.status, r.queue_pos, r.error)`,
+		`statusPill(r.status, r.queue_pos, r.error, r.queue_wait)`,
 		`(st === "skipped" || st === "canceled") && err ? ' data-tip="' + esc(runErr(err))`,
 		`T("be.token_cap", { name: name, used: m[1], cap: m[2] })`,
 	} {

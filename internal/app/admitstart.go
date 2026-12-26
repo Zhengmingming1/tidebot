@@ -167,7 +167,7 @@ func (a *App) admitAtStart(runCtx context.Context, o *runner.Options, bucket str
 			// Release the concurrency slot while waiting for the sibling's
 			// reservation to free so unrelated runs can use the slot.
 			a.releaseStartReservation(&res)
-			return startReservation{}, runner.YieldSlot(func(wctx context.Context) error {
+			return startReservation{}, runner.YieldSlotFor("budget", func(wctx context.Context) error {
 				select {
 				case <-released:
 					return nil

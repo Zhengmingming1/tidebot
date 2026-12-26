@@ -143,6 +143,8 @@ type Runner struct {
 	slots   slots
 	mu      sync.Mutex
 	cancels map[string]context.CancelCauseFunc
+	// yields: runs that gave their slot back in AtStart and wait without one, by reason.
+	yields map[string]string
 	// Drain state: once closing is set, RunOnce refuses new work and queued runs
 	// stop waiting for a slot. active counts RunOnce calls in flight; idle is
 	// closed when it drops to zero while a Drain is waiting.
@@ -421,6 +423,7 @@ func (r *Runner) RunOnce(ctx context.Context, opts Options) (outcome Result, run
 				if errors.As(why, &y) {
 					holdingSlot = false
 					r.slots.release()
+					r.setYield(runID, y.reason)
 					waited = true // time may pass while waiting; re-run BeforeStart on re-acquire
 					fmt.Fprintf(logW, "[%s] waiting before start (released slot)\n", time.Now().Format("15:04:05"))
 					waitCtx, cancelWait := context.WithCancelCause(runCtx)
@@ -436,6 +439,7 @@ func (r *Runner) RunOnce(ctx context.Context, opts Options) (outcome Result, run
 						}
 					}()
 					werr := y.wait(waitCtx)
+					r.clearYield(runID)
 					close(stopQuit)
 					cancelWait(nil)
 					<-quitDone
