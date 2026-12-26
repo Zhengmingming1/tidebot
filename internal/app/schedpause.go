@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -161,12 +162,10 @@ func (a *App) SchedPause(ctx context.Context) SchedPauseView {
 		var rec schedPauseRec
 		a.loadJSONSetting(ctx, setSchedPause, &rec)
 		v.Since = rec.Since
-		_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM tasks WHERE status='active' AND cron_expr != '' AND next_run_at IS NOT NULL AND next_run_at <= ?`,
-			now.UTC().Format(time.RFC3339)).Scan(&v.Due)
+		v.Due = a.schedDueCount(ctx, now)
 	} else if in, end := a.Sched.QuietState(now); in {
 		v.QuietUntil = end.UTC().Format(time.RFC3339)
-		_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM tasks WHERE status='active' AND cron_expr != '' AND next_run_at IS NOT NULL AND next_run_at <= ?`,
-			now.UTC().Format(time.RFC3339)).Scan(&v.Due)
+		v.Due = a.schedDueCount(ctx, now)
 	}
 	for _, c := range SchedPauseChoices {
 		o := SchedPauseOption{For: c}
@@ -176,6 +175,70 @@ func (a *App) SchedPause(ctx context.Context) SchedPauseView {
 		v.Options = append(v.Options, o)
 	}
 	return v
+}
+
+// schedDueCount counts distinct active tasks waiting for "pause all" or quiet hours
+// to end: tasks whose next_run_at has come due, plus tasks whose queued scheduled run
+// or retry was held back at the gate (their next_run_at has already moved on).
+func (a *App) schedDueCount(ctx context.Context, now time.Time) int {
+	if a.DB == nil {
+		return 0
+	}
+	seen := map[string]struct{}{}
+	if rows, err := a.DB.QueryContext(ctx,
+		`SELECT id FROM tasks WHERE status='active' AND cron_expr != '' AND next_run_at IS NOT NULL AND next_run_at <= ?`,
+		now.UTC().Format(time.RFC3339)); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && id != "" {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	extra := map[string]struct{}{}
+	g := &a.sgate
+	g.mu.Lock()
+	for id := range g.deferred {
+		if id != "" {
+			if _, ok := seen[id]; !ok {
+				extra[id] = struct{}{}
+			}
+		}
+	}
+	g.mu.Unlock()
+	s := &a.policyRuns
+	s.mu.Lock()
+	if !s.closing {
+		for gr := range s.gated {
+			if gr.task.ID != "" {
+				if _, ok := seen[gr.task.ID]; !ok {
+					extra[gr.task.ID] = struct{}{}
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	if len(extra) > 0 {
+		args := make([]any, 0, len(extra))
+		marks := make([]string, 0, len(extra))
+		for id := range extra {
+			args = append(args, id)
+			marks = append(marks, "?")
+		}
+		if rows, err := a.DB.QueryContext(ctx,
+			`SELECT id FROM tasks WHERE status='active' AND id IN (`+strings.Join(marks, ",")+`)`,
+			args...); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil && id != "" {
+					seen[id] = struct{}{}
+				}
+			}
+		}
+	}
+	return len(seen)
 }
 
 // SchedPauseBrief is the state without the menu (for status polls).

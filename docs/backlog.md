@@ -12258,3 +12258,23 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
+
+## 2026-12-26 06:01 Pacific/Honolulu (HST)：免打扰卡片实时跟随变化，并补齐暂停全部定时 / 免打扰待补跑计数里的排队暂缓与挂起重试任务（BUG / 体验，设置 › 常规 / 调度）
+
+接 2026-12-26 遗留项：免打扰卡片「生效中」胶囊未随时间与变化实时更新，排查时同步发现 `SchedPause.Due` 与 `QuietView.Due` 漏计了排队中被暂缓或重试挂起的任务。
+
+- **问题**：
+  - 「暂停全部定时」与「免打扰」的 `Due` 计数（`internal/app/schedpause.go`、`internal/app/quiet.go`）只查 `next_run_at <= now`；但排队等名额时遇上暂停 / 免打扰而被暂缓的任务（`sgate.deferred`）以及被闸门挂起的自动重试（`policyRuns.gated`），其 `next_run_at` 已推进到未来，导致侧栏胶囊、暂停菜单与免打扰胶囊的「待补跑任务数」偏少甚至显示为 0，与首页「接下来 24 小时」及任务列表的暂缓标记矛盾。
+  - 「设置 › 常规」的免打扰卡片（`#set-quiet`）只在进页时拉一次 `scheduler.quiet.get`；停留在该页期间跨过免打扰开始 / 结束整点、有任务到期暂缓、或在其他窗口 / CLI 修改免打扰设置时，状态胶囊与开关不会自动更新。
+- **改法**（只修正计数与前端实时跟随，不改任何调度、省电或限制规则）：
+  - `internal/app/schedpause.go`、`internal/app/quiet.go`：抽出 `schedDueCount(ctx, now)`，合并 `next_run_at <= now`、`sgate.deferred` 与 `policyRuns.gated` 中的任务 ID 去重，并按参数化 SQL 仅计入 `status='active'` 的任务（排除已暂停 / 已删除任务）；`SchedPause` 与 `QuietView` 共用。
+  - `internal/webui/src/settings-general.js`：新增共享轮询器 `generalFollow(card, check)`，让省电卡片（`powerFollow`）与免打扰卡片（`quietFollow`）共用页面唯一的 `livePoll` 定时器而不互相覆盖；免打扰卡片在 `/api/rev` 变化（含每分钟翻页）时按需拉取 `scheduler.quiet.get`、更新 SWR 缓存，并在时间输入框聚焦时延后重绘（`liveQuiet`），离开页面或卡片卸载后自动停轮询。重新生成 `internal/webui/static/app.js`。
+- **测试**：新增 `internal/app/sched_due_count_test.go` `TestSchedDueCountIncludesHeldQueuedAndGatedRetries`（覆盖过期任务、排队暂缓、挂起重试、重复去重、已暂停/已删除排除，在免打扰与暂停全部定时两种状态下均验证）；`internal/webui/power_follow_test.go` 更新 `TestPowerCardFollows` 并新增 `TestQuietCardFollows`（node 实测省电与免打扰双卡共用 `livePoll` 不互踩、跨时段与 `due` 变化自动重绘、时间输入框聚焦暂缓重绘、离页停轮询与慢响应不劫持）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`、`go test -race -count=1 ./internal/webui`、定向 `-race -count=5`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：有轻量 UI 行为改动（不改布局与文案，仅使免打扰卡片实时更新）。路由：`#/settings/general`、`#/settings/general/quiet`。
+- **灵感**：无。
+
+**心得**：同一页面多个需要实时跟随的卡片不能各自直接调用全局单一 `livePoll`，否则后注册的会停掉先注册的；共享一个页面级轮询器、各自保留独立的 `liveFollow` / `liveQuiet` 守卫即可互不干扰。
+
+**后续想法**：
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。

@@ -9691,15 +9691,26 @@ var shown=list.slice(0,PWR_LIST).map(item),rest=list.slice(PWR_LIST);
 if(rest.length)shown.push('<span class="pwr-more" tabindex="0" data-tip="'+esc(rest.map(function(w){return w.name||T("pwr.waiting_gone");}).join("\n"))+'">'+esc(T("pwr.waiting_more",{n:rest.length}))+"</span>");
 return '<span class="pwr-tasks">'+shown.join('<span class="pwr-sep" aria-hidden="true">'+esc(T("pwr.waiting_sep"))+"</span>")+"</span>";
 }
+var genPoll=null;
+function generalFollow(card,check){
+var here=location.hash||"#/";
+if(!genPoll||!poller.fn||genPoll.here!==here||!genPoll.items.some(function(x){return document.contains(x.card);})){
+var st={here:here,ticks:0,items:[]};
+genPoll=st;
+livePoll(function(){
+st.items=st.items.filter(function(x){return document.contains(x.card);});
+if(!st.items.length){genPoll=null;stopPoll();return;}
+if(++st.ticks%liveEvery(false)===0)return Promise.all(st.items.map(function(x){return x.check();}));
+},1000,function(h){return h===here;});
+}
+genPoll.items=genPoll.items.filter(function(x){return x.card!==card&&document.contains(x.card);});
+genPoll.items.push({card:card,check:check});
+}
 function powerFollow(card,v){
-var here=location.hash||"#/",ticks=0;
 var check=liveFollow(function(){
 return apiRaw("/api/rpc/power.get",{method:"POST",body:{}}).then(function(r){swrPut(rpcKey("power.get",{}),r.result);return r.result;});
 },v,powerPaint,function(){return liveQuiet(card);});
-livePoll(function(){
-if(!document.contains(card)){stopPoll();return;}
-if(++ticks%liveEvery(false)===0)return check();
-},1000,function(h){return h===here;});
+generalFollow(card,check);
 }
 function powerWire(){
 var sel=$("#pwr-mode"),card=$("#set-power"),here=location.hash||"#/";
@@ -9744,16 +9755,26 @@ if(!on)now.innerHTML="";
 else if(v.active)now.innerHTML='<span class="pill info" tabindex="0" data-tip="'+esc(T("qh.active_tip",{t:when(v.until)})+(v.due?"\n"+T("qh.due",{n:v.due}):""))+'">'+esc(T("qh.active",{t:clock(v.until)}))+"</span>";
 else now.innerHTML=v.next_start?'<span class="pill plain" tabindex="0" data-tip="'+esc(T("qh.next_tip"))+'">'+esc(T("qh.next",{t:when(v.next_start)}))+"</span>":"";
 }
+function quietFollow(card,v){
+var check=liveFollow(function(){
+return apiRaw("/api/rpc/scheduler.quiet.get",{method:"POST",body:{}}).then(function(r){swrPut(rpcKey("scheduler.quiet.get",{}),r.result);return r.result;});
+},v,quietPaint,function(){return liveQuiet(card);});
+generalFollow(card,check);
+}
 function quietWire(){
-var card=$("#set-quiet");
+var card=$("#set-quiet"),here=location.hash||"#/";
 if(!card)return;
 var load=function(){return rpc("scheduler.quiet.get",{}).then(quietPaint);};
-load().catch(fail);
+rpc("scheduler.quiet.get",{}).then(function(v){
+quietPaint(v);
+if(v&&document.contains(card)&&(location.hash||"#/")===here)quietFollow(card,v);
+}).catch(fail);
 var save=function(patch,el){
 var v=Object.assign({},card._v||{},patch);
 if(v.from===v.to){toast(T("qh.e_same"),true);quietPaint(card._v);return;}
 rpc("scheduler.quiet.set",{on:!!v.on,from:v.from,to:v.to,days:v.days||[]}).then(function(r){
 quietPaint(r);
+swrPut(rpcKey("scheduler.quiet.get",{}),r);
 if(el)savedMark(el);
 if("on" in patch)toast(T(r.on?"qh.t_on":"qh.t_off",{r:quietSummary(r)}));
 rpc("scheduler.pause.get",{}).then(spApply).catch(function(){});

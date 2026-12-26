@@ -67,8 +67,7 @@ func (a *App) QuietView(ctx context.Context) QuietView {
 	}
 	if in, end := a.Sched.QuietState(now); in {
 		v.Active, v.Until = true, end.UTC().Format(time.RFC3339)
-		_ = a.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM tasks WHERE status='active' AND cron_expr != '' AND next_run_at IS NOT NULL AND next_run_at <= ?`,
-			now.UTC().Format(time.RFC3339)).Scan(&v.Due)
+		v.Due = a.schedDueCount(ctx, now)
 	}
 	if s := v.Quiet.NextStart(now, a.Loc()); !s.IsZero() {
 		v.NextStart = s.UTC().Format(time.RFC3339)
