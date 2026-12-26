@@ -167,7 +167,6 @@ func main() {
 	i18n.SetLang(lang)
 	sh.lastLang = lang
 
-	core.Sched.Gate = powerGate(core.Log)
 	core.SetUpdateProduct("desktop")
 	core.WebUI.PickFile = func(title string) (string, error) {
 		return sh.app.Dialog.OpenFile().SetTitle(title).CanChooseFiles(true).ShowHiddenFiles(true).PromptForSingleSelection()

@@ -4,35 +4,31 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
-func TestShouldDefer(t *testing.T) {
-	if d, _ := shouldDefer(powerState{}); d {
-		t.Fatal("unknown platform must never defer")
+// The desktop shell must not put its own power gate on the scheduler: battery
+// holds belong to the core's power saving (Settings › General › Power, task
+// priority, skipped record and catch-up), the same in the desktop app and the
+// server on every OS. An old Linux-only gate here held every due task, urgent
+// ones and "off" included, before the core ever saw it.
+func TestDesktopLeavesSchedulerGateToCore(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if d, _ := shouldDefer(powerState{OK: true, OnBattery: true, Percent: 50}); d {
-		t.Fatal("50% on battery is fine")
-	}
-	if d, why := shouldDefer(powerState{OK: true, OnBattery: true, Percent: 12}); !d || why == "" {
-		t.Fatal("low battery should defer")
-	}
-	if d, _ := shouldDefer(powerState{OK: true, Percent: 5}); d {
-		t.Fatal("charging should not defer")
-	}
-}
-
-func TestReadLinuxPower(t *testing.T) {
-	root := t.TempDir()
-	bat := filepath.Join(root, "BAT0")
-	_ = os.MkdirAll(bat, 0o755)
-	for k, v := range map[string]string{"type": "Battery\n", "status": "Discharging\n", "capacity": "15\n"} {
-		_ = os.WriteFile(filepath.Join(bat, k), []byte(v), 0o644)
-	}
-	t.Setenv("TIDEBOT_POWER_SUPPLY_ROOT", root)
-	st := readLinuxPower()
-	if !st.OnBattery || st.Percent != 15 {
-		t.Fatalf("%+v", st)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "Sched.Gate") {
+			t.Errorf("%s sets Sched.Gate; power holds are the core's job", f)
+		}
 	}
 }
 

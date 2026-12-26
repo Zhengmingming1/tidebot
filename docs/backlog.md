@@ -12194,3 +12194,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - 启动前暂缓的记录 `started_at` 为空，排队后暂缓的记录有 `started_at`；若执行页显示时长，可留意两者差异（待观察）。
+
+## 2026-12-25 18:07 Pacific/Honolulu (HST)：Linux 桌面版不再用旧的电源闸门拦下所有到期定时任务，省电规则与服务端及其他系统一致（BUG，跨平台 / 省电）
+
+- **问题**：桌面壳 `cmd/tidebot-desktop/main.go` 自 2026-10-16 起设置了 `core.Sched.Gate = powerGate(...)`，这是 10-25 核心省电功能（`internal/power` + `powersave.go`）之前的旧钩子。它只在 Linux 上读取 `/sys/class/power_supply`（macOS / Windows 是 TODO 空实现，永远不拦），并且：
+  - 不看设置 › 通用 › 电源的模式：选了「不限制」时，Linux 桌面版在电池 < 20% 放电时仍拦下到期任务。
+  - 不看任务优先级：「紧急 · 用电池也照常运行」的任务同样被拦。
+  - 不区分系统电池与外设电池（蓝牙鼠标、耳机的 `scope=Device`），接了低电量外设的 Linux 台式机也可能被误判。
+  - 被拦的任务只是留在「到期」，调度器每轮重查，不留下 `skipped: power saving` 记录，不进入等电源集合，设置页不显示「N 个任务在等电源」，也不按补跑规则（错过的运行 = 跳过、补跑时限）处理；电量回到 20% 以上但仍用电池时就直接运行。
+  - 结果是 Linux 桌面版与 Linux 服务端 / 浏览器 WebUI、macOS、Windows 桌面版行为不一致。
+- **改法**（不改核心省电规则，不加任何限制）：删掉 `main.go` 里的 `core.Sched.Gate = powerGate(core.Log)`，删除只为它服务的 `cmd/tidebot-desktop/power.go`。所有平台、桌面版与服务端统一由核心省电逻辑在运行拿到名额时判断。调度器的 `Gate` 钩子保留（目前无人设置）。
+- **改前 / 改后**（代码路径）：改前 Linux 桌面版到期任务先经过旧闸门，低电量时紧急任务、模式「不限制」的任务都被挡在核心之外且无记录；改后到期任务直接进入核心，按模式与优先级决定是否暂缓，暂缓时留下 skipped 记录、进入等电源集合、接电后按补跑规则补跑一次，与其他平台一致。
+- **测试**：`cmd/tidebot-desktop/power_test.go` 删除旧闸门的两个测试，新增 `TestDesktopLeavesSchedulerGateToCore`（桌面壳源码不得再设置 `Sched.Gate`），保留 `TestAutostartLinux`。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/app ./internal/scheduler ./internal/power`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3`（Linux）与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：无 UI 改动。
+- **灵感**：无。
+
+**心得**：核心后来补上的统一逻辑，若早期外壳里还有一份更早的同类钩子，会在外壳之前悄悄改变行为；跨平台差异排查时也要看桌面壳、agentd 各自的启动代码。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 最近几次 main 的 CI 只有 macOS 任务因托管 runner 容量不足未被分配而失败（15 分钟后放弃），代码任务均通过；可留意是否持续。
