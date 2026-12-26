@@ -241,7 +241,7 @@
             v.sel = {}; re();
           }).catch(fail);
         };
-        if (act === "delete") confirmDialog({ title: T("tl.del_title", { n: ids.length }), body: T("tl.del_body"), ok: T("td.delete"), danger: true }).then(function (y) { if (y) go(); });
+        if (act === "delete") confirmTaskDelete(ids, { title: T("tl.del_title", { n: ids.length }), body: T("tl.del_body") }).then(function (y) { if (y) go(); });
         else go();
       }); });
       $("#t-new").addEventListener("click", function () { taskFormModal(null); });

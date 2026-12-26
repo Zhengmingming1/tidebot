@@ -12278,3 +12278,22 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
+
+## 2026-12-26 10:02 Pacific/Honolulu (HST)：删除任务确认框在任务有正在进行的运行时说明「正在进行的运行会跑完」（改进，界面与实际行为对齐）
+
+接 12-17 起多次记下的遗留项「删除确认框可在任务有正在进行的运行时提示『正在进行的运行会跑完，可在运行页停止』」。
+
+- **问题**：删除任务时，已经开始的运行照旧跑完（只有还在排队等名额的运行会被当场撤出，记为「排队期间任务已删除」）。但任务页的删除确认框写着「它将不再运行」，任务列表批量删除写着「它们将不再运行」，用户容易以为删除会立刻停下正在跑的那次，也不会想到可以去运行页停止它。
+- **改法**（只改确认框文案，不改删除行为）：
+  - `internal/webui/src/page-lifecycle.js` 新增 `confirmTaskDelete(ids, o)`：打开确认框前请求 `/api/runs?status=running&limit=1000`（该筛选同时包含 queued，前端只认 `status === "running"`），所选任务中有正在进行的运行时，在原正文后追加一句「正在进行的运行会跑完,可在运行页停止。」（批量多个任务用「其中正在进行的运行会跑完…」）；没有则文案不变。检查失败时只省略这句，确认框照常打开；检查期间重复点击不会叠出第二个框。仍是应用内确认框，删除仍需输入任务名。
+  - 任务页 `#t-del`（`task-detail.js`）与任务列表批量删除（`tasks.js`）改用它。新增 zh-CN / en 词条 `td.del_running`、`tl.del_running`，重新生成 `static/app.js`。
+- **测试**：新增 `internal/webui/task_delete_running_test.go` `TestTaskDeleteDialogMentionsRunningRun`（源码接线；node 执行 `confirmTaskDelete`：只有别的任务在跑或本任务只有排队运行时不加句、本任务在跑时加单数句、批量中有一个在跑时加复数句、请求失败时原样打开、重复点击只开一个框）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...` 全部通过，`go test -race -count=1 ./internal/webui` 通过，`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动（仅删除确认框正文多一句，无布局变更）。路由：`#/tasks/<id>`（任务页删除）、`#/tasks`（列表批量删除）。
+- **灵感**：无。
+
+**心得**：运行列表的 `status=running` 筛选实际是「queued + running」一组；拿它判断「正在运行」必须再按行的 `status` 过滤，否则排队中的运行也会被当成正在进行。
+
+**后续想法**：
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
+- 触发方式文案 `triggerText` 只翻译了定时、手动、快速、按钮、会话；自动重试、Webhook、文件变化、插件等触发在运行页与工作流运行上显示为「触发方式：retry / webhook …」，可补齐中英文词条。

@@ -389,7 +389,7 @@
         }).catch(function (e) { b.disabled = false; fail(e); });
       }));
       var deleting = false;
-      $("#t-del").addEventListener("click", function () { confirmDialog({ title: T("td.del_title"), body: T("td.confirm_del", { n: t.name }), ok: T("td.delete"), danger: true, typeName: t.name }).then(function (y) { if (y) { deleting = true; stopPoll(); } if (y) api(base, { method: "DELETE" }).then(function () { toast(T("td.deleted")); location.hash = "#/tasks"; }).catch(fail); }); });
+      $("#t-del").addEventListener("click", function () { confirmTaskDelete([id], { title: T("td.del_title"), body: T("td.confirm_del", { n: t.name }), typeName: t.name }).then(function (y) { if (y) { deleting = true; stopPoll(); } if (y) api(base, { method: "DELETE" }).then(function () { toast(T("td.deleted")); location.hash = "#/tasks"; }).catch(fail); }); });
       var tg = $("#t-toggle");
       tg.addEventListener("click", function (e) {
         var act = tg.getAttribute("data-act"), k = pauseKind(t);

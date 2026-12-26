@@ -185,6 +185,29 @@
       });
     });
   }
+  // Tasks whose delete is being confirmed: a second click while the running-run
+  // check is out must not open a second dialog.
+  var delAskBusy = false;
+  // confirmTaskDelete asks before deleting tasks. A run already going is left to
+  // finish when its task is deleted (queued ones are withdrawn), while the dialog
+  // says the task "stops running"; when one of these tasks has a run going, say so
+  // and where to stop it. The check failing only drops that sentence.
+  function confirmTaskDelete(ids, o) {
+    if (delAskBusy) return Promise.resolve(false);
+    delAskBusy = true;
+    var want = {};
+    ids.forEach(function (id) { want[id] = 1; });
+    // The "running" filter lists queued runs too (they are withdrawn on delete),
+    // so only status running counts; ask for the largest page.
+    return api("/api/runs?status=running&limit=1000").then(function (runs) {
+      return (Array.isArray(runs) ? runs : []).some(function (r) { return r.status === "running" && !!want[r.task_id]; });
+    }, function () { return false; }).then(function (going) {
+      delAskBusy = false;
+      var body = o.body;
+      if (going) body += " " + T(ids.length > 1 ? "tl.del_running" : "td.del_running");
+      return confirmDialog({ title: o.title, body: body, ok: T("td.delete"), danger: true, typeName: o.typeName });
+    });
+  }
   function skeleton(kind) {
     var row = '<div class="sk-row"><span class="sk sk-ico"></span><span class="sk sk-line w60"></span><span class="sk sk-line w20"></span></div>';
     return '<div class="skel" aria-busy="true" aria-label="' + esc(T("st.loading")) + '"><div class="sk sk-title"></div><div class="sk sk-line w40"></div>' +

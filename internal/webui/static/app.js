@@ -2037,6 +2037,21 @@ obs.observe(root,{childList:true});
 });
 });
 }
+var delAskBusy=false;
+function confirmTaskDelete(ids,o){
+if(delAskBusy)return Promise.resolve(false);
+delAskBusy=true;
+var want={};
+ids.forEach(function(id){want[id]=1;});
+return api("/api/runs?status=running&limit=1000").then(function(runs){
+return(Array.isArray(runs)?runs:[]).some(function(r){return r.status==="running"&&!!want[r.task_id];});
+},function(){return false;}).then(function(going){
+delAskBusy=false;
+var body=o.body;
+if(going)body+=" "+T(ids.length>1?"tl.del_running":"td.del_running");
+return confirmDialog({title:o.title,body:body,ok:T("td.delete"),danger:true,typeName:o.typeName});
+});
+}
 function skeleton(kind){
 var row='<div class="sk-row"><span class="sk sk-ico"></span><span class="sk sk-line w60"></span><span class="sk sk-line w20"></span></div>';
 return '<div class="skel" aria-busy="true" aria-label="'+esc(T("st.loading"))+'"><div class="sk sk-title"></div><div class="sk sk-line w40"></div>'+
@@ -2878,7 +2893,7 @@ else toast(T("tl.batch_done_"+act,{n:r.done}));
 v.sel={};re();
 }).catch(fail);
 };
-if(act==="delete")confirmDialog({title:T("tl.del_title",{n:ids.length}),body:T("tl.del_body"),ok:T("td.delete"),danger:true}).then(function(y){if(y)go();});
+if(act==="delete")confirmTaskDelete(ids,{title:T("tl.del_title",{n:ids.length}),body:T("tl.del_body")}).then(function(y){if(y)go();});
 else go();
 });});
 $("#t-new").addEventListener("click",function(){taskFormModal(null);});
@@ -3372,7 +3387,7 @@ toastUndo(T("td.dup_done",{n:c.name}),function(){api("/api/tasks/"+enc(c.id),{me
 }).catch(function(e){b.disabled=false;fail(e);});
 }));
 var deleting=false;
-$("#t-del").addEventListener("click",function(){confirmDialog({title:T("td.del_title"),body:T("td.confirm_del",{n:t.name}),ok:T("td.delete"),danger:true,typeName:t.name}).then(function(y){if(y){deleting=true;stopPoll();}if(y)api(base,{method:"DELETE"}).then(function(){toast(T("td.deleted"));location.hash="#/tasks";}).catch(fail);});});
+$("#t-del").addEventListener("click",function(){confirmTaskDelete([id],{title:T("td.del_title"),body:T("td.confirm_del",{n:t.name}),typeName:t.name}).then(function(y){if(y){deleting=true;stopPoll();}if(y)api(base,{method:"DELETE"}).then(function(){toast(T("td.deleted"));location.hash="#/tasks";}).catch(fail);});});
 var tg=$("#t-toggle");
 tg.addEventListener("click",function(e){
 var act=tg.getAttribute("data-act"),k=pauseKind(t);
