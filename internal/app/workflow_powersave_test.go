@@ -18,12 +18,14 @@ func countWorkflowRuns(t *testing.T, a *App, taskID string) int {
 	return n
 }
 
-func waitWorkflowRuns(t *testing.T, a *App, taskID string, n int) {
+// waitWorkflowRuns waits until the task has done succeeded workflow runs and
+// checks it has n workflow runs in all (held-back ones leave a canceled record).
+func waitWorkflowRuns(t *testing.T, a *App, taskID string, done, n int) {
 	t.Helper()
 	waitFor(t, 20*time.Second, func() bool {
-		var done int
-		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'`, taskID).Scan(&done)
-		return done >= n
+		var got int
+		_ = a.DB.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE task_id=? AND status='succeeded'`, taskID).Scan(&got)
+		return got >= done
 	})
 	if got := countWorkflowRuns(t, a, taskID); got != n {
 		t.Fatalf("task %s: %d workflow runs, want %d", taskID, got, n)
@@ -53,8 +55,15 @@ func TestPowerSavingHoldsScheduledWorkflowRuns(t *testing.T) {
 	}
 	a.runWithPolicy(ctx, normal.Task, "retry", "production", 1)
 	time.Sleep(500 * time.Millisecond)
-	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 0 {
-		t.Fatalf("scheduled workflow runs on low battery: %d, want 0", n)
+	// Each held firing leaves a canceled workflow run saying why, as a hold at
+	// the entry node's slot does; none of them started.
+	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 5 {
+		t.Fatalf("held scheduled workflow records on low battery: %d, want 5", n)
+	}
+	for _, st := range workflowStatuses(t, a, normal.Task.ID) {
+		if st[0] != "canceled" || st[1] != "workflow stopped: power saving" {
+			t.Fatalf("held scheduled workflow record %v", st)
+		}
 	}
 	var nodes int
 	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE task_id=?`, normal.Task.ID).Scan(&nodes)
@@ -77,8 +86,8 @@ func TestPowerSavingHoldsScheduledWorkflowRuns(t *testing.T) {
 	if err := a.runTaskTrigger(ctx, normal.Task, "manual", "production"); err != nil {
 		t.Fatal(err)
 	}
-	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 1 {
-		t.Fatalf("manual workflow run on battery: %d, want 1", n)
+	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 6 {
+		t.Fatalf("manual workflow run on battery: %d runs, want 6 (5 held + 1 manual)", n)
 	}
 	a.runWithPolicy(ctx, urgent.Task, "cron", "production", 0)
 	if n := countWorkflowRuns(t, a, urgent.Task.ID); n != 1 {
@@ -91,7 +100,7 @@ func TestPowerSavingHoldsScheduledWorkflowRuns(t *testing.T) {
 
 	// Held again, then plugged in: caught up once.
 	a.runWithPolicy(ctx, normal.Task, "cron", "production", 0)
-	if a.PowerWaiting() != 1 || countWorkflowRuns(t, a, normal.Task.ID) != 1 {
+	if a.PowerWaiting() != 1 || countWorkflowRuns(t, a, normal.Task.ID) != 7 {
 		t.Fatalf("held again: waiting %d, runs %d", a.PowerWaiting(), countWorkflowRuns(t, a, normal.Task.ID))
 	}
 	mu.Lock()
@@ -100,10 +109,10 @@ func TestPowerSavingHoldsScheduledWorkflowRuns(t *testing.T) {
 	if left := a.powerTick(ctx, time.Now()); left != 0 {
 		t.Fatalf("plugged left %d", left)
 	}
-	waitWorkflowRuns(t, a, normal.Task.ID, 2)
+	waitWorkflowRuns(t, a, normal.Task.ID, 2, 8)
 	time.Sleep(300 * time.Millisecond)
-	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 2 {
-		t.Fatalf("caught up more than once: %d", n)
+	if n := countWorkflowRuns(t, a, normal.Task.ID); n != 8 {
+		t.Fatalf("caught up more than once: %d runs, want 8 (7 held + 1 caught up)", n)
 	}
 }
 

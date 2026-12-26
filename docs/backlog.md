@@ -12176,3 +12176,21 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
 - 被省电暂缓的工作流任务（启动前暂缓）没有留下「已跳过」的记录，与排队后暂缓留下 `canceled` 工作流运行不一致，可统一（遗留）。
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+
+## 2026-12-25 14:13 Pacific/Honolulu (HST)：被省电暂缓的工作流任务在启动前暂缓时也留下一条「已取消」的工作流运行记录（改进，记录一致性 / 可见性）
+
+- **问题**：上一轮「后续想法」记下的遗留项。定时运行的工作流任务在电池供电下被省电暂缓，有两种时机：工作流启动前（`runTaskWorkflow` 里的 `powerWorkflowHold`）直接返回 `errPowerSaving`，不创建任何记录；入口节点排队后拿到名额时（`workflowNodePowerHold`）则留下一条 `canceled`「workflow stopped: power saving」的工作流运行，节点记「held back to save battery before this node started」。同一种暂缓，前者在任务页的工作流运行历史里完全看不到，用户只能从设置 › 电源的等待列表知道它在等电，补跑之后这次被跳过的定时连痕迹都没有；单技能任务被省电暂缓时则每次都留下 `skipped: power saving` 的运行。
+- **改法**（只补记录，不改省电规则、补跑规则，不加任何限制）：
+  - `internal/workflow/store.go` 新增 `RecordHeld`：按 `StartWith` 同样的方式取版本、校验、`Prepare` 并生成快照，但直接写入一条已结束的 `canceled` 工作流运行（`finished_at` 为写入时间，`started_at` 为空），所有节点为 `canceled` 并带给定原因；不启动执行器、不做准入、不占用名额。
+  - `internal/app/workflow_run.go`：`powerWorkflowHold` 命中后调用 `recordHeldWorkflow` 写入该记录（原因与排队后暂缓一致），写入失败只记日志，暂缓与等待集合不受影响；返回值仍是原来的 `errPowerSaving`，0 重试、0 熔断、0 通知。
+- **改前 / 改后**：定时工作流任务在低电量下触发 4 次 cron + 1 次 retry：改前工作流运行记录 0 条；改后 5 条 `canceled`「workflow stopped: power saving」，节点运行 0 条。接电补跑后：改前 1 条（补跑成功）；改后 2 条（暂缓记录 + 补跑成功）。
+- **测试**：新增 `internal/app/workflow_power_record_test.go` `TestPowerHeldWorkflowBeforeStartIsRecorded`（记录状态、原因、未开始、节点全部 canceled 且无子运行、无节点运行、无通知、仍在等待集合、补跑后记录保留）。按新记录调整了 `workflow_powersave_test.go` 与 `powersave_schedpause_test.go` 中按工作流运行总数断言的用例，`waitWorkflowRuns` 改为分别指定成功数与总数。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/app ./internal/workflow ./internal/webui`、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 全部通过。
+- **界面**：无 UI 代码改动；任务页工作流运行列表与工作流执行页会多显示这些已取消记录，原因沿用已有的本地化文案（`wf_task_power` / `wf_not_started_power`）。
+- **灵感**：无。
+
+**心得**：同一规则在「开始前」和「拿到名额时」两处执行时，除了判断结果要一致，留下的记录也应一致；否则用户看到的历史取决于当时名额是否空闲。
+
+**后续想法**：
+- 等待兄弟节点预算的节点已让出并发名额，运行页仍显示为排队中；可在界面上区分「等待预算」原因（遗留）。
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- 启动前暂缓的记录 `started_at` 为空，排队后暂缓的记录有 `started_at`；若执行页显示时长，可留意两者差异（待观察）。

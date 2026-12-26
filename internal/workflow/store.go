@@ -286,6 +286,58 @@ func (s *Service) StartWith(ctx context.Context, o StartOptions) (string, error)
 	}()
 	return rid, nil
 }
+
+// RecordHeld writes a workflow run that was held back before it started (a
+// scheduled run of a workflow task held to save battery) as already finished:
+// status canceled with message, every node canceled with nodeMessage, nothing
+// started, no executor, no admission. Before, such a hold left no record at
+// all, while the same hold found later, when the entry node got its slot,
+// left a canceled workflow run. Recording never starts anything; an error
+// only means no record was written.
+func (s *Service) RecordHeld(ctx context.Context, o StartOptions, message, nodeMessage string) (string, error) {
+	input := o.Input
+	if len(input) > MaxOutputBytes {
+		return "", fmt.Errorf("workflow input exceeds %d KB", MaxOutputBytes>>10)
+	}
+	w, err := s.GetVersion(ctx, o.WorkflowID, o.Version)
+	if err != nil {
+		return "", err
+	}
+	d := w.Definition
+	if err = Validate(&d); err != nil {
+		return "", err
+	}
+	if s.Prepare != nil {
+		d, err = s.Prepare(ctx, d)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err = Validate(&d); err != nil {
+		return "", err
+	}
+	snapshot, err := json.Marshal(d)
+	if err != nil {
+		return "", err
+	}
+	rid := id.New("wfr")
+	at := now()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,provider,snapshot_json,error,created_at,finished_at,task_id) VALUES(?,?,?,'canceled',?,?,?,?,?,?,?)`, rid, o.WorkflowID, w.Version, input, o.Provider, string(snapshot), message, at, at, strings.TrimSpace(o.TaskID)); err != nil {
+		return "", err
+	}
+	for _, n := range d.Nodes {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_run_nodes(workflow_run_id,node_id,status,error,finished_at) VALUES(?,?,'canceled',?,?)`, rid, n.ID, nodeMessage, at); err != nil {
+			return "", err
+		}
+	}
+	return rid, tx.Commit()
+}
+
 func (s *Service) GetRun(ctx context.Context, rid string) (Run, error) {
 	var r Run
 	var raw string

@@ -55,8 +55,11 @@ func TestPowerCatchUpWaitsForSchedulePause(t *testing.T) {
 	if n := countRuns(t, a, tk.ID, "succeeded"); n != 0 {
 		t.Fatalf("caught up during pause all: %d succeeded runs", n)
 	}
-	if n := countWorkflowRuns(t, a, wf.Task.ID); n != 0 {
-		t.Fatalf("workflow caught up during pause all: %d runs", n)
+	if n := countWorkflowRuns(t, a, wf.Task.ID); n != 1 {
+		t.Fatalf("workflow runs during pause all: %d, want only the held record", n)
+	}
+	if st := workflowStatuses(t, a, wf.Task.ID); st[0][0] != "canceled" {
+		t.Fatalf("workflow caught up during pause all: %v", st)
 	}
 	if m := storedPowerDeferred(t, a); len(m) != 2 {
 		t.Fatalf("stored waiting set %v, want 2 tasks", m)
@@ -79,13 +82,13 @@ func TestPowerCatchUpWaitsForSchedulePause(t *testing.T) {
 	if left := a.powerTick(ctx, time.Now()); left != 0 {
 		t.Fatalf("after resume left %d, want 0", left)
 	}
-	waitWorkflowRuns(t, a, wf.Task.ID, 1)
+	waitWorkflowRuns(t, a, wf.Task.ID, 1, 2)
 	time.Sleep(300 * time.Millisecond)
 	if n := countRuns(t, a, tk.ID, "succeeded"); n != 1 {
 		t.Fatalf("manually run task ran again: %d succeeded", n)
 	}
-	if n := countWorkflowRuns(t, a, wf.Task.ID); n != 1 {
-		t.Fatalf("workflow caught up %d times, want 1", n)
+	if n := countWorkflowRuns(t, a, wf.Task.ID); n != 2 {
+		t.Fatalf("workflow runs after catch-up %d, want 2 (held + caught up)", n)
 	}
 }
 

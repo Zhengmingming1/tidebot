@@ -359,6 +359,10 @@ func (a *App) runTaskWorkflow(ctx context.Context, task db.Task, spec tasksvc.Sp
 		return why
 	}
 	if err := a.powerWorkflowHold(ctx, task.ID, trigger); err != nil {
+		// Leave the same trace as a hold found later, when the entry node got
+		// its slot: a canceled workflow run saying why. The hold itself stands
+		// even if the record cannot be written.
+		a.recordHeldWorkflow(ctx, task, spec, provider, trigger)
 		return err
 	}
 	rid, err := a.Workflows.StartWith(ctx, workflow.StartOptions{WorkflowID: spec.WorkflowID, Version: spec.WorkflowVersion,
@@ -565,4 +569,21 @@ func (a *App) recoverWorkflows(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// recordHeldWorkflow records a scheduled workflow task run held back to save
+// battery before the workflow started, as the canceled workflow run a hold at
+// the entry node's slot leaves (workflow.ErrPowerSaving, nodes "held back to
+// save battery before this node started"). Best effort: a failure is logged.
+func (a *App) recordHeldWorkflow(ctx context.Context, task db.Task, spec tasksvc.Spec, provider, trigger string) {
+	if a.Workflows == nil {
+		return
+	}
+	wctx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer done()
+	if _, err := a.Workflows.RecordHeld(wctx, workflow.StartOptions{WorkflowID: spec.WorkflowID, Version: spec.WorkflowVersion,
+		Input: externalPrompt(ctx, spec.Prompt), Provider: provider, TaskID: task.ID, Trigger: trigger, Bucket: "", Effort: spec.Effort},
+		workflow.ErrPowerSaving.Error(), "held back to save battery before this node started"); err != nil {
+		a.Log.Warn("record held workflow run", "task_id", task.ID, "error", err)
+	}
 }
