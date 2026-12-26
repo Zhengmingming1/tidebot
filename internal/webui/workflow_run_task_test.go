@@ -106,8 +106,8 @@ func TestWorkflowRunTaskUI(t *testing.T) {
 		"T('wf.from_task_tip')",
 		"T('wf.task_gone')",
 		"T('wf.task_gone_tip')",
-		"+wfRunTask(x)+wfStatus(x.status)",
-		"+wfRunTask(r)+'<span class=\"muted\">'+esc(fmtTime(r.created_at))",
+		"+wfRunTask(x)+wfRunTrigger(x)+wfStatus(x.status)",
+		"+wfRunTask(r)+wfRunTrigger(r)+'<span class=\"muted\">'+esc(fmtTime(r.created_at))",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)

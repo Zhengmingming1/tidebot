@@ -64,7 +64,7 @@ function liveQuiet() { return true; }
 function setTimeout(fn) { timers.push(fn); }
 function enc(s) { return encodeURIComponent(s); } function esc(s) { return String(s).replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
 function T(k, p) { return k + (p ? JSON.stringify(p) : ""); }
-function ic() { return ""; } function fmtTime(s) { return "@" + s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; }
+function ic() { return ""; } function fmtTime(s) { return "@" + s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; } function wfRunTrigger() { return ""; }
 function errInfoText(i, e) { return e; } function wfDiagram() { return ""; } function fail() {}
 function runAnswerHtml() { return ""; } function ansMode() { return "preview"; } function bindRunAnswer() {}
 eval(CHIP); eval(SECTION);

@@ -174,7 +174,7 @@ func (s *Service) Delete(ctx context.Context, wid string) error {
 	return err
 }
 func (s *Service) Start(ctx context.Context, wid, input, provider string) (string, error) {
-	return s.StartWith(ctx, StartOptions{WorkflowID: wid, Input: input, Provider: provider})
+	return s.StartWith(ctx, StartOptions{WorkflowID: wid, Input: input, Provider: provider, Trigger: "manual"})
 }
 
 // GetVersion returns one saved version of a workflow (the workflow must still exist).
@@ -240,7 +240,7 @@ func (s *Service) StartWith(ctx context.Context, o StartOptions) (string, error)
 	}
 	defer tx.Rollback()
 	taskID := strings.TrimSpace(o.TaskID)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,provider,snapshot_json,created_at,task_id) VALUES(?,?,?,'queued',?,?,?,?,?)`, rid, wid, w.Version, input, provider, string(snapshot), at, taskID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,provider,snapshot_json,created_at,task_id,trigger_kind) VALUES(?,?,?,'queued',?,?,?,?,?,?)`, rid, wid, w.Version, input, provider, string(snapshot), at, taskID, strings.TrimSpace(o.Trigger)); err != nil {
 		return "", err
 	}
 	for _, n := range d.Nodes {
@@ -327,7 +327,7 @@ func (s *Service) RecordHeld(ctx context.Context, o StartOptions, message, nodeM
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,provider,snapshot_json,error,created_at,finished_at,task_id) VALUES(?,?,?,'canceled',?,?,?,?,?,?,?)`, rid, o.WorkflowID, w.Version, input, o.Provider, string(snapshot), message, at, at, strings.TrimSpace(o.TaskID)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(id,workflow_id,workflow_version,status,input,provider,snapshot_json,error,created_at,finished_at,task_id,trigger_kind) VALUES(?,?,?,'canceled',?,?,?,?,?,?,?,?)`, rid, o.WorkflowID, w.Version, input, o.Provider, string(snapshot), message, at, at, strings.TrimSpace(o.TaskID), strings.TrimSpace(o.Trigger)); err != nil {
 		return "", err
 	}
 	for _, n := range d.Nodes {
@@ -341,7 +341,7 @@ func (s *Service) RecordHeld(ctx context.Context, o StartOptions, message, nodeM
 func (s *Service) GetRun(ctx context.Context, rid string) (Run, error) {
 	var r Run
 	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT id,workflow_id,workflow_version,status,input,provider,snapshot_json,error,created_at,started_at,finished_at,task_id FROM workflow_runs WHERE id=?`, rid).Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &raw, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID)
+	err := s.DB.QueryRowContext(ctx, `SELECT id,workflow_id,workflow_version,status,input,provider,snapshot_json,error,created_at,started_at,finished_at,task_id,trigger_kind FROM workflow_runs WHERE id=?`, rid).Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &raw, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID, &r.Trigger)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -392,7 +392,7 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	// p: the earlier run whose answer this one repeated (answer_same_as), joined on its
 	// primary key so a list row can mark "same as last time" without one query per row;
 	// a deleted earlier run joins as NULL and the row is unmarked.
-	q := `SELECT w.id,w.workflow_id,w.workflow_version,w.status,substr(w.input,1,240),w.provider,w.error,w.created_at,w.started_at,w.finished_at,w.task_id,json_extract(w.snapshot_json,'$.name'),
+	q := `SELECT w.id,w.workflow_id,w.workflow_version,w.status,substr(w.input,1,240),w.provider,w.error,w.created_at,w.started_at,w.finished_at,w.task_id,w.trigger_kind,json_extract(w.snapshot_json,'$.name'),
 		p.id,CASE WHEN p.finished_at<>'' THEN p.finished_at ELSE p.created_at END
 		FROM workflow_runs w LEFT JOIN workflow_runs p ON w.answer_same_as<>'' AND p.id=w.answer_same_as`
 	args := []any{}
@@ -414,7 +414,7 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	for rows.Next() {
 		var r Run
 		var name, sameID, sameAt sql.NullString
-		if err = rows.Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID, &name, &sameID, &sameAt); err != nil {
+		if err = rows.Scan(&r.ID, &r.WorkflowID, &r.WorkflowVersion, &r.Status, &r.Input, &r.Provider, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.TaskID, &r.Trigger, &name, &sameID, &sameAt); err != nil {
 			return nil, err
 		}
 		r.Snapshot.Name = name.String

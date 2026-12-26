@@ -12238,3 +12238,23 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 最近几次 main 的 CI 只有 macOS 任务因托管 runner 容量不足未被分配而失败（15 分钟后放弃），代码任务均通过；可留意是否持续。
+
+## 2026-12-26 02:05 Pacific/Honolulu (HST)：工作流运行记录并显示由什么触发（定时 / 手动 / Webhook 等）（改进，记录一致性 / 可见性）
+
+接 12-08 的后续想法「运行记录可显示由哪个触发器 / 任务触发（工作流运行仍不记录触发任务）」。触发任务已由迁移 048 记录，但「由什么触发」仍没有：节点运行的 `trigger_kind` 一律是 `workflow`，工作流运行本身只在内存里的 `RunInfo.Trigger` 带着触发方式（供暂停、省电、闸门判断），结束后就丢了。于是同一个工作流任务既有定时、又有手动「立即运行」、按钮或 Webhook 触发时，执行页、工作流页的运行历史、任务页的工作流运行列表都看不出某次是定时跑的还是手动跑的；普通运行页一直显示触发方式，两边不一致。
+
+- **改法**（只补记录与显示，不改调度、预算或任何限制）：
+  - 迁移 060：`workflow_runs` 新增 `trigger_kind`（默认 `''`）。旧记录里没有任务的是在工作流页手动运行的，回填为 `manual`；旧的任务运行无法得知触发方式，保持 `''`。
+  - `internal/workflow/store.go`：`StartWith` 与 `RecordHeld`（启动前被省电暂缓而记下的已取消运行）写入 `StartOptions.Trigger`；工作流页手动运行的 `Start` 记为 `manual`。`GetRun`、`ListRuns`、`ListRunsByTask` 读出为 `Run.Trigger`（JSON `trigger`，为空时不输出），执行页、工作流运行列表、任务的工作流运行列表接口随之带上。
+  - 前端：执行页头部和运行历史在任务标签后加一个触发方式标签；任务页概览的工作流运行小列表和任务运行页的工作流运行表格在时间 / 版本后追加「· 定时触发」等。文案复用运行页的 `triggerText`，zh-CN / en 已有；旧记录不显示。
+- **改前 / 改后**：改前工作流运行接口没有触发方式，界面只显示任务名；改后任务定时运行返回 `trigger: "cron"`，工作流页手动运行返回 `manual`，启动前暂缓的记录带原触发方式，旧任务运行不带。
+- **测试**：新增 `internal/workflow/run_trigger_test.go` `TestWorkflowRunKeepsTrigger`（cron、带空格的 webhook、手动、RecordHeld 的 retry，详情与两个列表一致）、`internal/db/workflow_run_trigger_test.go` `TestWorkflowRunTriggerBackfill`（060 回填）、`internal/webui/workflow_run_trigger_test.go` `TestWorkflowRunTriggerAPI`（执行页、工作流列表、任务列表接口）与 `TestWorkflowRunTriggerUI`（前端接线）。按新接线更新 `workflow_run_task_test.go` 的源码断言，`workflow_answer_same_test.go`、`workflow_run_live_test.go` 的 node 桩补上 `wfRunTrigger`。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动。路由：`#/workflow-runs/<id>`（执行页头部）、`#/workflows/<id>`（运行历史）、`#/tasks/<id>`（概览的工作流运行小列表）、`#/tasks/<id>/runs`（工作流运行表格）。
+- **灵感**：无。
+
+**心得**：一次运行的「起因」（谁触发、怎么触发）如果只放在内存上下文里供判断用，运行结束后就无法回答用户「这次为什么跑了」；起因应当和结果一起落库。
+
+**后续想法**：
+- 免打扰卡片「现在在免打扰时段内」胶囊可用 `powerFollow` 模式跟随（遗留）。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。

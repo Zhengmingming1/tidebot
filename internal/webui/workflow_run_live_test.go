@@ -35,7 +35,7 @@ function livePoll(fn) { polls++; pollFn = fn; }
 function stopPoll() { stops++; pollFn = null; }
 function liveQuiet() { return quiet; }
 function enc(s) { return s; } function esc(s) { return String(s); } function T(k) { return k; }
-function ic() { return ""; } function fmtTime(s) { return s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; } function wfAnswerSame() { return ""; }
+function ic() { return ""; } function fmtTime(s) { return s; } function wfStatus(s) { return s; } function wfRunTask() { return ""; } function wfRunTrigger() { return ""; } function wfAnswerSame() { return ""; }
 function errInfoText(i, e) { return e; } function wfDiagram() { return ""; } function fail() {}
 function wfAnswerView() { return {}; } function runAnswerHtml() { return ""; } function ansMode() { return "preview"; } function bindRunAnswer() {}
 eval(SECTION);

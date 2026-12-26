@@ -122,14 +122,14 @@
   function taskWfMini(wfRuns) {
     if (!wfRuns || !wfRuns.length) return emptyState("runs", T("wf.no_runs"), "");
     return '<ul class="mini-runs">' + wfRuns.map(function (x) {
-      return '<li data-href="#/workflow-runs/' + enc(x.id) + '"><span class="d ' + wfRunDot(x.status) + '"></span><div><strong>' + esc(wfRunName(x)) + (x.workflow_version ? " v" + esc(x.workflow_version) : "") + "</strong><small>" + esc(when(x.created_at)) + "</small></div>" + '<span class="wf-status-cell">' + wfStatus(x.status) + wfSameMark(x) + '</span><span class="muted">' + esc(wfRunDuration(x)) + "</span></li>";
+      return '<li data-href="#/workflow-runs/' + enc(x.id) + '"><span class="d ' + wfRunDot(x.status) + '"></span><div><strong>' + esc(wfRunName(x)) + (x.workflow_version ? " v" + esc(x.workflow_version) : "") + "</strong><small>" + esc(when(x.created_at)) + (x.trigger ? " · " + esc(triggerText(x.trigger)) : "") + "</small></div>" + '<span class="wf-status-cell">' + wfStatus(x.status) + wfSameMark(x) + '</span><span class="muted">' + esc(wfRunDuration(x)) + "</span></li>";
     }).join("") + "</ul>";
   }
   function taskWfTable(wfRuns) {
     if (!wfRuns || !wfRuns.length) return '<p class="muted">' + esc(T("wf.no_runs")) + "</p>";
     return '<table class="table"><thead><tr><th>' + esc(T("td.wf_runs")) + "</th><th>" + esc(T("col.status")) + "</th><th>" + esc(T("col.started")) + '</th><th class="c-opt">' + esc(T("col.duration")) + "</th></tr></thead><tbody>" +
       wfRuns.map(function (r) {
-        return '<tr class="click" data-href="#/workflow-runs/' + enc(r.id) + '"><td><div class="cell-main"><span class="ico" data-hue="' + iconHue("workflows") + '">' + ic("workflows", "sm") + '</span><div><a class="row-link" href="#/workflow-runs/' + enc(r.id) + '"><strong class="ell">' + esc(wfRunName(r)) + '</strong></a><small class="ell">v' + esc(r.workflow_version) + (r.provider ? " · " + esc(r.provider) : "") + "</small></div></div></td>" +
+        return '<tr class="click" data-href="#/workflow-runs/' + enc(r.id) + '"><td><div class="cell-main"><span class="ico" data-hue="' + iconHue("workflows") + '">' + ic("workflows", "sm") + '</span><div><a class="row-link" href="#/workflow-runs/' + enc(r.id) + '"><strong class="ell">' + esc(wfRunName(r)) + '</strong></a><small class="ell">v' + esc(r.workflow_version) + (r.provider ? " · " + esc(r.provider) : "") + (r.trigger ? " · " + esc(triggerText(r.trigger)) : "") + "</small></div></div></td>" +
           '<td><span class="wf-status-cell">' + wfStatus(r.status) + wfSameMark(r) + '</span></td><td class="nowrap">' + esc(when(r.started_at || r.created_at)) + '</td><td class="nowrap c-opt">' + esc(wfRunDuration(r)) + "</td></tr>";
       }).join("") + "</tbody></table>";
   }
