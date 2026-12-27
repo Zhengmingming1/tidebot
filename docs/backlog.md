@@ -12381,3 +12381,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 任务表单和任务页检查只读任务时，画像为 `task` 且没有 deny 列表，Edit / Write / Bash 显示「尚未核实」而不是「被阻止」（运行对话框的只读运行会显示被阻止）；可以按任务的只读级别补上 `readOnlyDeny`（待做）。
 - 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（待评估）。
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下也追加了 Edit；这个列表是否还符合「先不设限」，待评估。
+
+## 2026-12-27 10:06 Pacific/Honolulu (HST)：依赖检查把只读任务的 Edit / Write / Bash 报告为「被阻止」（改进，业务逻辑与实际行为对齐 / 依赖检查）
+
+接上一轮的后续想法「任务表单和任务页检查只读任务时，画像为 task 且没有 deny 列表，Edit / Write / Bash 显示『尚未核实』而不是『被阻止』，可按任务只读级别补上 readOnlyDeny」。
+
+- **问题**：只读任务的运行和试运行都会加上 `--disallowedTools` 的 `readOnlyDeny`（Edit、Write、MultiEdit、NotebookEdit、Bash、PowerShell），且 `--disallowedTools` 优先于任何允许。但依赖检查里任务表单草稿（`execution=task`）、已保存的提示词任务和运行该任务的按钮，画像都是 `task` 且 deny 列表为空，所以声明这些工具的技能只显示「尚未核实 / Unchecked」，Read 也显示「尚未核实」；只读任务若自带允许工具 `[Bash]`，Bash 甚至显示「已发现」，与运行实际被拒相反。运行对话框和工作流的只读检查本来就会显示「被阻止」。
+- **改法**（只改依赖检查的判定与显示，不改运行参数或任何限制）：
+  - `internal/app/preflight.go`：任务表单草稿所选级别为 `read` 时，画像带上 `readOnlyDeny`。
+  - `internal/app/dependency_check.go`：已保存的提示词任务（含运行它的按钮）保存的 `run_mode` 为 `read` 时，画像带上 `readOnlyDeny`；工作流任务仍按工作流自己的级别。
+  - `checkTool`：deny 规则先判，所以只读任务自带的允许工具也显示被阻止；画像为 `task` 时依据文字写 `read`，与运行对话框一致（「目标运行模式 read 通过 --disallowedTools 禁止 …」）。新增 `readOnlyTask()`，让只读任务的 Read / Glob / Grep 与只读运行一样报告为可用。
+  - 检查结果的「本次运行环境」同时列出「明确禁止的工具」。可修改、可执行命令、没有 `run_mode` 的老任务（按可修改运行）不变。
+- **改前 / 改后**（探针，声明 Edit / Write / Bash / Read 的技能）：任务表单只读、编辑已保存只读任务的表单、已保存的只读任务：Edit / Write / Bash 由 `unchecked` 变为 `blocked`，Read 由 `unchecked` 变为 `present`；自带 `[Bash]` 的只读任务 Bash 由 `present` 变为 `blocked`。运行对话框只读仍 `blocked`，可修改任务 Edit 仍 `present`。
+- **测试**：新增 `internal/app/dependency_readonly_task_test.go` `TestDependencyReadOnlyTaskToolsBlocked`（任务表单只读、编辑只读任务的表单、表单只读且自带允许工具、已保存只读任务、自带 `[Bash]` 的只读任务、运行只读任务的按钮：Edit / Write / Bash 为 blocked 且依据为 read 的 deny 文字，Read 为 present，画像列出 deny；表单可修改 / 未选级别 / 把只读任务改回可修改、表单可执行命令、已保存可修改 / 老任务 / 可执行命令不变；只读工作流草稿不变）。去掉修复后该测试有多处失败。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...` 全部通过，`go test -race -count=1 ./internal/app ./internal/webui` 通过，`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c ./internal/app` 通过。
+- **界面**：有 UI 改动（仅依赖检查结果文字与禁止工具列表，无布局变更）。路由：任务页 `#/tasks/<id>` 的「检查依赖」抽屉、任务编辑表单的「检查依赖」。截图：`/workspace/tidebot-shots/2026-12-27-0950-dep-readonly-task-zh-CN-graphite.png`、`-en-graphite.png`（1024×655，石墨主题；潮汐、午夜主题也核对过，无横向滚动，无页面错误）。
+- **灵感**：沿用前两轮的思路（kubernetes/kubectl `pkg/cmd/auth/cani.go`：以真正授权的规则回答能不能用），检查端读运行端实际加的 deny 规则。
+
+**心得**：同一个运行级别在不同入口会落到不同的画像（运行对话框是 `read`，任务是 `task`），按级别补判定时要把每个入口的画像和级别来源（表单所选、已保存的 `run_mode`、按钮指向的任务）逐个对上；deny 优先于 allow 的顺序也要在检查端保持一致。
+
+**后续想法**：
+- 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（待评估）。
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下也追加了 Edit；这个列表是否还符合「先不设限」，待评估。
+- 依赖检查结果里「本次运行环境」的权限对任务一律显示「定时任务策略」，看不出该任务是只读、可修改还是可执行命令；可在旁边补上任务的级别（待评估，界面小改）。

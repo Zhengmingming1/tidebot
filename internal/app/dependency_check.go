@@ -235,6 +235,10 @@ func (c *dependencyCollector) task(id string) {
 	p.Mode, p.WorkspaceKind, p.DeniedTools = "task", "task_scratch", nil
 	if t.Spec != nil && t.Spec.WorkflowID == "" {
 		c.taskMode, c.taskModeKnown = t.Spec.RunMode, true
+		if t.Spec.RunMode == "read" {
+			// 只读: the task's runs deny readOnlyDeny (runTaskTrigger, dry run)
+			p.DeniedTools = append([]string{}, readOnlyDeny...)
+		}
 	}
 	p.Provider = t.Spec.Provider
 	if p.Provider == "" && t.Task.ProviderID.Valid {

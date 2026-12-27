@@ -60,6 +60,10 @@ func initialDependencyProfile(req webui.DependencyCheckRequest) webui.Dependency
 			p.WorkspaceKind = "task_selected"
 		}
 		p.AllowedTools = append([]string{}, req.AllowedTools...)
+		if req.Mode == "read" {
+			// the form's choice: a 只读 task denies readOnlyDeny, as its runs do
+			p.DeniedTools = append([]string{}, readOnlyDeny...)
+		}
 		p.Notes += " " + webui.DepNoteDraftPolicy
 	} else if req.Kind == "draft" && len(req.SkillBindings) == 0 && req.Workspace == "" || req.Kind == "button" {
 		p.Mode, p.WorkspaceKind = "quick", "scratch"
@@ -369,7 +373,11 @@ func (c *dependencyCollector) checkTool(name string) (string, string) {
 	base := strings.SplitN(name, "(", 2)[0]
 	for _, deny := range p.DeniedTools {
 		if strings.EqualFold(base, deny) {
-			return "blocked", webui.DepToolModeDenied(p.Mode, deny)
+			mode := p.Mode
+			if mode == "task" {
+				mode = "read" // a task profile denies tools only at 只读
+			}
+			return "blocked", webui.DepToolModeDenied(mode, deny)
 		}
 	}
 	if p.Mode == "unselected" {
@@ -402,7 +410,7 @@ func (c *dependencyCollector) checkTool(name string) (string, string) {
 			return "present", "The task policy pre-authorizes this tool rule; it is still constrained by the workspace, protection rules, and the actual invocation arguments"
 		}
 	}
-	if p.Mode == "read" && (base == "Read" || base == "Glob" || base == "Grep") {
+	if (p.Mode == "read" || c.readOnlyTask()) && (base == "Read" || base == "Glob" || base == "Grep") {
 		return "present", "The target read-only mode does not disable this built-in read tool; file scope is still constrained by the run environment"
 	}
 	return "unchecked", "The target run does not explicitly deny this tool, but there is no rule that proves this invocation is authorized"
@@ -608,4 +616,18 @@ func (c *dependencyCollector) editRun() bool {
 		return c.taskModeKnown && (c.taskMode == "edit" || c.taskMode == "")
 	}
 	return false
+}
+
+// readOnlyTask: the target is a prompt task at 只读, whose runs and dry runs
+// add readOnlyDeny (--disallowedTools, which wins over any allow). The profile
+// keeps mode "task"; a task form draft carries the form's choice, a saved task
+// (or a button that runs one) its saved run_mode.
+func (c *dependencyCollector) readOnlyTask() bool {
+	if c.snapshot.RuntimeProfile.Mode != "task" {
+		return false
+	}
+	if c.req.Kind == "draft" && c.req.Execution == "task" {
+		return c.req.Mode == "read"
+	}
+	return c.taskModeKnown && c.taskMode == "read"
 }
