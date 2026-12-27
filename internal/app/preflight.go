@@ -394,6 +394,9 @@ func (c *dependencyCollector) checkTool(name string) (string, string) {
 			}
 		}
 	}
+	if c.editRun() && strings.EqualFold(base, "Edit") {
+		return "present", webui.DepEvidenceToolEditMode
+	}
 	for _, allowed := range p.AllowedTools {
 		if allowed == base || allowed == name {
 			return "present", "The task policy pre-authorizes this tool rule; it is still constrained by the workspace, protection rules, and the actual invocation arguments"
@@ -583,4 +586,26 @@ func inspectPythonDistribution(venv, name, want string) (string, string) {
 		return "unchecked", "Virtual environment package metadata could not be fully read; this is not treated as proof that the dependency is not installed"
 	}
 	return "missing", "The distribution was not found in the selected virtual environment's dist-info metadata; Python was not executed and the package was not imported"
+}
+
+// editRun: the target runs at 可修改, where allowEditTools pre-authorizes Edit
+// (a workflow or run at edit, a prompt task whose level is edit, or a task saved
+// before the three levels, whose "" runs as edit). A task with its own
+// allowed-tools list keeps exactly that list, so it is not counted here.
+func (c *dependencyCollector) editRun() bool {
+	p := c.snapshot.RuntimeProfile
+	if !p.Restricted || len(p.AllowedTools) > 0 {
+		return false
+	}
+	switch p.Mode {
+	case "edit":
+		return true
+	case "task":
+		if c.req.Kind == "draft" && c.req.Execution == "task" {
+			// the form's choice; with nothing checked the form saves "edit"
+			return c.req.Mode == "edit" || c.req.Mode == ""
+		}
+		return c.taskModeKnown && (c.taskMode == "edit" || c.taskMode == "")
+	}
+	return false
 }

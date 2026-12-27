@@ -55,6 +55,11 @@ type dependencyCollector struct {
 	seen           map[string]bool
 	contextMembers map[string]webui.DependencyContextMember
 	req            webui.DependencyCheckRequest
+	// taskMode is the saved run_mode of the prompt task this check describes
+	// (a saved task, or a button that runs one); taskModeKnown is false when no
+	// such task was loaded or it has no spec.
+	taskMode      string
+	taskModeKnown bool
 }
 
 func (c *dependencyCollector) finding(dep, kind, level, reason, evidence, suggestion string) {
@@ -228,6 +233,9 @@ func (c *dependencyCollector) task(id string) {
 	}
 	p := &c.snapshot.RuntimeProfile
 	p.Mode, p.WorkspaceKind, p.DeniedTools = "task", "task_scratch", nil
+	if t.Spec != nil && t.Spec.WorkflowID == "" {
+		c.taskMode, c.taskModeKnown = t.Spec.RunMode, true
+	}
 	p.Provider = t.Spec.Provider
 	if p.Provider == "" && t.Task.ProviderID.Valid {
 		if row, err := c.a.Store.GetProviderByID(c.ctx, t.Task.ProviderID.String); err == nil {

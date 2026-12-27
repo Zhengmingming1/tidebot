@@ -12359,3 +12359,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（例如保留 `--restricted` 或用 deny 规则限定路径），否则会绕过沙箱写范围（待评估）。
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下现在也追加了 Edit；这个列表是否还符合「先不设限」，待评估，不在本轮改。
 - 依赖检查对「可修改」下的 Edit 仍显示「尚未核实」，可以像可执行命令的 Bash 一样报告为可用（待做）。
+
+## 2026-12-27 06:09 Pacific/Honolulu (HST)：依赖检查把「可修改」下的 Edit 报告为可用（改进，业务逻辑与实际行为对齐 / 依赖检查）
+
+接上一轮的后续想法「依赖检查对『可修改』下的 Edit 仍显示『尚未核实』，可以像可执行命令的 Bash 一样报告为可用」。
+
+- **问题**：上一轮让「可修改」运行（以及没有 `run_mode` 的老任务）由 `allowEditTools` 预授权 Edit。但依赖检查的 `checkTool` 只把可执行命令下 `execRunTools` 里的工具判为可用，Edit 在可修改下仍显示「尚未核实 / Unchecked」，声明需要 Edit 的技能在可修改下拿不到「已发现」，与运行实际行为不一致。
+- **改法**（只改依赖检查的判定，不改运行参数或任何限制）：
+  - `internal/app/preflight.go` 新增 `editRun()`：目标是可修改——运行对话框 / 工作流（草稿或已保存）的画像为 `edit`；任务表单草稿（`execution=task`）所选级别为 `edit`（没选时表单按 `edit` 保存）；已保存的提示词任务（含运行该任务的按钮）保存的 `run_mode` 为 `edit` 或 `""`（三档之前保存的老任务，按可修改运行）。画像须带 `--restricted`，且目标没有自己的允许工具列表（与 `allowEditTools` 一致：有自己列表的任务保持原列表，不预授权 Edit）。
+  - `checkTool` 在 deny 规则之后、任务策略预授权之前：`editRun()` 且工具为 Edit 时返回 `present`，依据为新词条 `dep.txt.dep_ev_tool_edit_mode`（zh-CN「可修改模式已预授权 Edit：--restricted 把它限制在工作目录内，仍受保护规则约束」/ en `A "Can edit" run pre-authorizes Edit; …`）。
+  - `internal/app/dependency_check.go`：收集器记下已保存提示词任务的 `run_mode`（工作流任务按工作流级别，不记），供按钮 / 任务页的检查使用。
+  - Write、Read 等其它工具照旧；只读的 deny 规则仍优先；可执行命令不变。
+- **改前 / 改后**（探针，声明 Edit / Write / Bash 的技能）：运行对话框可修改、任务表单可修改、任务表单未选级别、已保存的可修改任务、已保存的老任务：Edit 由 `unchecked` 变为 `present`；可修改且自带允许工具 `[Read]` 的任务仍 `unchecked`，自带 `[Edit]` 的仍按策略 `present`；只读运行仍 `blocked`，可执行命令仍 `unchecked`。
+- **测试**：新增 `internal/app/dependency_edit_tools_test.go` `TestDependencyEditModeEditAvailable`（上述目标 Edit 为 present 且依据为新词条、Write 仍 unchecked；只读、可执行命令、自带允许工具、工作流草稿只读 / 可执行命令不变），关掉新判定时 6 处失败。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...` 全部通过，`go test -race -count=1 ./internal/webui` 通过，`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动（仅依赖检查结果文字，无布局变更）。路由：任务编辑表单的「检查依赖」抽屉等依赖检查入口。截图：`/workspace/tidebot-shots/2026-12-27-0600-dep-edit-mode-zh-CN-graphite.png`、`-en-graphite.png`（1024×655，无横向滚动，无页面错误）。
+- **灵感**：沿用 2026-11-24 那轮的思路（kubernetes/kubectl `pkg/cmd/auth/cani.go`：以真正授权的规则回答能不能用），检查端读运行端实际加工具的规则。
+
+**心得**：运行端放开一个工具后，依赖检查这类「预判」要同步跟上；判断条件（`--restricted`、任务自带允许工具、老任务的空 `run_mode`）要逐条对照运行端的函数，否则会出现检查说可用而运行被拒，或反过来。
+
+**后续想法**：
+- 任务表单和任务页检查只读任务时，画像为 `task` 且没有 deny 列表，Edit / Write / Bash 显示「尚未核实」而不是「被阻止」（运行对话框的只读运行会显示被阻止）；可以按任务的只读级别补上 `readOnlyDeny`（待做）。
+- 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（待评估）。
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下也追加了 Edit；这个列表是否还符合「先不设限」，待评估。
