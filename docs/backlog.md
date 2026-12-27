@@ -12336,3 +12336,26 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
 - 1024 宽时状态卡一行放不下「触发方式 · 目录名 · 权限级别」，权限级别常被截断；若要一眼看到权限级别，可考虑让状态卡的这一行允许两行显示（待评估，涉及统计卡高度）。
+
+## 2026-12-27 02:36 Pacific/Honolulu (HST)：「可修改」运行现在真的能改文件：dontAsk 下预授权 Edit（BUG，权限 / 任务 / 运行对话框 / 会话 / 工作流）
+
+接上一轮留下的探针 `internal/app/zz_probe_test.go`（比较 manual / cron / webhook / rss / web_monitor / poll / plugin 触发时 `runTaskTrigger` 传给 CLI 的参数与模式）。探针结果：默认「可执行命令」的任务在各触发方式下 `run_mode` 都是 exec，都带沙箱设置、都不带 `--restricted`；webhook / plugin 只是在 `--allowedTools` 前面多了外部触发的收紧列表（`guard.ExternalTools`），后面仍追加 `Bash,WebFetch,WebSearch`。用本机 Claude Code 2.1.301 + 本地假 Messages API 实测，手动与 Webhook 的可执行命令运行都能执行 `echo`，所以这不是 bug。但顺着探针实测发现另一个真 bug：
+
+- **问题**：tidebot 的运行都是 `--permission-mode dontAsk --permission-prompts none`。Claude Code 2.1.301 在 dontAsk 下会拒绝没有预授权的 `Edit`（「Permission to use Edit has been denied because Claude Code is running in don't ask mode」，`permission_denials` 里 `reason_type: mode`）。「可执行命令」由 `applyExecSandbox` 预授权 Bash，可以经 shell 改文件；「只读」本来就禁止 Edit；而「可修改」（`--restricted`、没有 Bash、也没有 `--allowedTools Edit`）以及没有 `run_mode` 的老任务（按可修改跑）只能读文件，模型每次 Edit 都被拒，文件一个字也改不了。运行对话框的可修改运行、可修改会话（包括会话里改技能草稿）、可修改工作流节点、任务的可修改运行和试运行都受影响。2026-11-03 的记录写过 dontAsk 下「普通文件照常写」，现在的行为已经不是这样。
+- **改法**（只放开「可修改」应有的 Edit，不加限制）：
+  - 新增 `internal/app/editmode.go` `allowEditTools`，在 `RunPromptEx` 里非 exec 的分支、`applyExecSandbox` 之后调用：运行带 `--restricted`、没有整体禁止 Edit、任务没有自己的 allowed-tools（策略或规格）时，用 `addAllowed` 给 `--allowedTools` 加上 `Edit`（已有列表就追加，例如会话的 `mcp__tidebot`、外部触发的收紧列表）。
+  - 不给「可执行命令」加 Edit：实测不带 `--restricted` 时 Edit 能写工作目录之外的文件，会绕过命令沙箱的写范围；命令运行仍经沙箱里的 shell 改文件。
+  - `run_mode` 为空只在任务运行（有 TaskID，且不是 `amend_structure` 辅助分析）时视为老任务的「可修改」；普通提示词的 QuickRun（在 tidebot 数据目录里跑）和辅助分析保持原样。
+  - `--restricted` 保留：实测 Edit 写工作目录之外被拒（「--restricted confines the file tools to the working directory」），`--add-dir` 的草稿目录可以写；`CLAUDE.md`、`.claude/settings.json` 仍写不进去。
+- **改前 / 改后**（真 Claude Code 2.1.301 + 假 Messages API，用 tidebot 实际传给 CLI 的参数）：可修改任务手动运行，改前 Edit 新建 `probe.txt` 被拒、目录为空；改后 `probe.txt` 写入成功。Webhook 触发的可修改任务同样由被拒变为写入成功。只读、可执行命令的参数不变。
+- **测试**：新增 `internal/app/editmode_test.go`：`TestEditRunsMayEditFiles`（edit 的 manual / cron / webhook / plugin、老任务的 manual / webhook 都预授权 Edit 且保留 `--restricted`；read 不预授权且仍禁止 Edit；exec 不预授权）、`TestEditRunKeepsTaskAllowedTools`（规格或策略里声明了 allowed-tools 的任务列表不变）、`TestEditModeRunDialogAndSession`（运行对话框可修改运行、可修改会话轮次预授权 Edit 且保留 `mcp__tidebot`；会话切到只读后不再预授权；无模式的临时运行不变）。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...` 全部通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：无 UI 改动。
+- **灵感**：无。探针的思路是把各触发方式实际传给 CLI 的参数逐一打出来对比。
+- **探针文件**：`internal/app/zz_probe_test.go` 已删除，未提交。
+
+**心得**：参数里「没有禁止」不等于「允许」。dontAsk 这类默认拒绝的模式要看有没有显式预授权；mock CLI 不执行权限判断，只比对参数的测试发现不了这类问题，权限相关的改动要用真 Claude Code 加假 Messages API 实测一次。
+
+**后续想法**：
+- 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（例如保留 `--restricted` 或用 deny 规则限定路径），否则会绕过沙箱写范围（待评估）。
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下现在也追加了 Edit；这个列表是否还符合「先不设限」，待评估，不在本轮改。
+- 依赖检查对「可修改」下的 Edit 仍显示「尚未核实」，可以像可执行命令的 Bash 一样报告为可用（待做）。

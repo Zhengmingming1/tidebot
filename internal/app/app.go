@@ -363,6 +363,8 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 			return runner.Result{}, err
 		}
 		defer sbCleanup()
+	} else {
+		a.allowEditTools(ctx, &opts)
 	}
 	// Keep Claude Code from self-updating mid-run; version is recorded per run.
 	opts.EnvBase = append(opts.EnvBase, "DISABLE_AUTOUPDATER=1")
