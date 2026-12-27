@@ -175,7 +175,7 @@ func TestRunDialogUI(t *testing.T) {
 		`modeSegHtml("mode", "exec", st.sandbox)`,
 		`T("rn.hint_dirty", { n: g.dirty })`,
 		`r.task_name || r.skill_name || T(r.trigger === "session" ? "trig.session" : "trig.quick")`,
-		`function runCtxText(r, short)`,
+		`function runCtxText(r)`,
 		`setWs(l.workspace || ""); setMode(l.mode); drawDirs();`,
 		// edit & rerun keeps the source run's --effort (the picker starts there)
 		`effortOptions(pre.effort)`,

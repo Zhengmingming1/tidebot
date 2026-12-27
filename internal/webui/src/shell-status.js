@@ -152,13 +152,14 @@
   }
   // a run of a skill (no task) is titled by the skill, so the list and the breadcrumb say what ran
   function runTitle(r) { return (r.task_name || r.skill_name || T(r.trigger === "session" ? "trig.session" : "trig.quick")) + " #" + shortId(r.id); }
-  // runCtxText: "Quick run · tidebot · Read-only" for runs started in a folder from the Run dialog
-  // (short: just "tidebot · Read-only", for the narrow status card)
-  function runCtxText(r, short) {
+  // runCtxText: "Quick run · tidebot · Read-only" for runs started in a folder from the Run dialog.
+  // The narrow status card shows the same text (it used to drop the trigger, so a run
+  // with a folder and a permission level did not say what started it).
+  function runCtxText(r) {
     var t = triggerText(r.trigger);
     if (!r.workspace || !r.run_mode) return t;
     var nm = r.workspace.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || r.workspace;
-    return (short ? "" : t + " · ") + nm + " · " + T(r.run_mode === "edit" || r.run_mode === "exec" ? "rn." + r.run_mode : "rn.read");
+    return t + " · " + nm + " · " + T(r.run_mode === "edit" || r.run_mode === "exec" ? "rn." + r.run_mode : "rn.read");
   }
   function cronHuman(c) {
     if (!c) return T("cron.manual");

@@ -12317,3 +12317,22 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
 - 运行页状态卡在有目录和权限级别时（`runCtxText` 的 short 模式）不显示触发方式，只在检查器里能看到；若要一眼看出「这次为什么跑了」，可考虑在状态卡补上。
+
+## 2026-12-26 18:02 Pacific/Honolulu (HST)：运行页状态卡在有目录和权限级别时也显示触发方式（改进，可见性 / 运行页）
+
+接上一轮的后续想法。运行页顶部「状态」卡下方的一行用 `runCtxText(r, true)` 的 short 模式：运行没有目录或权限级别时显示触发方式，但只要运行带目录和权限级别（运行对话框发起的运行，以及记录了工作目录与权限级别的任务运行），就只显示「目录名 · 权限级别」，把触发方式丢掉。于是这类运行的状态卡看不出这次是定时、手动、自动重试还是 Webhook 触发的，只能回到运行列表的副标题去看；上一轮补齐的触发方式中英文词条在这里也用不上。
+
+- **改法**（只改显示，不改记录、调度或任何限制）：
+  - `internal/webui/src/shell-status.js`：`runCtxText` 去掉 short 参数，有目录和权限级别时一律返回「触发方式 · 目录名 · 权限级别」，与运行列表副标题一致；没有目录或权限级别时仍只返回触发方式。
+  - `internal/webui/src/log-view.js`：状态卡改用 `runCtxText(r)`；这一行原来只在有目录时把完整目录路径放进提示，现在提示始终给出这一行的完整文字，有目录时再换行附上完整路径（提示样式支持 `pre-line` 换行）。状态卡较窄，加上触发方式后目录名或权限级别可能被省略号截断，悬停或聚焦即可看到全文。输出仍经 `esc()`。重新生成 `static/app.js`。
+- **改前 / 改后**：改前带目录的手动运行状态卡显示「clean-logs · 可修改」，提示为目录路径；改后显示「手动触发 · clean-logs · …」（1024×655 下省略号截断），提示为「手动触发 · clean-logs · 可修改」加一行完整路径。英文由「clean-logs · Can edit」变为「Triggered manually · clean-l…」。
+- **测试**：新增 `internal/webui/run_ctx_trigger_test.go` `TestRunStatusCardShowsTrigger`（源码与 `static/app.js` 不再调用 short 模式，状态卡与提示接线正确；node 执行 `runCtxText`：zh-CN / en 下定时、手动、自动重试且带目录和权限级别的运行都带触发方式，Windows 反斜杠路径取目录名正确，无目录或无权限级别时仍只显示触发方式）。`internal/webui/run_dialog_test.go` 的源码断言改为新的函数签名。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/webui` 通过，`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动（状态卡一行文字与提示，无布局变更）。路由：`#/runs/<id>`（状态卡）。截图：`/workspace/tidebot-shots/2026-12-26-1754-run-status-trigger-zh-CN-graphite.png`、`-en-graphite.png`（1024×655）。
+- **灵感**：无。
+
+**心得**：同一个格式化函数为窄位置提供「精简版」时，精简掉的往往是调用方没想到会丢的信息；窄位置更适合显示完整文字再靠省略号和提示兜底，而不是预先删掉其中一段。
+
+**后续想法**：
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
+- 1024 宽时状态卡一行放不下「触发方式 · 目录名 · 权限级别」，权限级别常被截断；若要一眼看到权限级别，可考虑让状态卡的这一行允许两行显示（待评估，涉及统计卡高度）。
