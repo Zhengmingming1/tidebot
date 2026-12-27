@@ -26,8 +26,12 @@ var runsExportHead = map[string][]string{
 }
 
 var runsExportTrigger = map[string]map[string]string{
-	"zh": {"cron": "定时", "manual": "手动", "quick": "快速运行", "button": "按钮", "webhook": "Webhook", "file_change": "文件变化", "optimization": "技能优化", "plugin": "插件"},
-	"en": {"cron": "Schedule", "manual": "Manual", "quick": "Quick run", "button": "Button", "webhook": "Webhook", "file_change": "File change", "optimization": "Skill optimization", "plugin": "Plugin"},
+	"zh": {"cron": "定时", "manual": "手动", "quick": "快速运行", "button": "按钮", "webhook": "Webhook", "file_change": "文件变化", "optimization": "技能优化", "plugin": "插件",
+		"retry": "自动重试", "session": "会话续聊", "email": "邮件", "im": "IM", "rss": "RSS", "web_monitor": "网页监控", "poll": "轮询",
+		"dry_run": "试运行", "workflow": "工作流步骤", "dependency_check": "依赖检查", "plugin_ai": "AI 生成插件", "skill_set_eval": "对照评测", "amend_structure": "需求整理"},
+	"en": {"cron": "Schedule", "manual": "Manual", "quick": "Quick run", "button": "Button", "webhook": "Webhook", "file_change": "File change", "optimization": "Skill optimization", "plugin": "Plugin",
+		"retry": "Automatic retry", "session": "Session turn", "email": "Email", "im": "IM", "rss": "RSS", "web_monitor": "Web monitor", "poll": "Poll",
+		"dry_run": "Dry run", "workflow": "Workflow step", "dependency_check": "Dependency check", "plugin_ai": "AI plugin generation", "skill_set_eval": "Comparison evaluation", "amend_structure": "Requirement structuring"},
 }
 
 // runsExportAnswer labels the "Answer" column: a task run's answer compared with the task's

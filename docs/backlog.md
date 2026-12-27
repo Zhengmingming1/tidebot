@@ -12297,3 +12297,23 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
 - 触发方式文案 `triggerText` 只翻译了定时、手动、快速、按钮、会话；自动重试、Webhook、文件变化、插件等触发在运行页与工作流运行上显示为「触发方式：retry / webhook …」，可补齐中英文词条。
+
+## 2026-12-26 14:06 Pacific/Honolulu (HST)：运行页、运行列表与工作流运行上的触发方式补齐中英文（改进，i18n / 可见性）
+
+接上一轮的后续想法。`triggerText` 只翻译了定时、手动、快速、按钮、会话五种触发；自动重试、Webhook、文件变化、插件触发，以及邮件、IM、RSS、网页监控、轮询等插件触发器，还有试运行、技能优化、工作流步骤、依赖检查、AI 生成插件、对照评测、需求整理这些运行，在运行列表副标题、运行页状态卡和 12-26 新增的工作流运行触发标签上都显示成「触发方式：retry」「Trigger: webhook」这样的原始英文代码。运行导出（CSV / JSONL）的「触发方式」列同样只认 8 种，其余原样写出代码。
+
+- **改法**（只改显示文案，不改记录、调度或任何限制）：
+  - `internal/webui/src/shell-status.js`：`triggerText` 改为查 `TRIGGER_KEYS` 表，覆盖 tidebot 会写入的 21 种触发；用 `hasOwnProperty` 查表，`constructor`、`__proto__` 这类名字不会被当成已知触发；未知触发仍显示「触发方式：<代码>」。
+  - `static/i18n/zh-CN.json`、`en.json`：新增 16 个 `trig.*` 词条（如 `trig.retry`「自动重试」/「Automatic retry」，`trig.webhook`「Webhook 触发」/「Triggered by webhook」），重新生成 `static/app.js`。
+  - `internal/webui/runs_export.go`：导出的触发方式标签补上 retry、session、email、im、rss、web_monitor、poll、dry_run、workflow、dependency_check、plugin_ai、skill_set_eval、amend_structure。
+- **改前 / 改后**：改前自动重试的运行显示「触发方式：retry」/「Trigger: retry」，Webhook 显示「触发方式：webhook」；改后显示「自动重试」/「Automatic retry」、「Webhook 触发」/「Triggered by webhook」。导出 CSV 中 retry 由 `retry` 变为「自动重试」/「Automatic retry」。
+- **测试**：新增 `internal/webui/trigger_text_test.go` `TestTriggerTextNamesEveryTrigger`（21 种触发在 zh-CN / en 都有词条且中文不是原始代码；导出两种语言都有标签；node 执行 `triggerText`：两种语言逐一返回对应词条、未知触发走原回退、原型链上的名字走回退）。改前该测试失败。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/webui` 通过，`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：有 UI 改动（仅文案，无布局变更）。路由：`#/runs`（运行列表副标题）、`#/runs/<id>`（状态卡）、`#/workflow-runs/<id>`、`#/workflows/<id>`、`#/tasks/<id>` 与 `#/tasks/<id>/runs`（工作流运行的触发标签）。截图：`/workspace/tidebot-shots/2026-12-26-1400-trigger-text-zh-CN-graphite.png`、`-en-graphite.png`（1024×655）。
+- **灵感**：无。
+
+**心得**：同一份枚举（触发方式）在界面和导出里各有一张翻译表，新增取值时容易只补一处；测试把两张表和词条一起对照同一份清单，能防止再次漏掉。
+
+**后续想法**：
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 暂停任务时，其排队中的定时运行会在轮到时跳过；若当场撤出需注意暂停后马上恢复时这次运行本应照跑，暂不改。
+- 运行页状态卡在有目录和权限级别时（`runCtxText` 的 short 模式）不显示触发方式，只在检查器里能看到；若要一眼看出「这次为什么跑了」，可考虑在状态卡补上。

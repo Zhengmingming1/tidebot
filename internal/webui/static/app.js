@@ -678,8 +678,17 @@ var link=k==="breaker"?'<a class="link" href="#/runs?task='+enc(t.id)+'&status=f
 var info=k==="pack"||k==="import"||k==="copy";
 return '<p class="notice '+(info?"":"warn ")+'pz-note" id="pz-note"'+(t.paused_at?' data-tip="'+esc(pauseWhy(t))+'"':"")+">"+ic(info?"info":"pause","sm")+"<span>"+esc(body)+"</span>"+link+"</p>";
 }
+var TRIGGER_KEYS={
+cron:"trig.cron",manual:"trig.manual",quick:"trig.quick",button:"trig.button",session:"trig.session",
+retry:"trig.retry",webhook:"trig.webhook",file_change:"trig.file_change",plugin:"trig.plugin",
+email:"trig.email",im:"trig.im",rss:"trig.rss",web_monitor:"trig.web_monitor",poll:"trig.poll",
+dry_run:"trig.dry_run",optimization:"trig.optimization",workflow:"trig.workflow",
+dependency_check:"trig.dependency_check",plugin_ai:"trig.plugin_ai",skill_set_eval:"trig.skill_set_eval",
+amend_structure:"trig.amend_structure"
+};
 function triggerText(tr){
-return{cron:T("trig.cron"),manual:T("trig.manual"),quick:T("trig.quick"),button:T("trig.button"),session:T("trig.session")}[tr]||T("trig.other",{t:tr});
+var k=typeof tr==="string"&&Object.prototype.hasOwnProperty.call(TRIGGER_KEYS,tr)?TRIGGER_KEYS[tr]:"";
+return k?T(k):T("trig.other",{t:tr});
 }
 function runIcon(r){
 var n=(r.task_name||r.prompt||"").toLowerCase();
