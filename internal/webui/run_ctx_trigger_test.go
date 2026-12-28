@@ -19,8 +19,13 @@ func TestRunStatusCardShowsTrigger(t *testing.T) {
 	if strings.Contains(src, "runCtxText(r, true)") || strings.Contains(src, "runCtxText(r,short)") {
 		t.Error("status card still asks runCtxText for the short text without the trigger")
 	}
-	if !strings.Contains(src, `data-tip=\"" + esc(r.workspace ? runCtxText(r) + "\n" + r.workspace : runCtxText(r)) + "\">" + esc(runCtxText(r))`) {
-		t.Error("status card does not show runCtxText(r) with the full text in its tooltip")
+	// The card lays the text out over two lines (runCtxCardHtml); its tooltip still
+	// carries the full runCtxText(r) plus the folder path.
+	if !strings.Contains(src, `"</strong>" + runCtxCardHtml(r) + "</div>"`) {
+		t.Error("status card does not render runCtxCardHtml(r)")
+	}
+	if !strings.Contains(src, `var tip = ' data-tip="' + esc(r.workspace ? runCtxText(r) + "\n" + r.workspace : runCtxText(r)) + '"';`) {
+		t.Error("status card tooltip does not carry the full runCtxText(r) and folder path")
 	}
 	bundle := func() string {
 		b, err := os.ReadFile("static/app.js")

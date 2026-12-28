@@ -707,6 +707,13 @@ if(!r.workspace||!r.run_mode)return t;
 var nm=r.workspace.replace(/[\\/]+$/,"").split(/[\\/]/).pop()||r.workspace;
 return t+" · "+nm+" · "+T(r.run_mode==="edit"||r.run_mode==="exec"?"rn."+r.run_mode:"rn.read");
 }
+function runCtxCardHtml(r){
+var tip=' data-tip="'+esc(r.workspace?runCtxText(r)+"\n"+r.workspace:runCtxText(r))+'"';
+if(!r.workspace||!r.run_mode)return '<span class="ell"'+tip+">"+esc(runCtxText(r))+"</span>";
+var nm=r.workspace.replace(/[\\/]+$/,"").split(/[\\/]/).pop()||r.workspace;
+var level=T(r.run_mode==="edit"||r.run_mode==="exec"?"rn."+r.run_mode:"rn.read");
+return '<span class="rw-ctx"'+tip+'><span class="ell">'+esc(triggerText(r.trigger))+'</span><span class="rw-ctx-sub"><span class="rw-ctx-level">'+esc(level)+'</span><span class="ell"> · '+esc(nm)+"</span></span></span>";
+}
 function cronHuman(c){
 if(!c)return T("cron.manual");
 var p=c.split(/\s+/);
@@ -7248,7 +7255,7 @@ mount('<div class="run-workspace" id="run-workspace"><header class="rw-head"><di
 (turn?"":'<button type="button" class="btn sm" id="rd-rerun"'+(live||r.task_deleted?" disabled":"")+' data-tip="'+esc(r.task_deleted?T("rd.rerun_deleted_tip"):T(r.task_id?"rd.rerun_tip":"rd.rerun_tip_q")+" · r")+'">'+ic("refresh","sm")+esc(T("runs.rerun"))+"</button>")+
 (r.task_id||turn?"":'<button type="button" class="icon-btn sm" id="rd-edit" aria-label="'+esc(T("qr.edit_title"))+'" data-tip="'+esc(T("rd.edit_tip"))+' · e">'+ic("edit","sm")+"</button>")+
 '<button type="button" class="btn sm" id="rd-inspect-toggle" aria-expanded="false" aria-controls="rd-inspector">'+ic("info","sm")+esc(T("rw.inspector"))+'</button></div></header><div class="grid g4 rw-stats">'+
-'<div class="card stat"><small>'+esc(T("col.status"))+"</small><strong>"+statusPill(r.status,r.queue_pos,r.error,r.queue_wait)+"</strong><span class=\"ell\" data-tip=\""+esc(r.workspace?runCtxText(r)+"\n"+r.workspace:runCtxText(r))+"\">"+esc(runCtxText(r))+"</span></div>"+
+'<div class="card stat"><small>'+esc(T("col.status"))+"</small><strong>"+statusPill(r.status,r.queue_pos,r.error,r.queue_wait)+"</strong>"+runCtxCardHtml(r)+"</div>"+
 '<div class="card stat"><small>'+esc(T("col.duration"))+"</small><strong>"+esc(queued?T("rd.waiting"):live?T("rd.running"):r.started_at?dur(r.duration_ms):"—")+"</strong><span>"+esc(r.started_at||!r.finished_at?T(queued?"rd.queued_at":"rd.started",{t:when(r.started_at||r.created_at)}):T("rd.never_started"))+"</span></div>"+
 '<div class="card stat" id="rd-cost">'+runCostStat(r,live)+"</div>"+
 '<div class="card stat" id="rd-tok">'+runTokStat(r,live)+"</div></div>"+

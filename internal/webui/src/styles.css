@@ -3357,6 +3357,11 @@ html[lang="en"] .rd-chg-list .diff-file .rd-chg-stale { min-width: 0; }
 .rw-stats > .stat + .stat { border-left: 1px solid var(--border); }
 .rw-stats .stat > strong { font-size: 18px; line-height: 24px; margin: 3px 0; }
 .rw-stats .stat > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rw-stats .stat > span.rw-ctx { display: flex; flex-direction: column; min-width: 0; overflow: visible; white-space: normal; }
+.rw-stats .rw-ctx > .ell { display: block; min-width: 0; }
+.rw-stats .rw-ctx-sub { display: flex; min-width: 0; }
+.rw-stats .rw-ctx-level { flex: none; white-space: nowrap; }
+.rw-stats .rw-ctx-sub > .ell { flex: 1 1 auto; min-width: 0; }
 .rw-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
 .rw-layout.inspector-open { grid-template-columns: minmax(0, 1fr) 264px; }
 .rw-main { min-width: 0; }

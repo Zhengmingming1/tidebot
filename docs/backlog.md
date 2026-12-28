@@ -12448,3 +12448,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；实测外部触发与手动触发提供给模型的工具相同，这个列表目前不起收紧作用，是否保留待评估。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 1024 宽时运行页状态卡一行放不下「触发方式 · 目录名 · 权限级别」，权限级别常被截断（tooltip 有完整文字）；可考虑允许两行显示（待评估）。
+
+## 2026-12-28 02:05 Pacific/Honolulu (HST)：运行页状态卡分两行显示触发方式、权限级别和目录，1024 宽时权限级别不再被截断（改进，可见性 / 运行页）
+
+接上一轮的后续想法「1024 宽时运行页状态卡一行放不下『触发方式 · 目录名 · 权限级别』，权限级别常被截断（tooltip 有完整文字）；可考虑允许两行显示」。
+
+- **问题**：12-26 让运行页状态卡在有目录和权限级别时也显示触发方式，文字为「触发方式 · 目录名 · 权限级别」一行，超出部分省略。1024×655 下状态卡是四列之一，文字可用宽度约 168px；演示数据里英文显示「Triggered manually · backu…」，中文显示「手动触发 · backup-sync-…」，权限级别完全看不到，目录名也只剩开头几个字母，要悬停看提示才知道。
+- **改法**（只改状态卡的排版，运行列表副标题和提示文字不变，不加任何限制）：
+  - `internal/webui/src/shell-status.js`：新增 `runCtxCardHtml(r)`。运行有目录和权限级别时输出两行：第一行触发方式，第二行「权限级别 · 目录名」，目录名单独放在可省略的 `span.ell` 里，权限级别 `flex: none` 不收缩；没有目录或级别的运行（如快速运行）仍是原来的一行。提示仍是完整的 `runCtxText(r)`，有目录时再加完整路径。目录名、触发方式和级别都经 `esc()`。
+  - `internal/webui/src/log-view.js`：状态卡改用 `runCtxCardHtml(r)`。
+  - `internal/webui/src/styles.css`：新增 `.rw-ctx` 相关规则，纵向排列两行，第二行用 flex，只有目录名省略。重新生成 `static/app.js`、`static/styles.css`。没有新增词条。
+- **改前 / 改后**（演示实例，1024×655）：「Backup & sync workspace」的手动运行，改前英文「Triggered manually · backu…」、中文「手动触发 · backup-sync-…」；改后英文两行「Triggered manually」/「Can edit · backup-sync-work…」，中文「手动触发」/「可修改 · backup-sync-wo…」，权限级别完整可见。状态卡高度由 105px 变为 126px（英文）、107px 变为 128px（中文），四张卡一起变高；没有目录的快速运行仍为 107px 一行。石墨、潮汐（打开检查器）、午夜三种主题均正常，无横向滚动，无页面错误。
+- **测试**：新增 `internal/webui/run_status_card_lines_test.go` `TestRunStatusCardTwoLines`（node 执行 `runCtxCardHtml`：中英文下手动 / 网页监控 / 定时运行输出两行且级别在目录前，Windows 路径取目录名，未知级别按只读；快速运行、无目录、无级别的运行保持一行；目录名中的 HTML 被转义；CSS 规则存在）。`run_ctx_trigger_test.go` 的状态卡断言改为检查 `runCtxCardHtml(r)` 和提示文字。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/webui`、`scripts/check-i18n.py`、`scripts/build-webui.py --check`、`node --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：运行页 `#/runs/<id>` 状态卡。截图：`/workspace/tidebot-shots/2026-12-28-run-status-card-lines-zh-CN-graphite.png`、`-en-graphite.png`、`-zh-CN-midnight.png`、`-en-tide-inspector.png`，改前 `-before-en-graphite.png`（1024×655）。
+- **借鉴**：无。
+
+**心得**：一行里几段信息按重要性排列时，省略号总是从最不重要的一端开始截，但排在最后的不一定最不重要；把必须看到的一段放在会被截断的一段前面，比单纯允许换行更可靠。
+
+**后续想法**：
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；本轮用本机 Claude Code 2.1.301 实测，可修改和只读下手动与 Webhook 提供给模型的工具也相同（可修改为 Edit / Read，只读为 Read），这个列表目前不起收紧作用，是否保留待评估。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 英文下较长的触发方式（如「Triggered by web monitor」，约 147px）在 168px 内能放下；若以后窗口更窄或字号更大，第一行也会省略，提示里仍有完整文字。

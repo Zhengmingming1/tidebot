@@ -161,6 +161,17 @@
     var nm = r.workspace.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || r.workspace;
     return t + " · " + nm + " · " + T(r.run_mode === "edit" || r.run_mode === "exec" ? "rn." + r.run_mode : "rn.read");
   }
+  // runCtxCardHtml: the run page's status card is one of four columns, so at 1024 px the
+  // single "trigger · folder · level" line was cut before the permission level. The card
+  // shows the trigger on the first line and "level · folder" on the second, where only the
+  // folder is cut; the tooltip keeps the full text. Runs without a folder or level keep one line.
+  function runCtxCardHtml(r) {
+    var tip = ' data-tip="' + esc(r.workspace ? runCtxText(r) + "\n" + r.workspace : runCtxText(r)) + '"';
+    if (!r.workspace || !r.run_mode) return '<span class="ell"' + tip + ">" + esc(runCtxText(r)) + "</span>";
+    var nm = r.workspace.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || r.workspace;
+    var level = T(r.run_mode === "edit" || r.run_mode === "exec" ? "rn." + r.run_mode : "rn.read");
+    return '<span class="rw-ctx"' + tip + '><span class="ell">' + esc(triggerText(r.trigger)) + '</span><span class="rw-ctx-sub"><span class="rw-ctx-level">' + esc(level) + '</span><span class="ell"> · ' + esc(nm) + "</span></span></span>";
+  }
   function cronHuman(c) {
     if (!c) return T("cron.manual");
     var p = c.split(/\s+/);
