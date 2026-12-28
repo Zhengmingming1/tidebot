@@ -100,7 +100,7 @@ The UI speaks English and Simplified Chinese. It follows your browser by default
 
 Scheduled tasks you can keep talking to. Tasks have a cron schedule or run on demand. You change requirements in plain language; tidebot splits them into add / modify / delete items and marks each as permanent or next-run-only. "Keep backups for 10 days this time" only affects the next run and leaves the task itself alone. If something conflicts with an existing requirement, it asks whether to replace or keep both.
 
-Skill sets and visual workflows. Combine one primary skill with supporting skills, drag them onto a canvas, connect conditional and parallel steps, and inspect each step's output and logs. The canvas fills the window, the workflow settings and the step settings pane both collapse, and "Fit" zooms to the visible area. If a step's skill has been deleted, the workflow card and the canvas say so right away instead of waiting for a run to fail. See the [design and usage guide](docs/skills-workflows.md).
+Skill sets and visual workflows. Combine one primary skill with supporting skills, drag them onto a canvas, connect conditional and parallel steps, and inspect each step's output and logs; a parallel step waiting for another step's budget says "Waiting for budget", and each run records whether it was scheduled, manual or a webhook. The canvas fills the window, the workflow settings and the step settings pane both collapse, and "Fit" zooms to the visible area. If a step's skill has been deleted, the workflow card and the canvas say so right away instead of waiting for a run to fail. See the [design and usage guide](docs/skills-workflows.md).
 
 Skill package maintenance (v0.2.1). Declare required or optional skill dependencies in `tidebot.json`, preview additions before adopting them, and run a local preflight without model calls. Optional AI analysis and primary-versus-composition text evaluations incur model usage. Package versions retain documentation and examples; explicit upgrade previews protect locally edited task and node bindings. Loaded skill material is not proof of model execution. See the [dependency, upgrade and evaluation guide (Chinese)](docs/skill-manifests.md).
 
@@ -206,7 +206,7 @@ Whichever you pick, you still need the `claude` CLI installed to actually run ta
 - **Desktop app**: `.dmg` on macOS (universal, Intel and Apple silicon), `-Windows-x64-Setup.exe` on Windows (per-user, no admin),
   `.deb` or `.AppImage` on Linux (the AppImage doesn't bundle WebKitGTK; you need `libwebkit2gtk-4.1` on the system).
   Unsigned builds: on macOS right-click → Open the first time; Windows shows a SmartScreen prompt.
-- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.13`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
+- **Docker**: `docker pull ghcr.io/zhengmingming1/tidebot:latest` (or a version such as `0.2.14`). The image doesn't include the `claude` CLI; see [docs/release.md](docs/release.md) for adding it.
 
 Auto-update: the desktop app and the server check for a new version once a day (you can turn that off in Settings → About → Updates). By hand it's `agentctl update check` / `agentctl update apply`: the update manifest's signature and the package's sha256 are verified, the binaries are swapped in place (the old ones stay as `.prev`), and if the new version doesn't come up within 90 seconds it rolls back. Installs owned by a package manager, like `.deb` or Docker, only get a notification. If GitHub is slow or blocked where you are, Settings → Network has proxy and download mirror options.
 
@@ -343,7 +343,7 @@ This is a personal project maintained by one person, and it's early.
 Works today:
 
 - Scheduling (configurable scheduling timezone, DST-safe), manual runs, quick runs, concurrency limit, timeouts; timed pause for everything or one task; runs deferred on battery or when the disk is nearly full; stop a running run or drop a queued one; retries with backoff, a breaker after 3 failures in a row, catch-up after downtime, overlap rules; quitting lets running runs finish
-- The run page and workflow run pages show the final answer and can diff it against the last one, with a ✓ in the lists when it's unchanged; rerun, edit-and-rerun and save-as-task; duplicate a task; prompt drafts are saved automatically
+- The run page and workflow run pages show the final answer and how the run was triggered, and can diff it against the last one, with a ✓ in the lists when it's unchanged; rerun, edit-and-rerun and save-as-task; duplicate a task; prompt drafts are saved automatically
 - Task tags, last-10-runs strips and a "Failing" filter; task export/import; runs filtered by date and "Changed", search snippets, CSV / JSONL export (with answer-change comparison)
 - Immutable task versions, rollback, version tree
 - Plain-language amendments: structured items, conflict detection, batch confirm; it offers to consolidate once items pile up
