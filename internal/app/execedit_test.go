@@ -18,8 +18,12 @@ func TestEditPathRule(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	got, ok := editPathRule(dir, "linux")
-	if !ok || got != "Edit(/"+filepath.ToSlash(dir)+"/**)" {
+	got, ok := editPathRule(dir, runtime.GOOS)
+	want := "Edit(/" + filepath.ToSlash(dir) + "/**)"
+	if runtime.GOOS == "windows" {
+		want, _ = editPathRule(dir, "windows")
+	}
+	if !ok || got != want {
 		t.Fatalf("linux rule %q %v for %s", got, ok, dir)
 	}
 	for _, c := range []struct {
