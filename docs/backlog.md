@@ -12403,3 +12403,27 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 「可执行命令」运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内（待评估）。
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖，在可修改下也追加了 Edit；这个列表是否还符合「先不设限」，待评估。
 - 依赖检查结果里「本次运行环境」的权限对任务一律显示「定时任务策略」，看不出该任务是只读、可修改还是可执行命令；可在旁边补上任务的级别（待评估，界面小改）。
+
+## 2026-12-27 14:20 Pacific/Honolulu (HST)：「可执行命令」运行可以用 Edit 改工作目录内的文件，且改不到目录外（BUG，权限 / 任务 / 运行对话框 / 会话 / 工作流）
+
+接前几轮的后续想法「『可执行命令』运行里 Edit 没有预授权，模型用 Edit 改文件会被拒，只能改用 shell；若要放开，需要先确认 Edit 的写范围能限制在工作目录内」。
+
+- **问题**：tidebot 的运行都是 `--permission-mode dontAsk --permission-prompts none`。默认的「可执行命令」运行由 `applyExecSandbox` 预授权 Bash、WebFetch、WebSearch，但没有 Edit。用本机 Claude Code 2.1.301 + 本地假 Messages API，按 tidebot 实际传给 CLI 的参数实测：模型调用 Edit 新建或修改工作目录里的文件，都被拒（「Permission to use Edit has been denied because Claude Code is running in don't ask mode」）。技能说明或模型习惯用 Edit 改文件时，这一步失败，只能绕去用 shell，白白多走几轮；「可修改」运行上一轮已经能用 Edit，默认的「可执行命令」反而不能，和「先不设限」不一致。
+- **为什么不能直接加裸的 `Edit`**：命令运行去掉了 `--restricted`。实测给 `--allowedTools` 加上裸 `Edit` 后，Edit 能写工作目录之外的文件（`/tmp/.../o.txt` 写入成功），会绕过命令沙箱的写范围（Edit 工具不经过 bwrap / Seatbelt）。
+- **改法**（只放开工作目录内的 Edit，不加限制）：
+  - 新增 `internal/app/execedit.go`：`applyExecSandbox` 之后调用 `allowExecEditTools`，对 `runWriteDirs`（工作目录和 `--add-dir` 目录，与沙箱可写范围一致，包括会话的技能草稿目录）各加一条路径规则 `Edit(//<目录>/**)`。目录先 `EvalSymlinks`。
+  - 实测路径规则按解析后的真实路径匹配：目录内、子目录、`sub/../x` 可以写；目录外、经目录内符号链接指到外面、`..` 跳出都被拒；`CLAUDE.md`、`.claude/settings.json` 仍被 agent 配置 deny 规则拦住。`--disallowedTools` 里整体禁止 Edit 时不加。
+  - 目录名含 `*`、`?`、`[` 时不能写成字面模式：实测 `*` 和 `?` 会当通配符，`/tmp/probe-star*` 的规则让 Edit 写进了 `/tmp/probe-starXY`；`[` 则匹配不上。这类目录（以及含反斜杠、逗号、`)`、换行的）不加规则，Edit 维持原来的拒绝，不放宽范围。
+  - Windows 路径按 Claude Code 文档转成 POSIX 形式（`C:\Users\me` → `//c/Users/me`）；UNC 路径不加规则。Windows 上未实测。
+  - 依赖检查：`checkTool` 对可执行命令目标的 Edit 报告「已发现」，依据为新词条 `dep.txt.dep_ev_tool_exec_edit`（zh-CN「可执行命令模式已预授权 Edit，仅限工作目录和附加目录内，仍受保护规则约束」/ en `A command run pre-authorizes Edit inside its working folder and added folders only; protection rules still apply`）；目标目录名含上述字符时仍为「尚未核实」。
+- **改前 / 改后**（真 Claude Code 2.1.301 + 假 Messages API，用 tidebot 实际传给 CLI 的参数）：可执行命令任务手动运行，Edit 在工作目录新建 `new.txt`：改前被拒、目录为空；改后写入成功。子目录写入成功。目录外、符号链接逃逸：改前改后都被拒。`CLAUDE.md` 与 `.claude/settings.json` 改后仍被拒。Bash `echo` 照常。
+- **测试**：新增 `internal/app/execedit_test.go`：`TestEditPathRule`（规则格式、glob 字符目录不加规则）、`TestExecRunsMayEditInWorkingFolder`（exec 的 manual / cron / webhook / plugin 都带工作目录的路径规则、没有裸 Edit、没有 `--restricted`、命令工具仍在；只读不加规则且仍禁止 Edit；glob 目录不加；`--add-dir` 目录另有一条规则）。`dependency_edit_tools_test.go`、`dependency_readonly_task_test.go` 中可执行命令目标的 Edit 期望由 unchecked 改为 present。`gofmt -l`、`go build ./...`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`（48 个包 ok）、`scripts/check-i18n.py`、`scripts/build-webui.py --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go vet ./...`、`GOOS=windows go test -c` 通过。
+- **界面**：依赖检查结果文字变化，无布局变更。路由：任务页 `#/tasks/<id>` 的「检查依赖」抽屉。截图：`/workspace/tidebot-shots/2026-12-27-exec-edit-dep-zh-CN-graphite.png`、`-zh-CN-tide.png`、`-zh-CN-midnight.png`、`-en-graphite.png`（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：Claude Code 权限文档「Configure permissions」的路径写法（`//path` 为文件系统根起的绝对路径，Windows 路径匹配前转成 POSIX 形式）；只借规则语义。
+
+**心得**：放开一个工具前要先看它的写范围由谁限制。「可修改」靠 `--restricted`，「可执行命令」没有它，所以要用路径规则代替；路径规则本身是 glob，目录名里的通配符会悄悄放宽范围，生成规则前要排除这些字符。
+
+**后续想法**：
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；实测外部触发与手动触发提供给模型的工具相同（Edit / Read / Bash），这个列表目前不起收紧作用，是否保留待评估。
+- 依赖检查结果里「本次运行环境」的权限对任务一律显示「定时任务策略」，看不出该任务是只读、可修改还是可执行命令；可在旁边补上任务的级别（待评估，界面小改）。
+- 目录名含 `*`、`?`、`[` 的工作目录里 Edit 仍被拒；若 Claude Code 以后支持转义，可再放开。

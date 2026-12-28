@@ -405,6 +405,15 @@ func (c *dependencyCollector) checkTool(name string) (string, string) {
 	if c.editRun() && strings.EqualFold(base, "Edit") {
 		return "present", webui.DepEvidenceToolEditMode
 	}
+	if c.commandRun() && strings.EqualFold(base, "Edit") {
+		// applyExecSandbox's run gets Edit(//<folder>/**) for its write folders
+		// (allowExecEditTools), unless a folder name can't be a literal pattern.
+		if ws := c.snapshot.RuntimeProfile.Workspace; ws == "" {
+			return "present", webui.DepEvidenceToolExecEdit
+		} else if _, ok := editPathRule(ws, runtime.GOOS); ok {
+			return "present", webui.DepEvidenceToolExecEdit
+		}
+	}
 	for _, allowed := range p.AllowedTools {
 		if allowed == base || allowed == name {
 			return "present", "The task policy pre-authorizes this tool rule; it is still constrained by the workspace, protection rules, and the actual invocation arguments"

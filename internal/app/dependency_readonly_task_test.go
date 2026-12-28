@@ -70,10 +70,10 @@ func TestDependencyReadOnlyTaskToolsBlocked(t *testing.T) {
 		"task form edit":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "edit", SkillBindings: bind}, "present"},
 		"task form empty": {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", SkillBindings: bind}, "present"},
 		"form edit saved": {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "edit", ID: ro, SkillBindings: bind}, "present"},
-		"task form exec":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "exec", SkillBindings: bind}, "unchecked"},
+		"task form exec":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "exec", SkillBindings: bind}, "present"},
 		"saved edit":      {webui.DependencyCheckRequest{Kind: "task", ID: mk("e", "edit", nil)}, "present"},
 		"saved legacy":    {webui.DependencyCheckRequest{Kind: "task", ID: mk("l", "", nil)}, "present"},
-		"saved exec":      {webui.DependencyCheckRequest{Kind: "task", ID: mk("x", "exec", nil)}, "unchecked"},
+		"saved exec":      {webui.DependencyCheckRequest{Kind: "task", ID: mk("x", "exec", nil)}, "present"},
 	}
 	for name, tc := range unchanged {
 		snap, err := a.collectDependencySnapshot(ctx, tc.req)

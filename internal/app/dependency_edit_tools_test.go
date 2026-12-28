@@ -63,13 +63,13 @@ func TestDependencyEditModeEditAvailable(t *testing.T) {
 		want string
 	}{
 		"run read":        {webui.DependencyCheckRequest{Kind: "draft", Mode: "read", Workspace: ws, SkillBindings: bind}, "blocked"},
-		"run exec":        {webui.DependencyCheckRequest{Kind: "draft", Mode: "exec", SkillBindings: bind}, "unchecked"},
-		"task form exec":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "exec", SkillBindings: bind}, "unchecked"},
-		"saved exec":      {webui.DependencyCheckRequest{Kind: "task", ID: mk("x", "exec", nil)}, "unchecked"},
+		"run exec":        {webui.DependencyCheckRequest{Kind: "draft", Mode: "exec", SkillBindings: bind}, "present"},
+		"task form exec":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "exec", SkillBindings: bind}, "present"},
+		"saved exec":      {webui.DependencyCheckRequest{Kind: "task", ID: mk("x", "exec", nil)}, "present"},
 		"saved own tools": {webui.DependencyCheckRequest{Kind: "task", ID: mk("o", "edit", []string{"Read"})}, "unchecked"},
 		"saved own Edit":  {webui.DependencyCheckRequest{Kind: "task", ID: mk("oe", "edit", []string{"Edit"})}, "present"},
 		"wf draft read":   {webui.DependencyCheckRequest{Kind: "workflow_draft", Definition: &readWF}, "blocked"},
-		"wf draft exec":   {webui.DependencyCheckRequest{Kind: "workflow_draft", Definition: &execWF}, "unchecked"},
+		"wf draft exec":   {webui.DependencyCheckRequest{Kind: "workflow_draft", Definition: &execWF}, "present"},
 		"form own tools":  {webui.DependencyCheckRequest{Kind: "draft", Execution: "task", Mode: "edit", AllowedTools: []string{"Read"}, SkillBindings: bind}, "unchecked"},
 	}
 	for name, tc := range unchanged {

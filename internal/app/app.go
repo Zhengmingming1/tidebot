@@ -363,6 +363,7 @@ func (a *App) RunPromptEx(ctx context.Context, opts runner.Options, providerName
 			return runner.Result{}, err
 		}
 		defer sbCleanup()
+		allowExecEditTools(&opts)
 	} else {
 		a.allowEditTools(ctx, &opts)
 	}
