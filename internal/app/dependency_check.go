@@ -418,7 +418,33 @@ func (a *App) collectDependencySnapshot(ctx context.Context, req webui.Dependenc
 		}
 		c.finding("snapshot coverage", "analysis", "uncertain", webui.DepReasonTruncated, webui.DepEvidenceLimits, webui.DepSuggestNarrow)
 	}
+	c.markTaskLevel()
 	return c.snapshot, nil
+}
+
+// markTaskLevel records which permission level a prompt task runs at, so the
+// check's "runtime" block can say 只读 / 可修改 / 可执行命令 next to
+// "task policy" instead of leaving the level invisible.
+func (c *dependencyCollector) markTaskLevel() {
+	p := &c.snapshot.RuntimeProfile
+	if p.Mode != "task" {
+		return
+	}
+	level, known := "", false
+	if c.req.Kind == "draft" && c.req.Execution == "task" {
+		level, known = c.req.Mode, true
+	} else if c.taskModeKnown {
+		level, known = c.taskMode, true
+	}
+	if !known {
+		return
+	}
+	switch level {
+	case "":
+		p.TaskLevel = "edit" // saved before the three levels: runs as 可修改
+	case "read", "edit", "exec":
+		p.TaskLevel = level
+	}
 }
 
 func dependencyPrompt(snapshot dependencySnapshot) string {

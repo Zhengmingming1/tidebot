@@ -523,9 +523,15 @@
       return '<article class="dep-finding"><div class="row-actions"><strong>'+esc(depText(f.dependency_info,f.dependency))+'</strong><span class="grow"></span><span class="pill '+(level==='missing'||level==='blocked'?'bad':level==='available'?'ok':'warn')+'">'+esc(T('dep.'+level))+'</span></div><p>'+esc(depText(f.reason_info,f.reason))+'</p>'+(f.evidence?'<details><summary>'+esc(T('dep.evidence'))+'</summary><pre class="wf-output">'+esc(depText(f.evidence_info,f.evidence))+'</pre></details>':'')+(f.suggestion?'<p class="notice">'+esc(depText(f.suggestion_info,f.suggestion))+'</p>':'')+'</article>';
     }).join('');
   }
+  // A prompt task's profile says "task policy"; add the level it runs at.
+  function depModeText(p) {
+    var s=T('dep.mode_'+p.mode);
+    if(p.mode==='task'&&['read','edit','exec'].indexOf(p.task_level)>=0)s+=' · '+T('rn.'+p.task_level);
+    return s;
+  }
   function preflightHTML(r) {
     var p=r.runtime_profile||{};
-    return '<h3>'+esc(T('dep.runtime'))+'</h3><dl class="kv"><dt>'+esc(T('rn.mode'))+'</dt><dd>'+esc(T('dep.mode_'+p.mode))+'</dd><dt>'+esc(T('rn.folder'))+'</dt><dd>'+esc(p.workspace||T('dep.workspace_'+p.workspace_kind))+'</dd></dl>'+
+    return '<h3>'+esc(T('dep.runtime'))+'</h3><dl class="kv"><dt>'+esc(T('rn.mode'))+'</dt><dd>'+esc(depModeText(p))+'</dd><dt>'+esc(T('rn.folder'))+'</dt><dd>'+esc(p.workspace||T('dep.workspace_'+p.workspace_kind))+'</dd></dl>'+
       (p.denied_tools&&p.denied_tools.length?'<p>'+esc(T('dep.denied'))+' <code>'+esc(p.denied_tools.join(', '))+'</code></p>':'')+
       '<p class="hint">'+esc(depNotesText(p.notes_info,p.notes||''))+'</p>'+
       (r.context_usage||[]).map(function(u){return '<details class="ss-details" open><summary>'+esc(T('dep.context'))+' · '+esc(u.origin)+'</summary><p class="notice '+(u.exceeded?'bad':'')+'">'+esc(T('dep.context_size',{kb:(u.total_bytes/1024).toFixed(1),limit:Math.round(u.limit_bytes/1024),tokens:u.estimated_tokens}))+'</p><ul class="list-plain">'+(u.members||[]).map(function(m){return '<li>'+esc(m.name)+' · '+esc(T(m.role==='primary'?'ss.primary':'ss.auxiliary'))+' · '+esc((m.bytes/1024).toFixed(1))+' KiB · ≈ '+esc(m.estimated_tokens)+' tokens</li>';}).join('')+'</ul><p class="hint">'+esc(depText(u.estimate_method_info,u.estimate_method))+'</p></details>';}).join('')+

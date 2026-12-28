@@ -12427,3 +12427,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；实测外部触发与手动触发提供给模型的工具相同（Edit / Read / Bash），这个列表目前不起收紧作用，是否保留待评估。
 - 依赖检查结果里「本次运行环境」的权限对任务一律显示「定时任务策略」，看不出该任务是只读、可修改还是可执行命令；可在旁边补上任务的级别（待评估，界面小改）。
 - 目录名含 `*`、`?`、`[` 的工作目录里 Edit 仍被拒；若 Claude Code 以后支持转义，可再放开。
+
+## 2026-12-27 22:08 Pacific/Honolulu (HST)：依赖检查「本次运行环境」在「定时任务策略」旁显示任务的权限级别（改进，可见性 / 依赖检查）
+
+接上一轮的后续想法「依赖检查结果里『本次运行环境』的权限对任务一律显示『定时任务策略』，看不出该任务是只读、可修改还是可执行命令；可在旁边补上任务的级别」。上一轮定时优化被中断：开始时 `git status` 只有未跟踪的构建产物 `cmd/tidebot-desktop/tidebot-desktop`，没有本地未推送提交，也没有 rebase 残留，无需处理。
+
+- **问题**：依赖检查的运行画像对提示词任务（任务页、任务表单草稿、编辑已保存任务的表单、运行该任务的按钮）一律记为 `mode: "task"`，抽屉「本次运行环境 › 权限」因此只显示「定时任务策略 / Task policy」。前几轮已经让只读任务的 Edit / Write / Bash 显示「被阻止」、可修改和可执行命令任务的 Edit 显示「已发现」，但顶部的权限一栏仍看不出这个任务按哪一档运行，用户要对照下面逐条依赖才能推断。
+- **改法**（只补显示，不改检查结论，不加任何限制）：
+  - `internal/webui/dependency_check.go`：`DependencyRuntimeProfile` 新增可选字段 `task_level`（read / edit / exec），`mode` 保持 `"task"`，依赖判定逻辑不变。
+  - `internal/app/dependency_check.go`：收集结束前调用 `markTaskLevel`。画像仍为 `task` 时：任务表单草稿取表单所选级别（没选时表单按 `edit` 保存，记为 edit）；已保存任务和运行该任务的按钮取已保存的 `run_mode`（`""` 为三档之前的老任务，按可修改运行，记为 edit）。工作流任务的画像已换成工作流自己的级别，不写 `task_level`；任务读不到或没有规格时不写。
+  - `internal/webui/src/compositions-workflows.js`：新增 `depModeText(p)`，`mode` 为 `task` 且 `task_level` 是 read / edit / exec 时，在原文字后追加「 · 」和运行页同一套级别词条（`rn.read` / `rn.edit` / `rn.exec`：只读 / 可修改 / 可执行命令，Read-only / Can edit / Run commands），经 `esc()` 输出；其他画像不变。重新生成 `internal/webui/static/app.js`。没有新增词条。
+- **改前 / 改后**（演示实例，1024×655）：可执行命令任务「Exec Report」的检查抽屉，改前「权限：定时任务策略」，改后「权限：定时任务策略 · 可执行命令」；可修改任务「Daily Report」英文界面改后「Permission: Task policy · Can edit」。
+- **测试**：新增 `internal/app/dependency_task_level_test.go` `TestDependencyTaskLevelShown`（表单只读 / 可修改 / 未选 / 可执行命令、编辑已保存只读任务但表单选可执行命令、已保存只读 / 老任务 / 可执行命令、运行只读任务的按钮得到对应级别；运行对话框可执行命令与只读工作流草稿不带级别）；新增 `internal/webui/dependency_task_level_test.go` `TestDependencyTaskLevelInPage`（node 下渲染中英文、无级别与非法级别不追加、非任务画像不受 `task_level` 影响）。`gofmt -l`、`go vet ./...`（含 windows、darwin/arm64）、`go test -count=1 ./...`、`go test -race -count=1 ./internal/app ./internal/webui`、`scripts/check-i18n.py`、`scripts/build-webui.py --check`、`node --check` 通过；桌面模块 `go vet -tags gtk3 && go test -tags gtk3 -count=1 && go build -tags gtk3` 与 `GOOS=windows go test -c` 通过。
+- **界面**：依赖检查抽屉「本次运行环境」权限一栏文字变化，无布局变更。路由：任务页 `#/tasks/<id>` 的「检查依赖」抽屉。截图：`/workspace/tidebot-shots/2026-12-27-dep-task-level-zh-CN-graphite.png`、`-zh-CN-tide.png`、`-zh-CN-midnight.png`、`-en-graphite.png`、`-exec-en-midnight.png`（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：无。
+
+**心得**：画像里的 `mode` 同时被依赖判定当作分类用（`"task"` 表示「按任务策略」），要展示更多信息时另加字段，比改 `mode` 的取值安全，旧的判定分支不用动。
+
+**后续想法**：
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；实测外部触发与手动触发提供给模型的工具相同，这个列表目前不起收紧作用，是否保留待评估。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 1024 宽时运行页状态卡一行放不下「触发方式 · 目录名 · 权限级别」，权限级别常被截断（tooltip 有完整文字）；可考虑允许两行显示（待评估）。

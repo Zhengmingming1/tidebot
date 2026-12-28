@@ -32,8 +32,13 @@ type DependencyCheckRequest struct {
 // RuntimeProfile describes the target run, never the tool-free AI checker.
 // AllowedTools are pre-approved rules, not an exhaustive list of available tools.
 type DependencyRuntimeProfile struct {
-	Provider          string     `json:"provider,omitempty"`
-	Mode              string     `json:"mode"`
+	Provider string `json:"provider,omitempty"`
+	Mode     string `json:"mode"`
+	// TaskLevel is the permission level (read / edit / exec) of a prompt task
+	// whose Mode stays "task": the form's choice, or the saved run_mode of a
+	// task (or of the task a button runs). "" for a task saved before the
+	// three levels means edit, as its runs do. Empty when Mode is not "task".
+	TaskLevel         string     `json:"task_level,omitempty"`
 	Workspace         string     `json:"workspace,omitempty"`
 	WorkspaceKind     string     `json:"workspace_kind"`
 	PythonEnvironment string     `json:"python_environment,omitempty"`
