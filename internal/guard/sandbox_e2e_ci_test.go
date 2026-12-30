@@ -30,7 +30,7 @@ func TestSandboxE2ECoversSandboxedRunners(t *testing.T) {
 	}
 	for _, c := range []struct{ runner, matrix, pin string }{
 		{"Linux", "ubuntu-latest", "Linux-x86_64) CC_PKG=linux-x64 CC_SHA256="},
-		{"macOS", "macos-latest", "Darwin-arm64) CC_PKG=darwin-arm64 CC_SHA256="},
+		{"macOS", "macos-15-intel", "Darwin-x86_64) CC_PKG=darwin-x64 CC_SHA256="},
 	} {
 		if !strings.Contains(wf, c.matrix) {
 			t.Errorf("%s: %s is no longer in the CI matrix; update this test", c.runner, c.matrix)
