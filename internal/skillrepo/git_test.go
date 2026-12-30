@@ -46,12 +46,18 @@ func TestValidateSources(t *testing.T) {
 	}
 }
 
+// fixtureGitArgs prevents detached maintenance in temporary fixture repositories.
+// Otherwise git can still be packing objects when testing removes the fixture.
+func fixtureGitArgs(args []string) []string {
+	return append([]string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
+}
+
 func fixtureGit(t *testing.T, dir string, args ...string) []byte {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", fixtureGitArgs(args)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
 	b, err := cmd.CombinedOutput()
@@ -83,7 +89,7 @@ func fixture(t *testing.T) (string, *Client) {
 				args[i] = "file://" + filepath.ToSlash(repo)
 			}
 		}
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "protocol.file.allow=always"}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", fixtureGitArgs(append([]string{"-c", "protocol.file.allow=always"}, args...))...)
 		cmd.Dir = dir
 		cmd.Env = append(gitEnv(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 		if stdin != nil {

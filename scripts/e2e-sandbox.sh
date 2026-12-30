@@ -9,16 +9,17 @@ set -euo pipefail
 
 # Pinned Claude Code build (the version the sandbox settings were verified with),
 # one tarball per runner the CI matrix has: Linux x64 (bubblewrap) and macOS
-# Apple Silicon (Seatbelt).
+# Intel or Apple Silicon (Seatbelt).
 CC_VERSION=2.1.301
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) CC_PKG=linux-x64 CC_SHA256=a7ffd61e7784e6dda864a31e934cececc050f106015201cb3db4abb59c781c57 ;;
   Darwin-arm64) CC_PKG=darwin-arm64 CC_SHA256=c67bc3391e1ef3a341c6712987e11663425a431137dde946d178867c5b682f37 ;;
+  Darwin-x86_64) CC_PKG=darwin-x64 CC_SHA256=9e577bef2232dce1ea8e23c7bfad05d2a8f3581d8d8e74ce09113c9e6e6b3f2e ;;
   *) CC_PKG="" CC_SHA256="" ;;
 esac
 
 if [ -z "${TIDEBOT_E2E_CLAUDE:-}" ]; then
-  [ -n "$CC_PKG" ] || { echo "set TIDEBOT_E2E_CLAUDE (pinned download is linux-x64 / darwin-arm64 only)" >&2; exit 2; }
+  [ -n "$CC_PKG" ] || { echo "set TIDEBOT_E2E_CLAUDE (pinned download is linux-x64 / darwin-x64 / darwin-arm64 only)" >&2; exit 2; }
   dir="$(mktemp -d)"
   trap 'rm -rf "$dir"' EXIT
   curl -sSfL --retry 3 -o "$dir/cc.tgz" \
