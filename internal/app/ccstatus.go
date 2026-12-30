@@ -164,11 +164,15 @@ func (a *App) fillLive(ctx context.Context, st *CCStatus) {
 }
 
 type providerTest struct {
-	OK        bool   `json:"ok"`
-	LatencyMS int64  `json:"latency_ms"`
-	At        string `json:"at"`
-	Status    int    `json:"status,omitempty"`
-	Error     string `json:"error,omitempty"`
+	OK            bool            `json:"ok"`
+	LatencyMS     int64           `json:"latency_ms"`
+	At            string          `json:"at"`
+	Status        int             `json:"status,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	Model         string          `json:"model,omitempty"`
+	UpstreamModel string          `json:"upstream_model,omitempty"`
+	Checks        []providerCheck `json:"checks,omitempty"`
+	Capabilities  map[string]bool `json:"capabilities,omitempty"`
 }
 
 func (a *App) recordProviderTest(ctx context.Context, name string, out map[string]any) {
@@ -185,6 +189,13 @@ func (a *App) recordProviderTest(ctx context.Context, name string, out map[strin
 	}
 	if e, ok := out["error"].(string); ok { // already masked by TestProvider
 		t.Error = truncateRunes(e, 160)
+	}
+	t.Model, _ = out["model"].(string)
+	t.UpstreamModel, _ = out["upstream_model"].(string)
+	t.Checks, _ = out["checks"].([]providerCheck)
+	t.Capabilities, _ = out["capabilities"].(map[string]bool)
+	if at, ok := out["tested_at"].(string); ok && at != "" {
+		t.At = at
 	}
 	b, _ := json.Marshal(t)
 	_ = a.Auth.SetSetting(ctx, "provider.last_test."+name, string(b))
@@ -206,6 +217,19 @@ func (a *App) providerHealth(ctx context.Context) CCProvider {
 	var test providerTest
 	if raw, _ := a.Auth.GetSetting(ctx, "provider.last_test."+name); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &test)
+	}
+	// A successful probe for another model says nothing about the current default model.
+	if p, ok := a.Registry.Get(name); ok && test.Model != "" {
+		current := p.Model
+		if current == "" {
+			current = p.SmallFastModel
+		}
+		if current == "" {
+			current = "claude-haiku-4-5"
+		}
+		if test.Model != current {
+			test = providerTest{}
+		}
 	}
 	var rs, rat, rerr string
 	_ = a.DB.QueryRowContext(ctx, `SELECT status, COALESCE(finished_at,''), COALESCE(error_message,'') FROM runs

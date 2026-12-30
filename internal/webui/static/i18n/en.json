@@ -505,7 +505,7 @@
   "pv.hide": "Hide",
   "pv.key": "Key",
   "pv.key_env": "Set via environment variable; paste to override",
-  "pv.key_hint": "Write-only. Stored encrypted on this machine and never shown again.",
+  "pv.key_hint": "One key per endpoint. Write-only and encrypted locally; custom endpoints never borrow another provider's key.",
   "pv.key_keep": "Configured ••••{l} — leave empty to keep",
   "pv.key_new": "Paste the key",
   "pv.m_fast": "Small / fast model",
@@ -527,7 +527,7 @@
   "pv.test": "Test",
   "pv.test_bad": "Failed ({s})",
   "pv.test_ok": "OK · {ms} ms · {m}",
-  "pv.testing": "Sending a 1-token request…",
+  "pv.testing": "Checking Messages, streaming and tool use (up to 3 small requests)…",
   "pv.unused": "not used by tasks",
   "pv.url_hint": "HTTPS required (plain http only for localhost). Empty means the official Anthropic API.",
   "qr.hint": "Counts against today's budget. Output streams live on the run page.",
@@ -3664,5 +3664,11 @@
   "be.warn_token": "{name}: at {pct}% of daily token cap",
   "be.usd_cap_plain": "{name}: daily spend cap reached",
   "be.token_cap_plain": "{name}: daily token cap reached",
-  "be.token_held": "{name}: remaining token budget is held by running tasks"
+  "be.token_held": "{name}: remaining token budget is held by running tasks",
+  "pv.probe.messages": "Messages",
+  "pv.probe.stream": "Streaming",
+  "pv.probe.tools": "Tool use",
+  "pv.probe_passed": "passed",
+  "pv.probe_failed": "failed",
+  "pv.probe_skipped": "skipped"
 }

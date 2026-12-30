@@ -5418,10 +5418,23 @@ ms.reduce(function(p,m){return p.then(function(){return runTest(v.name,v[m[0]],$
 });
 }
 }
+var providerTestHTML=function(r,fallbackModel){
+var model=r.upstream_model||r.model||fallbackModel||"";
+var head=r.ok?'<span class="pill ok sm">'+ic("check","sm")+esc(T("pv.test_ok",{ms:r.latency_ms,m:model}))+"</span>":
+'<span class="pill bad sm">'+esc(T("pv.test_bad",{s:r.status||"—"}))+"</span>";
+var checks=(r.checks||[]).map(function(c){
+var state=c.skipped?"":c.ok?"ok":"bad";
+var label=T("pv.probe."+c.id),status=T(c.skipped?"pv.probe_skipped":c.ok?"pv.probe_passed":"pv.probe_failed");
+return '<li class="'+state+'" title="'+esc(c.error||status)+'">'+esc(label)+" · "+esc(status)+(c.skipped?"":" · "+esc(c.latency_ms||0)+" ms")+"</li>";
+}).join("");
+return '<div class="pv-probe-result">'+head+(checks?'<ul class="checks">'+checks+"</ul>":"")+
+(r.error?'<small class="err">'+esc(r.error)+"</small>":"")+
+(r.tested_at?'<small class="muted">'+esc(when(r.tested_at))+"</small>":"")+"</div>";
+};
 var runTest=function(name,model,el){
 el.innerHTML='<span class="muted">'+esc(T("pv.testing"))+"</span>";
 return api("/api/providers/"+enc(name)+"/test",{method:"POST",body:{model:model||""}}).then(function(r){
-el.innerHTML=r.ok?'<span class="pill ok">'+ic("check","sm")+esc(T("pv.test_ok",{ms:r.latency_ms,m:r.model||""}))+"</span>":'<span class="pill bad">'+esc(T("pv.test_bad",{s:r.status||"—"}))+'</span> <small class="err">'+esc(r.error||"")+"</small>";
+el.innerHTML=providerTestHTML(r,model);
 }).catch(function(e){el.innerHTML='<span class="pill bad">'+esc(e.message)+"</span>";});
 };
 $("#pd-eye",host).addEventListener("click",function(e){var k=f.api_key,on=k.type==="password";k.type=on?"text":"password";e.currentTarget.setAttribute("aria-pressed",on);e.currentTarget.textContent=T(on?"pv.hide":"pv.show");});

@@ -1,13 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"regexp"
 	"sort"
@@ -18,7 +15,6 @@ import (
 
 	"github.com/Zhengmingming1/tidebot/internal/freepool"
 	"github.com/Zhengmingming1/tidebot/internal/provider"
-	"github.com/Zhengmingming1/tidebot/internal/textclip"
 	"github.com/Zhengmingming1/tidebot/internal/webui"
 )
 
@@ -326,7 +322,7 @@ func (pa providerAdmin) SetDefaultProvider(ctx context.Context, name string) err
 // providerTestURL lets tests point at a fake endpoint.
 var providerTestClient = netproxy.Client(20 * time.Second)
 
-// TestProvider sends a 1-token Messages request to the provider's Anthropic-compatible endpoint.
+// TestProvider checks Messages, streaming and tool use against one model.
 func (pa providerAdmin) TestProvider(ctx context.Context, name, onlyModel string) (map[string]any, error) {
 	out, err := pa.testProvider(ctx, name, onlyModel)
 	if err == nil && out != nil {
@@ -354,43 +350,5 @@ func (pa providerAdmin) testProvider(ctx context.Context, name, onlyModel string
 	if model == "" {
 		model = "claude-haiku-4-5"
 	}
-	base := p.BaseURL
-	if base == "" {
-		base = "https://api.anthropic.com"
-	}
-	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": 1, "messages": []map[string]string{{"role": "user", "content": "ping"}}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return nil, errors.New("bad base URL")
-	}
-	req.Header.Set("content-type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
-	if p.AuthEnv == "ANTHROPIC_API_KEY" {
-		req.Header.Set("x-api-key", key)
-	} else {
-		req.Header.Set("authorization", "Bearer "+key)
-	}
-	start := time.Now()
-	resp, err := providerTestClient.Do(req)
-	ms := time.Since(start).Milliseconds()
-	if err != nil {
-		return map[string]any{"ok": false, "latency_ms": ms, "error": provider.MaskSecret(err.Error(), key)}, nil
-	}
-	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	out := map[string]any{"ok": resp.StatusCode == 200, "status": resp.StatusCode, "latency_ms": ms, "model": model}
-	if resp.StatusCode != 200 {
-		msg := string(rb)
-		var e struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(rb, &e) == nil && e.Error.Message != "" {
-			msg = e.Error.Message
-		}
-		// mask first: a key that straddles the cut would survive in part
-		out["error"] = textclip.Head(provider.MaskSecret(msg, key), 300)
-	}
-	return out, nil
+	return probeProvider(ctx, p, key, model)
 }

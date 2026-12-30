@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/Zhengmingming1/tidebot/internal/provider"
 	"github.com/Zhengmingming1/tidebot/internal/runner"
 )
 
@@ -117,5 +120,61 @@ func TestClaudeStatusDetection(t *testing.T) {
 	a.Cfg.ClaudeBin = filepath.Join(t.TempDir(), "no-such-claude")
 	if st = a.ClaudeStatus(ctx, true); st.State != CCMissing || st.Found {
 		t.Fatalf("want missing: %+v", st)
+	}
+}
+
+func TestProviderTestPersistenceAndModelHealth(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	if _, err := a.Registry.Put(provider.Profile{Name: "probe-gw", BaseURL: "https://gateway.example.com", Model: "main-model"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Cfg.DefaultProvider = "probe-gw"
+	testedAt := time.Now().UTC().Format(time.RFC3339)
+	a.recordProviderTest(ctx, "probe-gw", map[string]any{
+		"ok": true, "latency_ms": int64(23), "model": "main-model", "upstream_model": "routed-model",
+		"tested_at":    testedAt,
+		"checks":       []providerCheck{{ID: probeCheckMessages, OK: true, Status: 200, LatencyMS: 7}},
+		"capabilities": map[string]bool{probeCheckMessages: true, probeCheckStreaming: true, probeCheckTools: true},
+	})
+	raw, err := a.Auth.GetSetting(ctx, "provider.last_test.probe-gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved providerTest
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.OK || saved.At != testedAt || saved.Model != "main-model" || saved.UpstreamModel != "routed-model" ||
+		len(saved.Checks) != 1 || saved.Checks[0].ID != probeCheckMessages || !saved.Capabilities[probeCheckTools] {
+		t.Fatalf("saved test = %+v", saved)
+	}
+	if health := a.providerHealth(ctx); health.Health != "ok" || health.Source != "test" || health.CheckedAt != testedAt {
+		t.Fatalf("current model health = %+v", health)
+	}
+
+	// A later successful check of another model must not clear this model's health.
+	a.recordProviderTest(ctx, "probe-gw", map[string]any{
+		"ok": true, "latency_ms": int64(9), "model": "other-model", "tested_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339),
+	})
+	if health := a.providerHealth(ctx); health.Health != "unknown" || health.Source != "" {
+		t.Fatalf("other model polluted health = %+v", health)
+	}
+}
+
+func TestProviderHealthReadsLegacyTest(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	if _, err := a.Registry.Put(provider.Profile{Name: "legacy-gw", BaseURL: "https://gateway.example.com", Model: "main-model"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Cfg.DefaultProvider = "legacy-gw"
+	at := time.Now().UTC().Format(time.RFC3339)
+	legacy := `{"ok":true,"latency_ms":7,"at":` + strconv.Quote(at) + `}`
+	if err := a.Auth.SetSetting(ctx, "provider.last_test.legacy-gw", legacy); err != nil {
+		t.Fatal(err)
+	}
+	if health := a.providerHealth(ctx); health.Health != "ok" || health.Source != "test" || health.LatencyMS != 7 || health.CheckedAt != at {
+		t.Fatalf("legacy health = %+v", health)
 	}
 }

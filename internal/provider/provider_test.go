@@ -172,3 +172,55 @@ func TestChildEnvDropsClaudeSubscriptionToken(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvFromOSIsolatesEndpointCredentials(t *testing.T) {
+	setGlobals := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("TIDEBOT_API_KEY", "global-tidebot-key")
+		t.Setenv("ANTHROPIC_AUTH_TOKEN", "global-token-key")
+		t.Setenv("ANTHROPIC_API_KEY", "global-api-key")
+	}
+	t.Run("custom endpoint never borrows globals", func(t *testing.T) {
+		setGlobals(t)
+		key, err := EnvFromOS(Profile{Name: "custom", BaseURL: "https://gateway.example.com"})
+		if err == nil || key != "" {
+			t.Fatalf("key = %q, err = %v", key, err)
+		}
+	})
+	t.Run("custom endpoint uses its explicit variable", func(t *testing.T) {
+		setGlobals(t)
+		t.Setenv("MY_GATEWAY_KEY", "dedicated-gateway-key")
+		key, err := EnvFromOS(Profile{Name: "custom", BaseURL: "https://gateway.example.com", SecretEnv: "env:MY_GATEWAY_KEY"})
+		if err != nil || key != "dedicated-gateway-key" {
+			t.Fatalf("key = %q, err = %v", key, err)
+		}
+	})
+	t.Run("official default keeps fallback", func(t *testing.T) {
+		setGlobals(t)
+		key, err := EnvFromOS(Profile{Name: "anthropic", Preset: "anthropic"})
+		if err != nil || key != "global-tidebot-key" {
+			t.Fatalf("key = %q, err = %v", key, err)
+		}
+	})
+	t.Run("official explicit URL keeps fallback", func(t *testing.T) {
+		setGlobals(t)
+		t.Setenv("TIDEBOT_API_KEY", "")
+		key, err := EnvFromOS(Profile{Name: "anthropic", Preset: "anthropic", BaseURL: "https://api.anthropic.com/"})
+		if err != nil || key != "global-token-key" {
+			t.Fatalf("key = %q, err = %v", key, err)
+		}
+	})
+	for _, base := range []string{
+		"https://api.anthropic.com.evil.example",
+		"https://api.anthropic.com@evil.example",
+		"https://gateway.example.com",
+	} {
+		t.Run("lookalike or third party "+base, func(t *testing.T) {
+			setGlobals(t)
+			key, err := EnvFromOS(Profile{Name: "custom", Preset: "anthropic", BaseURL: base})
+			if err == nil || key != "" {
+				t.Fatalf("key = %q, err = %v", key, err)
+			}
+		})
+	}
+}

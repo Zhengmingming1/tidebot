@@ -505,7 +505,7 @@
   "pv.hide": "隐藏",
   "pv.key": "Key",
   "pv.key_env": "已通过环境变量配置,粘贴可覆盖",
-  "pv.key_hint": "只写不读。加密保存在本机,之后不会再显示。",
+  "pv.key_hint": "一个端点使用一个 Key。只写不读，加密保存在本机；自定义端点不会借用其他供应商的 Key。",
   "pv.key_keep": "已配置 ••••{l},留空则保持不变",
   "pv.key_new": "粘贴 Key",
   "pv.m_fast": "小模型 / 快速模型",
@@ -527,7 +527,7 @@
   "pv.test": "测试连接",
   "pv.test_bad": "失败({s})",
   "pv.test_ok": "连接正常 · {ms} ms · {m}",
-  "pv.testing": "正在发送 1 token 的测试请求…",
+  "pv.testing": "正在检测非流式、流式和工具调用，可能发起 3 次小额请求…",
   "pv.unused": "没有任务在用",
   "pv.url_hint": "必须是 HTTPS(只有 localhost 可以用 http)。留空即官方 Anthropic API。",
   "qr.hint": "计入今日预算。输出会在运行页面实时显示。",
@@ -3664,5 +3664,11 @@
   "be.warn_token": "{name}：已达每日 token 上限的 {pct}%",
   "be.usd_cap_plain": "{name}：已达每日花费上限",
   "be.token_cap_plain": "{name}：已达每日 token 上限",
-  "be.token_held": "{name}：剩余 token 预算已被进行中的运行预留"
+  "be.token_held": "{name}：剩余 token 预算已被进行中的运行预留",
+  "pv.probe.messages": "非流式",
+  "pv.probe.stream": "流式",
+  "pv.probe.tools": "工具调用",
+  "pv.probe_passed": "通过",
+  "pv.probe_failed": "失败",
+  "pv.probe_skipped": "已跳过"
 }

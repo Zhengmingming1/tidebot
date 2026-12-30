@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -27,13 +26,13 @@ func TestProviderCRUDAndSecretNonDisclosure(t *testing.T) {
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("authorization")
-		b, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(b), `"max_tokens":1`) || r.URL.Path != "/v1/messages" {
+		var req providerProbeRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.URL.Path != "/v1/messages" {
 			w.WriteHeader(400)
 			return
 		}
 		if strings.HasSuffix(gotAuth, secret) {
-			_, _ = w.Write([]byte(`{"type":"message"}`))
+			writeProviderProbeResponse(t, w, req)
 			return
 		}
 		w.WriteHeader(401)
@@ -134,10 +133,10 @@ func TestProviderOrderAndModelCheck(t *testing.T) {
 	pa := providerAdmin{a}
 	var seenModel string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var b struct{ Model string }
+		var b providerProbeRequest
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		seenModel = b.Model
-		_, _ = w.Write([]byte(`{}`))
+		writeProviderProbeResponse(t, w, b)
 	}))
 	defer srv.Close()
 	if _, err := pa.SaveProvider(ctx, webui.ProviderInput{Name: "gw", BaseURL: srv.URL, Model: "main-m", APIKey: strp("sk-abcdefgh1234")}); err != nil {

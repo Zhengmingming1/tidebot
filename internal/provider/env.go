@@ -21,17 +21,21 @@ func NormalizeSecretEnv(secretEnv string) string {
 	return s
 }
 
-// EnvFromOS looks up the key from profile.SecretEnv (supports "env:NAME"), then common fallbacks.
+// EnvFromOS resolves one endpoint's explicitly configured environment key.
+// Generic Anthropic keys are only valid for the official Anthropic profile;
+// sending one to a custom or third-party endpoint could disclose it.
 func EnvFromOS(profile Profile) (string, error) {
 	candidates := []string{}
 	if name := NormalizeSecretEnv(profile.SecretEnv); name != "" {
 		candidates = append(candidates, name)
 	}
-	candidates = append(candidates,
-		"TIDEBOT_API_KEY",
-		"ANTHROPIC_AUTH_TOKEN",
-		"ANTHROPIC_API_KEY",
-	)
+	if officialAnthropic(profile) {
+		candidates = append(candidates,
+			"TIDEBOT_API_KEY",
+			"ANTHROPIC_AUTH_TOKEN",
+			"ANTHROPIC_API_KEY",
+		)
+	}
 	seen := map[string]struct{}{}
 	var tried []string
 	for _, k := range candidates {
@@ -48,6 +52,12 @@ func EnvFromOS(profile Profile) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no API key found in env for provider %q (tried %v)", profile.Name, tried)
+}
+
+func officialAnthropic(profile Profile) bool {
+	base := strings.TrimRight(strings.TrimSpace(profile.BaseURL), "/")
+	return profile.Preset == "anthropic" &&
+		(base == "" || strings.EqualFold(base, "https://api.anthropic.com"))
 }
 
 // ChildEnv builds the environment block injected into the Claude Code subprocess.
