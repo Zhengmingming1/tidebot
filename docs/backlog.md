@@ -12469,3 +12469,25 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；本轮用本机 Claude Code 2.1.301 实测，可修改和只读下手动与 Webhook 提供给模型的工具也相同（可修改为 Edit / Read，只读为 Read），这个列表目前不起收紧作用，是否保留待评估。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 英文下较长的触发方式（如「Triggered by web monitor」，约 147px）在 168px 内能放下；若以后窗口更窄或字号更大，第一行也会省略，提示里仍有完整文字。
+
+## 2027-01-01 02:01 Pacific/Honolulu (HST)：停止工作流或退出 tidebot 时，节点运行记录具体停止原因并翻译旧的取消记录（修复，工作流 / 国际化）
+
+完成上一轮被中断的未提交改动。
+
+- **问题**：用户停止整个工作流时，工作流以 `workflow.ErrCanceled` 取消正在运行和排队的节点；tidebot 退出时以 `workflow.ErrInterrupted` 取消。runner 只识别自己的 `ErrStoppedByUser` 和 `ErrShuttingDown`，所以这些节点运行都记成通用的 `run canceled`，WebUI 原样显示英文。单独停止一次运行则会显示「已手动停止」或退出原因。
+- **改法**（不加任何限制）：
+  - `internal/runner/runner.go`：`finishUnstarted` 和 `endedByContext` 把 `workflow.ErrCanceled` 记为 `stopped: by user`，把 `workflow.ErrInterrupted` 记为退出时停止。runner 引用 workflow 不会形成循环引用，workflow 不依赖 runner。
+  - `internal/workflow/store.go`、`internal/app/workflow_run.go`：工作流任务到达时限或调用方上下文结束时，原来也调用 `Workflows.Stop`。现改用 `StopWithCaller`，工作流本身的记录不变，节点运行仍记通用取消，不会误显示为用户手动停止。
+  - `internal/webui/errinfo.go`：扩展 `run_stopped`、`run_quit` 的匹配，兼容节点错误在 `": "` 后附带原因的形式；新增 `run_canceled` 翻译旧记录。合并到原有代码条目中，避免重复错误代码。
+  - `internal/webui/src/shell-status.js` 和 zh-CN / en 词条：新增 `wfe.run_canceled`、`rd.err_canceled`，重新生成 `static/app.js`。`run canceled` 也可能出现在非工作流运行中，因此使用通用译文。
+- **改前 / 改后**：用户停止工作流后，节点运行改前记录 `run canceled`，中文界面显示 `run canceled`；改后记录 `stopped: by user`，显示「已手动停止。」/「Stopped by you.」。退出时改后显示「已停止：tidebot 退出时这次运行还没结束。…」。旧的 `run canceled` 记录显示「已取消。」/「Canceled.」。
+- **测试**：新增 `internal/runner/workflow_cancel_test.go` `TestWorkflowCausesEndUnstartedAndRunningRuns`；新增 `internal/app/workflow_node_stop_message_test.go`（串行、并行、排队节点被停止，退出，调用方取消和截止时间）；新增 `internal/webui/workflow_node_cancel_text_test.go`（错误映射，以及 node 下执行源码和打包后的 `runErr`，覆盖中英文和不相关文本）。`gofmt -l`、`go vet ./...`、`go test ./...`（48 个包 ok，含 node 执行的界面测试）、windows 和 darwin/arm64 的相关包 `go vet`、`scripts/check-i18n.py`、`scripts/build-webui.py --check`、`node --check` 通过。
+- **界面**：运行页 `#/runs/<id>` 和工作流执行页的取消原因文字，无布局变更。
+- **借鉴**：无。
+
+**心得**：同一个取消原因可能被多条路径复用。把 `workflow.ErrCanceled` 解释为「用户停止」之前，要核对所有调用 `Stop` 的地方，其中任务超时和调用方取消也会走到这里。
+
+**后续想法**：
+- 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；这个列表目前不起收紧作用，是否保留待评估。
+- 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
+- 工作流任务超时后，工作流本身仍记录为 `canceled: workflow stopped by user`，可考虑让工作流这一层也区分超时（待评估）。

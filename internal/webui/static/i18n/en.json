@@ -3670,5 +3670,7 @@
   "pv.probe.tools": "Tool use",
   "pv.probe_passed": "passed",
   "pv.probe_failed": "failed",
-  "pv.probe_skipped": "skipped"
+  "pv.probe_skipped": "skipped",
+  "wfe.run_canceled": "This run was canceled.",
+  "rd.err_canceled": "Canceled."
 }

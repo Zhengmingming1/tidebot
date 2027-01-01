@@ -24,6 +24,7 @@ import (
 	"github.com/Zhengmingming1/tidebot/internal/id"
 	"github.com/Zhengmingming1/tidebot/internal/pricing"
 	"github.com/Zhengmingming1/tidebot/internal/provider"
+	"github.com/Zhengmingming1/tidebot/internal/workflow"
 )
 
 // Options configure a single Claude Code invocation.
@@ -622,8 +623,11 @@ func (r *Runner) finishUnstarted(runID string, opts Options, logW io.Writer, why
 	switch {
 	case errors.Is(why, errQuit), errors.Is(why, ErrShuttingDown):
 		res.ErrorMessage, err = db.RunStoppedOnQuitMsg, ErrShuttingDown
-	case errors.Is(why, ErrStoppedByUser):
+	case errors.Is(why, ErrStoppedByUser), errors.Is(why, workflow.ErrCanceled):
+		// A workflow node still queued when the owner stopped the workflow run.
 		res.ErrorMessage, err = db.RunStoppedByUserMsg, ErrStoppedByUser
+	case errors.Is(why, workflow.ErrInterrupted):
+		res.ErrorMessage, err = db.RunStoppedOnQuitMsg, ErrShuttingDown
 	default:
 		res.ErrorMessage, err = "run canceled", why
 	}
@@ -921,13 +925,15 @@ func execute(ctx context.Context, opts Options, logW io.Writer, usageEvery time.
 // timeout or plain cancel. Also used when the context is done before the process
 // could start (exec refuses to start on a done context).
 func endedByContext(ctx context.Context, result Result, logW io.Writer) (Result, error) {
-	if errors.Is(context.Cause(ctx), ErrShuttingDown) {
+	if errors.Is(context.Cause(ctx), ErrShuttingDown) || errors.Is(context.Cause(ctx), workflow.ErrInterrupted) {
 		fmt.Fprintf(logW, "[%s] tidebot is quitting — run stopped\n", time.Now().Format("15:04:05"))
 		result.Status = "canceled"
 		result.ErrorMessage = db.RunStoppedOnQuitMsg
 		return result, ErrShuttingDown
 	}
-	if errors.Is(context.Cause(ctx), ErrStoppedByUser) {
+	// Stopping the workflow run cancels its node runs with workflow.ErrCanceled:
+	// the owner stopped them, as if each had been stopped on its own run page.
+	if errors.Is(context.Cause(ctx), ErrStoppedByUser) || errors.Is(context.Cause(ctx), workflow.ErrCanceled) {
 		fmt.Fprintf(logW, "[%s] stopped by user\n", time.Now().Format("15:04:05"))
 		result.Status = "canceled"
 		result.ErrorMessage = db.RunStoppedByUserMsg

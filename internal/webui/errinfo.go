@@ -178,9 +178,12 @@ var errPatterns = func() []errPattern {
 		p("dep_snapshot_unreadable", `dependency check snapshot is unreadable`),
 		p("dep_report_invalid", `dependency report is invalid`),
 		// stable run error_message values (also shown on the run page and in sessions)
-		p("run_quit", `interrupted: quit: tidebot was quitting and stopped this run`),
+		// A workflow node run canceled together with its workflow run used to be
+		// stored as "run canceled"; node errors add the cause after ": ".
+		p("run_quit", `interrupted: quit: tidebot was quitting and stopped this run(?:: .+)?`),
 		p("run_interrupted", `interrupted: tidebot stopped before this run finished`),
-		p("run_stopped", `stopped: by user`),
+		p("run_stopped", `stopped: by user(?:: .+)?`),
+		p("run_canceled", `run canceled(?:: .+)?`),
 		p("run_skip_paused", `skipped: task paused`),
 		p("run_skip_deleted", `skipped: task deleted`),
 		// generic wrapper last: "node X: <inner>"

@@ -424,7 +424,24 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	}
 	return out, rows.Err()
 }
+
+// errStoppedWithCaller: the task's time limit or its caller's context ended the
+// workflow run. The workflow run itself ends as it does for Stop, but its node runs
+// were not stopped by the owner, so the runner keeps their generic cancellation.
+var errStoppedWithCaller = errors.New("workflow stopped by user")
+
+// Stop stops a workflow run on the owner's behalf.
 func (s *Service) Stop(rid string) error {
+	return s.stop(rid, ErrCanceled)
+}
+
+// StopWithCaller stops a workflow run whose caller no longer waits for it: the task
+// reached its time limit or the caller's context ended.
+func (s *Service) StopWithCaller(rid string) error {
+	return s.stop(rid, errStoppedWithCaller)
+}
+
+func (s *Service) stop(rid string, cause error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cancel := s.active[rid]; cancel != nil {
@@ -437,7 +454,7 @@ func (s *Service) Stop(rid string) error {
 		if status != "queued" && status != "running" {
 			return ErrNotActive
 		}
-		cancel(ErrCanceled)
+		cancel(cause)
 		return nil
 	}
 	return ErrNotActive

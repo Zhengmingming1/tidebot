@@ -17,6 +17,8 @@
     msg = msg || "";
     if (/^interrupted: quit/.test(msg)) return T("rd.err_quit");
     if (/^stopped: by user/.test(msg)) return T("rd.err_stopped");
+    // Workflow node runs canceled with their workflow run (older records).
+    if (/^run canceled(?::|$)/.test(msg)) return T("rd.err_canceled");
     // A queued run turned away when it got its slot: why is in the viewer's language,
     // the exact cap figures follow as-is.
     if (/^skipped: task paused/.test(msg)) return T("rd.err_skip_paused");

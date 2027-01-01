@@ -585,6 +585,7 @@ function runErr(msg){
 msg=msg||"";
 if(/^interrupted: quit/.test(msg))return T("rd.err_quit");
 if(/^stopped: by user/.test(msg))return T("rd.err_stopped");
+if(/^run canceled(?::|$)/.test(msg))return T("rd.err_canceled");
 if(/^skipped: task paused/.test(msg))return T("rd.err_skip_paused");
 if(/^skipped: task deleted/.test(msg))return T("rd.err_skip_deleted");
 var sg=/^skipped: schedules held: (schedules paused|quiet hours)/.exec(msg);

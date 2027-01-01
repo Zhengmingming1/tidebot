@@ -3670,5 +3670,7 @@
   "pv.probe.tools": "工具调用",
   "pv.probe_passed": "通过",
   "pv.probe_failed": "失败",
-  "pv.probe_skipped": "已跳过"
+  "pv.probe_skipped": "已跳过",
+  "wfe.run_canceled": "这次运行已取消。",
+  "rd.err_canceled": "已取消。"
 }

@@ -310,7 +310,7 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	switch {
 	case errors.Is(context.Cause(parent), ErrInterrupted):
 		status, message = "interrupted", ErrInterrupted.Error()
-	case errors.Is(context.Cause(parent), ErrCanceled):
+	case errors.Is(context.Cause(parent), ErrCanceled), errors.Is(context.Cause(parent), errStoppedWithCaller):
 		status, message = "canceled", ErrCanceled.Error()
 	case failure != nil:
 		status, message = "failed", failure.Error()
