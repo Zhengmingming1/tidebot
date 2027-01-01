@@ -42,7 +42,7 @@ func postJSON(ctx context.Context, u string, body any) (map[string]any, error) {
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("User-Agent", UserAgent)
-	resp, err := httpClient.Do(req)
+	resp, err := imClient().Do(req)
 	if err != nil {
 		return nil, errors.New("request failed (network)")
 	}
@@ -94,7 +94,7 @@ func WeComAppSend(ctx context.Context, cfg map[string]any, toUser, content strin
 	}
 	q := url.Values{"corpid": {str(cfg, "corp_id")}, "corpsecret": {str(cfg, "app_secret")}}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, WeComHost+"/cgi-bin/gettoken?"+q.Encode(), nil)
-	resp, err := httpClient.Do(req)
+	resp, err := imClient().Do(req)
 	if err != nil {
 		return errors.New("gettoken failed (network)")
 	}

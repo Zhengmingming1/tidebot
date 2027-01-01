@@ -12506,3 +12506,20 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 通知发送（internal/notify/notify.go 的 postJSON）可能携带通知内容或 webhook 地址中的密钥，可检查其重定向是否也需要限制到同源。
 - 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
+
+## 2027-01-01 09:58 Pacific/Honolulu (HST)：通知与官方 IM 插件只跟随同源重定向，避免泄露通知内容和密钥（修复，安全 / 通知）
+
+接上一轮的后续想法「通知发送（internal/notify/notify.go 的 postJSON）可能携带通知内容或 webhook 地址中的密钥，可检查其重定向是否也需要限制到同源」。
+
+- **问题**：通用 Webhook、飞书、钉钉、企业微信和 Telegram 通知共用的 postJSON 使用 Go 默认重定向。Go 跟随重定向时会把上一个地址写入 Referer，Telegram 的机器人令牌在路径中，钉钉、企业微信的密钥在查询参数中；307 / 308 还会转发通知内容。同一主机不同端口或子域名仍可能收到 Authorization。官方企业微信 / 钉钉插件虽在发送前检查主机，发送和获取企业微信令牌时同样会跟随跨源重定向。
+- **改法**：新增 internal/notify/redirect.go 和 internal/plugin/official/im_redirect.go，每次发送使用客户端副本，只跟随协议、主机、端口都相同的重定向（默认端口视为等价），保留最多 10 次的限制和客户端原有的重定向策略。用户原本在通知地址中配置的用户名和密码可在同源相对重定向中继续使用。共享客户端、代理设置、插件的 RSS 和网页监控不受影响，运行任务没有新增限制。通知被拒绝时记录不含地址的固定错误，WebUI 用中英文显示并提示改为最终地址，重新生成 static/app.js。
+- **改前 / 改后**：本地测试中，5 种通知渠道 × 5 种重定向状态码共 25 组，每组测试直接跨源和经同源再跨源两次重定向，改前另一源共收到 50 个请求，改后为 0；官方 IM 插件 4 条路径改前另一源收到 4 个请求，改后为 0。同源重定向仍然成功。若用户配置的 HTTP 通知地址会跳转到 HTTPS，需要直接填写 HTTPS 地址。
+- **测试**：新增 internal/notify/redirect_test.go（5 种渠道、301 / 302 / 303 / 307 / 308、同源与跨源、多跳、HTTPS 降级、默认端口、子域名、IPv6、地址内凭据、循环及自定义客户端策略）、internal/plugin/official/im_redirect_test.go（企业微信、钉钉、企业微信应用获取令牌和发送）、internal/webui/notify_redirect_text_test.go（源码和打包脚本中的中英文错误提示）。跨源测试改前失败。gofmt -l、go test -race -count=1 ./internal/notify ./internal/plugin/official、go test -count=1 ./...（48 个包 ok）、go vet ./internal/notify ./internal/plugin/official ./internal/webui（含 windows、darwin/arm64）、scripts/check-i18n.py、scripts/build-webui.py --check、node --check 通过。
+- **界面**：设置 › 通知 #/settings/notifications 的测试发送提示和上次发送失败的 tooltip 新增两种错误译文，无布局变更。截图：/workspace/tidebot-shots/2027-01-01-notify-redirect-zh-CN-graphite.png、-zh-CN-tide.png、-zh-CN-midnight.png、-en-graphite.png（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：无。沿用项目内上一轮供应商重定向限制的做法。
+
+**心得**：密钥不只在请求头里，也可能在 URL 路径或查询参数中；即使用户没有配置认证头，重定向的 Referer 仍可能把完整地址带给另一个源。通知错误本身也不能回显这个地址。
+
+**后续想法**：
+- 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
+- internal/notify/notify.go 的 postJSON 在创建请求失败时直接返回 http.NewRequestWithContext 的错误，可检查无效地址的解析错误是否会带出地址中的密钥（待评估）。

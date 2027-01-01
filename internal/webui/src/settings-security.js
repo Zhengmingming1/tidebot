@@ -27,6 +27,8 @@
     return name;
   }
   function ntErr(e) {
+    if (e && e.message === "notification redirect to another origin refused; set the notification URL to the final address") return T("nt.err.redirect_origin");
+    if (e && e.message === "notification stopped after 10 redirects") return T("nt.err.redirect_limit");
     var m = /^notify: (\w+)$/.exec((e && e.message) || ""), k = m ? "nt.err." + m[1] : "";
     return k && T(k) !== k ? T(k) : (e && e.message) || "";
   }

@@ -2049,6 +2049,8 @@
   "nt.err.too_long": "内容太长",
   "nt.err.not_found": "这个渠道已不存在，请刷新",
   "nt.err.kind_change": "渠道类型不能修改，请删除后重新添加",
+  "nt.err.redirect_origin": "已拒绝跳转到其他地址。请把通知地址改为最终地址。",
+  "nt.err.redirect_limit": "重定向次数过多（已在 10 次后停止），请检查通知地址。",
   "nt.h.email": "填好发件地址，会自动识别 SMTP 服务器和端口。",
   "nt.m.feishu": "飞",
   "nt.m.dingtalk": "钉",

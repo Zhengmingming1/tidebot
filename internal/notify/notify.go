@@ -500,9 +500,15 @@ func (s *Service) postJSON(ctx context.Context, u string, payload any, bearer, k
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	resp, err := s.HTTP.Do(req)
+	resp, err := notificationClient(s.HTTP).Do(req)
 	if err != nil {
 		// never echo the URL: Telegram puts the token in it
+		if errors.Is(err, errRedirectOrigin) {
+			return errRedirectOrigin
+		}
+		if errors.Is(err, errRedirectLimit) {
+			return errRedirectLimit
+		}
 		return errors.New("request failed")
 	}
 	defer resp.Body.Close()
