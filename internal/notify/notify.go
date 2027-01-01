@@ -494,7 +494,8 @@ func (s *Service) postJSON(ctx context.Context, u string, payload any, bearer, k
 	b, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(b))
 	if err != nil {
-		return err
+		// Parse errors can contain the whole URL or parts of it, including secrets.
+		return errors.New("invalid notification address or Telegram bot token")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if bearer != "" {

@@ -2051,6 +2051,7 @@
   "nt.err.kind_change": "The type can't be changed; delete the channel and add it again",
   "nt.err.redirect_origin": "Redirect to another address was refused. Set the notification URL to the final address.",
   "nt.err.redirect_limit": "Too many redirects (stopped after 10). Check the notification URL.",
+  "nt.err.invalid_request": "Invalid notification address or Telegram bot token. Check the channel settings.",
   "nt.h.email": "Type the sender address and the SMTP server and port are filled in for you.",
   "nt.m.feishu": "F",
   "nt.m.dingtalk": "D",

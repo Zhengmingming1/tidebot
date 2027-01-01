@@ -12523,3 +12523,20 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
 - internal/notify/notify.go 的 postJSON 在创建请求失败时直接返回 http.NewRequestWithContext 的错误，可检查无效地址的解析错误是否会带出地址中的密钥（待评估）。
+
+## 2027-01-01 13:56 Pacific/Honolulu (HST)：通知创建请求失败时不再返回地址中的密钥（修复，安全 / 通知）
+
+接上一轮的后续想法「internal/notify/notify.go 的 postJSON 在创建请求失败时直接返回 http.NewRequestWithContext 的错误，可检查无效地址的解析错误是否会带出地址中的密钥」。
+
+- **问题**：通用 Webhook、飞书、钉钉、企业微信和 Telegram 通知共用的 postJSON 在创建请求失败时直接返回 url.Parse 的错误。错误会包含完整地址，细节中还可能重复地址的一部分。旧渠道、命令行保存的无效地址，以及通过设置页保存的含无效字符的 Telegram 机器人令牌都会走到这里；返回的错误会显示给调用方，其中一部分还会经过 cleanErr 写入上次发送记录和渠道故障通知。
+- **改法**：创建请求失败时返回固定错误 invalid notification address or Telegram bot token，不包装原始错误。数据库迁移 061 将非邮件渠道中旧的解析错误，以及 channel_down 通知正文和参数中的旧错误替换为同一固定错误，保留渠道设置、失败次数和通知状态。WebUI 用中英文显示新错误，重新生成 static/app.js。官方 IM 插件原本就返回固定的 bad request。有效地址的发送方式不变，没有新增运行限制。
+- **改前 / 改后**：改前例如返回 parse "http://127.0.0.1:…/hook/demo-secret%ZZ": invalid URL escape "%ZZ"；若主机部分无效，数据库中的上次发送记录和渠道故障通知也会保留其中的内容。改后返回、保存和转发的都是固定错误：通知地址或 Telegram 令牌无效，请检查设置。升级时也会清理已保存的同类错误。
+- **测试**：新增 internal/notify/request_error_test.go TestNotifyInvalidRequestHidesSecrets（5 种渠道 × 6 种无效输入，覆盖发送、测试发送、Telegram 表单测试、数据库记录、渠道故障通知，以及有效地址继续发送），改前失败；新增 internal/db/notify_invalid_request_test.go TestNotifyInvalidRequestErrorsMigration（清理旧错误，保留其他错误和邮件渠道，兼容非对象或无效 JSON 参数）；internal/webui/notify_redirect_text_test.go 增加源码和打包脚本中的中英文提示检查。gofmt -l、go test -race -count=1 ./internal/notify ./internal/db、go test -race -count=1 ./internal/webui -run 'TestNotify'、go test -count=1 ./...（48 个包 ok）、go vet ./internal/notify ./internal/db ./internal/webui（含 windows、darwin/arm64）、scripts/check-i18n.py、scripts/build-webui.py --check、node --check 通过。
+- **界面**：设置 › 通知 #/settings/notifications 的测试发送提示和上次发送失败的 tooltip 新增错误译文，无布局变更。截图：/workspace/tidebot-shots/2027-01-01-notify-invalid-request-zh-CN-graphite.png、-zh-CN-tide.png、-zh-CN-midnight.png、-en-graphite.png（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：无。沿用项目内 official IM 插件和通知发送失败时返回固定错误的做法。
+
+**心得**：URL 解析错误不只在引用的完整地址中包含用户输入，具体原因里也可能带有输入片段，所以在源头返回固定错误比事后替换 URL 更可靠。
+
+**后续想法**：
+- 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
+- 旧的每日摘要等合并通知中可能仍留有以前的通知解析错误，可评估是否也需要清理。

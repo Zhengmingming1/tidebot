@@ -41,6 +41,11 @@ func TestNotifyRedirectErrorsTranslated(t *testing.T) {
 		}
 		cases = append(cases, [2]string{err.Error(), tc.key})
 	}
+	invalid := s.Send(context.Background(), notify.Channel{Kind: "webhook", Config: map[string]string{"url": "https://example.com/demo-secret%ZZ"}}, notify.Message{Title: "test"})
+	if invalid == nil {
+		t.Fatal("invalid notification address returned no error")
+	}
+	cases = append(cases, [2]string{invalid.Error(), "nt.err.invalid_request"})
 	casesJSON, _ := json.Marshal(cases)
 	for _, lang := range []string{"zh-CN", "en"} {
 		b, err := os.ReadFile("static/i18n/" + lang + ".json")
