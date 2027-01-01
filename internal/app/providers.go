@@ -9,9 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
-
-	"github.com/Zhengmingming1/tidebot/internal/netproxy"
 
 	"github.com/Zhengmingming1/tidebot/internal/freepool"
 	"github.com/Zhengmingming1/tidebot/internal/provider"
@@ -320,7 +317,7 @@ func (pa providerAdmin) SetDefaultProvider(ctx context.Context, name string) err
 }
 
 // providerTestURL lets tests point at a fake endpoint.
-var providerTestClient = netproxy.Client(20 * time.Second)
+var providerTestClient = newProviderTestClient()
 
 // TestProvider checks Messages, streaming and tool use against one model.
 func (pa providerAdmin) TestProvider(ctx context.Context, name, onlyModel string) (map[string]any, error) {

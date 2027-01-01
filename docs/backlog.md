@@ -12491,3 +12491,18 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 - 外部触发（webhook / plugin）的收紧工具列表在可执行命令下被后续追加的 Bash 覆盖；这个列表目前不起收紧作用，是否保留待评估。
 - 调度器 `Gate` 钩子已无使用者，若以后不需要可连同注释一起清理（待评估）。
 - 工作流任务超时后，工作流本身仍记录为 `canceled: workflow stopped by user`，可考虑让工作流这一层也区分超时（待评估）。
+
+## 2027-01-01 05:55 Pacific/Honolulu (HST)：供应商检测与模型列表只跟随同源重定向（修复，安全 / 供应商）
+
+- **问题**：供应商能力检测（probeProvider）和获取模型列表（fetchModels）共用 providerTestClient，使用 Go 默认的重定向行为。Go 只在跨域时移除 Authorization、Cookie 等少数请求头，自定义的 x-api-key 仍会转发给其他主机；307 / 308 还会转发请求体。Bearer 令牌在同一主机的不同端口、子域名或 HTTPS 降级到 HTTP 时也不会被移除。
+- **改法**：新增 internal/app/provider_redirect.go，供应商检测与模型列表的客户端只跟随与配置的 Base URL 同源（协议、主机、端口相同，默认端口视为等价）的重定向，并保留最多 10 次重定向。其他重定向在发送下一个请求前报错，提示把 Base URL 改为最终地址。其他用途的 netproxy 客户端不受影响，运行任务没有新增限制。
+- **改前 / 改后**：改前调用链可把携带 x-api-key 的请求带到另一个源；改后跨源重定向不会发出请求，同源重定向照常成功并保留认证。若用户填写的 HTTP 地址会跳转到 HTTPS，需要直接填写 HTTPS 地址。
+- **测试**：新增 internal/app/provider_redirect_test.go（两种认证方式 × 301 / 302 / 303 / 307 / 308，同源与跨源的模型列表和能力检测，HTTPS 降级、端口、子域名、IPv6 及重定向循环）。go test -race -count=1 ./internal/app -run 'TestProviderRedirect|TestProbeProvider|TestListModels|Test.*Provider'、go test -count=1 ./...（48 个包 ok）、go vet ./internal/app ./internal/netproxy、windows 和 darwin/arm64 的 internal/app go vet 通过。
+- **界面**：无变更。
+- **借鉴**：无。项目内 freepool 网关原本就不跟随重定向。
+
+**心得**：发送认证请求时不能只依赖 net/http 默认的敏感请求头处理；自定义认证头和请求体需要由客户端自己限制重定向范围。
+
+**后续想法**：
+- 通知发送（internal/notify/notify.go 的 postJSON）可能携带通知内容或 webhook 地址中的密钥，可检查其重定向是否也需要限制到同源。
+- 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
