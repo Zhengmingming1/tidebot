@@ -257,12 +257,19 @@ func TestWorkflowCallerCancelKeepsNodeRunGenericCancellation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantStatus, wantError := "canceled", workflow.ErrCanceled.Error()
+			wantStatus, wantError := "canceled", "workflow canceled by caller"
 			if deadline {
 				wantStatus, wantError = "failed", policy.WorkflowTimeoutMsg
 			}
 			if w.Status != wantStatus || w.Error != wantError {
 				t.Errorf("workflow run %s %q, want %s %q", w.Status, w.Error, wantStatus, wantError)
+			}
+			if !deadline {
+				for _, n := range w.Nodes {
+					if strings.Contains(n.Error, workflow.ErrCanceled.Error()) {
+						t.Errorf("node %s attributed caller cancellation to owner: %q", n.NodeID, n.Error)
+					}
+				}
 			}
 		})
 	}

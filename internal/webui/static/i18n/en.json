@@ -2682,6 +2682,7 @@
   "wfe.wf_not_active": "This execution has already finished.",
   "wfe.wf_closing": "tidebot is shutting down; workflows can't run right now.",
   "wfe.wf_stopped": "Stopped by you.",
+  "wfe.wf_caller_canceled": "The call that started this run was canceled, so the workflow stopped.",
   "wfe.wf_interrupted": "Interrupted when tidebot quit. Finished steps are not rerun automatically.",
   "wfe.wf_unavailable": "Workflows are unavailable right now.",
   "wfe.wf_recover_busy": "Executions are still active; can't recover workflows now.",

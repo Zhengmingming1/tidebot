@@ -311,8 +311,10 @@ func (s *Service) run(parent context.Context, rid string, d Definition, input, p
 	switch {
 	case errors.Is(context.Cause(parent), ErrInterrupted):
 		status, message = "interrupted", ErrInterrupted.Error()
-	case errors.Is(context.Cause(parent), ErrCanceled), errors.Is(context.Cause(parent), errStoppedWithCaller):
+	case errors.Is(context.Cause(parent), ErrCanceled):
 		status, message = "canceled", ErrCanceled.Error()
+	case errors.Is(context.Cause(parent), errStoppedWithCaller):
+		status, message = "canceled", errStoppedWithCaller.Error()
 	case errors.As(context.Cause(parent), &timeout):
 		// Like the workflow's own time limit, the task's is a failure, not a stop.
 		status, message = "failed", timeout.Error()

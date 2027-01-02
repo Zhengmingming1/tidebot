@@ -2682,6 +2682,7 @@
   "wfe.wf_not_active": "这次执行已经结束，无需停止。",
   "wfe.wf_closing": "tidebot 正在退出，暂时不能执行工作流。",
   "wfe.wf_stopped": "已手动停止。",
+  "wfe.wf_caller_canceled": "发起这次运行的调用已取消，工作流已停止。",
   "wfe.wf_interrupted": "tidebot 退出时中断了执行，已完成的步骤不会自动重跑。",
   "wfe.wf_unavailable": "工作流功能暂不可用。",
   "wfe.wf_recover_busy": "还有执行在进行，暂时不能恢复工作流。",

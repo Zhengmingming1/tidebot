@@ -426,10 +426,10 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	return out, rows.Err()
 }
 
-// errStoppedWithCaller: the caller's context ended the workflow run. The workflow
-// run itself ends as it does for Stop, but its node runs
-// were not stopped by the owner, so the runner keeps their generic cancellation.
-var errStoppedWithCaller = errors.New("workflow stopped by user")
+// errStoppedWithCaller: the caller's context ended the workflow run. Neither the
+// workflow run nor its node runs were stopped by the owner, so both record a
+// generic cancellation.
+var errStoppedWithCaller = errors.New("workflow canceled by caller")
 
 // Stop stops a workflow run on the owner's behalf.
 func (s *Service) Stop(rid string) error {

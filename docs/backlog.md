@@ -12561,3 +12561,20 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 调用方取消工作流任务（不是超时）时，工作流本身仍记录为 `workflow stopped by user`，可评估是否改为通用的取消说明（例如命令行断开连接）。
 - 每日摘要和免打扰结束后的合并通知直接读取原通知的 body，合并结果不另存为通知；迁移 061 已清理等待发送的原通知。可检查是否还有其他历史副本，例如事件或审计记录。
+
+## 2027-01-01 21:53 Pacific/Honolulu (HST)：调用方取消工作流任务时记录为调用取消（修复，工作流 / 记录一致性）
+
+接上一轮的后续想法「调用方取消工作流任务（不是超时）时，工作流本身仍记录为 workflow stopped by user，可评估是否改为通用的取消说明（例如命令行断开连接）」。
+
+- **问题**：调用方取消工作流任务（例如命令行断开连接）时，节点运行记录通用取消，工作流本身却记录为 canceled: workflow stopped by user，界面显示「已手动停止。」，与实际原因不符。
+- **改法**：调用方取消时，工作流记录 canceled: workflow canceled by caller；节点结束时若取消原因被写入节点记录，也使用同一说明。WebUI 新增中英文显示。用户手动停止仍记录 workflow stopped by user，超时和退出 tidebot 的记录不变；仍然以最先发生的停止原因为准。旧记录无法区分是用户停止还是调用方取消，保留原样。运行状态、重试和通知行为不变，没有新增运行限制。
+- **改前 / 改后**：调用方取消工作流任务，改前工作流记录 workflow stopped by user（已手动停止。 / Stopped by you.）；改后记录 workflow canceled by caller（发起这次运行的调用已取消，工作流已停止。 / The call that started this run was canceled, so the workflow stopped.）。
+- **测试**：新增 internal/workflow/caller_cancel_test.go TestStopWithCaller，覆盖调用方取消、节点在取消后仍返回成功，以及与用户停止、退出 tidebot 的先后顺序，改前 6 个子测试失败；更新并扩展 internal/app/workflow_task_timeout_test.go（无最长时长的并行工作流）和 internal/app/workflow_node_stop_message_test.go；新增 internal/webui/workflow_caller_cancel_test.go TestWorkflowCallerCancelTranslated（接口数据和源码、打包脚本中的中英文显示）。gofmt -l、go test -count=1 ./...（48 个包 ok）、go test -race -count=1 ./internal/workflow、internal/app 和 internal/webui 相关测试的 go test -race、linux、windows、darwin/arm64 的相关包 go vet、scripts/check-i18n.py、scripts/build-webui.py、scripts/build-webui.py --check、node --check 通过（重新构建后 static/app.js 无变化，译文从语言文件加载）。
+- **界面**：工作流执行页 #/workflow-runs/<id> 的取消原因文字，无布局变更。截图：/workspace/tidebot-shots/2027-01-01-workflow-caller-cancel-zh-CN-graphite.png、-zh-CN-tide.png、-zh-CN-midnight.png、-en-graphite.png（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：无。沿用项目内区分工作流停止、超时和退出原因的做法。
+
+**心得**：停止原因如果在写入时就复用另一种原因的文字，事后无法从记录中区分；不同原因应在一开始分别记录。
+
+**后续想法**：
+- 上一轮提到的旧通知解析错误：内存事件总线只有桌面端和通知处理两个订阅者，没有发现另外持久保存渠道故障事件的代码。升级前创建的数据库备份不在本次检查范围内。
+- 可继续评估已知延后项：CI 中端到端 bwrap 测试、dangerouslyDisableSandbox 的直接测试、runs / sessions 记录 effort、workflow runs 记录由哪个任务触发、每个会话多个技能草稿。

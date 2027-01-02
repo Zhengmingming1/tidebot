@@ -41,6 +41,7 @@ var errPatterns = func() []errPattern {
 		p("wf_not_active", `workflow run is not active`),
 		p("wf_closing", `workflow service is stopping`),
 		p("wf_stopped", `workflow stopped by user`),
+		p("wf_caller_canceled", `workflow canceled by caller`),
 		p("wf_interrupted", `workflow interrupted by shutdown`),
 		p("wf_unavailable", `workflows unavailable|workflow executor unavailable`),
 		p("wf_recover_busy", `cannot recover workflows while executions are active`),

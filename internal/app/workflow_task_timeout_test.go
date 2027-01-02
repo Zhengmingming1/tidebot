@@ -27,7 +27,8 @@ func TestWorkflowTaskTimeoutRecordedOnWorkflowRun(t *testing.T) {
 		{"caller deadline", "deadline", false, 0, "failed", "workflow timeout"},
 		{"owner stop before deadline", "stop", false, 30, "canceled", "workflow stopped by user"},
 		{"shutdown before deadline", "shutdown", false, 30, "interrupted", workflow.ErrInterrupted.Error()},
-		{"caller canceled", "cancel", false, 30, "canceled", "workflow stopped by user"},
+		{"caller canceled", "cancel", false, 30, "canceled", "workflow canceled by caller"},
+		{"parallel caller canceled", "cancel", true, 0, "canceled", "workflow canceled by caller"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("TIDEBOT_MOCK_STEPS", "200")
