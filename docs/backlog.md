@@ -12578,3 +12578,18 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 上一轮提到的旧通知解析错误：内存事件总线只有桌面端和通知处理两个订阅者，没有发现另外持久保存渠道故障事件的代码。升级前创建的数据库备份不在本次检查范围内。
 - 可继续评估已知延后项：CI 中端到端 bwrap 测试、dangerouslyDisableSandbox 的直接测试、runs / sessions 记录 effort、workflow runs 记录由哪个任务触发、每个会话多个技能草稿。
+
+## 2027-01-02 01:56 Pacific/Honolulu (HST)：邮件触发器解码邮件正文、主题和发件人后再匹配关键词（修复，扩展 / 邮件）
+
+- **问题**：官方邮件扩展的 IMAP 触发器直接用从服务器读取的原始正文匹配关键词并生成摘要。常见中文邮件使用 Base64 或 Quoted-Printable 编码，多部分邮件还带有 MIME 边界；因此正文里明明有关键词也不触发，邮件却已被记为处理过，不会再次触发。没有设置关键词时，预览和传给任务的摘要是编码后的原文。IMAP 库也没有配置其他字符集，GBK 等编码的主题和发件人保持为编码文字。
+- **改法**：新增 internal/plugin/official/email_body.go。pollIMAP 在同一次只读请求中额外读取 Content-Type、Content-Transfer-Encoding 和 Content-Disposition，解码 Base64、Quoted-Printable 和常见字符集；多部分邮件优先使用纯文本，没有纯文本时从 HTML 提取可见文字，忽略附件。IMAP 返回的正文可能被截断，解码保留截断处之前的完整文字，不留下半个字符。为 IMAP 库启用其他字符集，解码主题和发件人。没有 MIME 头的旧式邮件沿用原来的正文。仍使用 BODY.PEEK，不改变邮件已读状态；没有新增运行限制。
+- **改前 / 改后**：本地 TLS IMAP 服务器上的三封测试邮件，关键词为「紧急退款」：一封 Base64 正文含该词，一封 GBK 主题含该词，一封不匹配。改前触发 0 封；改后触发前 2 封，摘要分别为「请处理紧急退款」和「中文正文」，第二封的主题和发件人为「紧急退款通知」和「客服 <sender@example.com>」。
+- **测试**：新增 internal/plugin/official/email_body_test.go 的 TestDecodedMailBody（Base64、Quoted-Printable、GBK、HTML、嵌套多部分邮件、附件、旧式纯文本和截断内容）和 TestPollIMAPDecodesMail（本地 TLS IMAP 服务器，覆盖轮询、预览和只读读取），集成测试在原实现上失败。gofmt -l、go test -race -count=1 ./internal/plugin/official、linux、windows、darwin/arm64 的 internal/plugin/official 的 go vet 通过。go test -count=1 ./... 全部通过。
+- **界面**：无布局变更。邮件触发器预览和由邮件触发的运行收到解码后的正文。
+- **借鉴**：无。使用项目已有的 golang.org/x/net/html 和 charset 包。
+
+**心得**：IMAP 的正文是 MIME 原始数据，不能直接当作可读文本匹配。触发器会把本轮邮件记为已处理，匹配前没有正确解码，漏掉的邮件就不会再触发。
+
+**后续想法**：
+- 一次轮询中匹配的邮件超过 20 封时，只触发前 20 封，但 UID 仍推进到最后一封，其余邮件不会再触发；可改为保留剩余邮件供下次轮询。
+- 邮件正文仍只读取前 4000 字节；若多部分邮件开头的附件较大，后面的正文可能不在读取范围内，可改为按 BODYSTRUCTURE 单独读取正文部分。

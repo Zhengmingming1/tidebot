@@ -170,10 +170,11 @@ func pollIMAP(ctx context.Context, cfg map[string]any, st *State, first bool) ([
 	seq := new(imap.SeqSet)
 	seq.AddRange(st.UID+1, 0)
 	sec := &imap.BodySectionName{Peek: true, BodyPartName: imap.BodyPartName{Specifier: imap.TextSpecifier}, Partial: []int{0, 4000}}
+	hdr := &imap.BodySectionName{Peek: true, BodyPartName: imap.BodyPartName{Specifier: imap.HeaderSpecifier, Fields: []string{"CONTENT-TYPE", "CONTENT-TRANSFER-ENCODING", "CONTENT-DISPOSITION"}}, Partial: []int{0, 4000}}
 	ch := make(chan *imap.Message, 20)
 	done := make(chan error, 1)
 	go func() {
-		done <- c.UidFetch(seq, []imap.FetchItem{imap.FetchUid, imap.FetchEnvelope, sec.FetchItem()}, ch)
+		done <- c.UidFetch(seq, []imap.FetchItem{imap.FetchUid, imap.FetchEnvelope, hdr.FetchItem(), sec.FetchItem()}, ch)
 	}()
 	var out []Item
 	maxUID := st.UID
@@ -198,7 +199,11 @@ func pollIMAP(ctx context.Context, cfg map[string]any, st *State, first bool) ([
 		body := ""
 		if r := m.GetBody(sec); r != nil {
 			b, _ := io.ReadAll(io.LimitReader(r, 8000))
-			body = string(b)
+			var headers []byte
+			if hr := m.GetBody(hdr); hr != nil {
+				headers, _ = io.ReadAll(io.LimitReader(hr, 8000))
+			}
+			body = decodedMailBody(headers, b)
 		}
 		if MailMatch(cfg, from, subject, body) && len(out) < 20 {
 			out = append(out, Item{"uid": m.Uid, "from": from, "subject": subject, "date": date, "snippet": snippet(body, 1500)})
