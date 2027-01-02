@@ -12540,3 +12540,24 @@ Claude Code 2.1.301，Debian 13（bubblewrap 0.12.0、socat 1.8.0.3），和 tid
 **后续想法**：
 - 工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时（待评估）。
 - 旧的每日摘要等合并通知中可能仍留有以前的通知解析错误，可评估是否也需要清理。
+
+## 2027-01-01 18:03 Pacific/Honolulu (HST)：工作流任务超时后，工作流运行记录为超时失败（修复，工作流 / 记录一致性）
+
+接上一轮的后续想法「工作流任务超时后，工作流本身仍记录为 canceled: workflow stopped by user，可考虑让工作流这一层也区分超时」。
+
+- **问题**：工作流任务到达用户设置的最长时长，或调用方的截止时间到期时，工作流本身仍记录为 `canceled: workflow stopped by user`，执行页显示「已手动停止。」，超时通知也会带上 `workflow stopped by user`。
+- **改法**（不加任何限制）：
+  - `internal/workflow/store.go` 新增 `StopWithTimeout`；`internal/app/workflow_run.go` 在等待超时后停止工作流时传入超时原因和任务设置的分钟数。
+  - `internal/workflow/engine.go` 将这类工作流记录为 `failed`，与工作流自身超时一致，并保存 `task timeout (N min)`；任务未设置时长而调用方截止时间到期时保存 `workflow timeout`。最先发生的停止原因不变：用户先停止或 tidebot 先退出时，仍保留原来的记录。
+  - `internal/policy/policy.go` 把单独保存的任务超时信息归类为 `time_limit`。`internal/webui/errinfo.go` 和 zh-CN / en 词条新增 `wf_task_timeout`，中英文显示设定的分钟数。
+  - 返回给任务的错误、通知、重试和熔断规则不变；节点运行仍为取消。没有设置超时的工作流仍不限时。旧记录无法区分是用户停止还是超时，因此保留原样。
+- **改前 / 改后**：串行和并行工作流在任务时限到达后，改前为 `canceled` / `workflow stopped by user`，中文显示「已手动停止。」；改后为 `failed` / `task timeout (30 min)`，中文显示「运行到了任务设定的最长时长（30 分钟），已停止，不会自动重试。……」。超时通知改前以 `workflow stopped by user: ` 开头，改后只保留超时信息。
+- **测试**：新增 `internal/app/workflow_task_timeout_test.go` `TestWorkflowTaskTimeoutRecordedOnWorkflowRun`（串行、并行、调用方截止时间、先由用户停止、先退出、调用方取消，以及失败通知），改前 3 个超时场景失败；新增 `internal/workflow/task_timeout_test.go` `TestStopWithTimeout`；新增 `internal/webui/workflow_task_timeout_test.go` `TestWorkflowTaskTimeoutTranslated`（接口数据和源码、打包脚本中的中英文显示）。`gofmt -l`、`go test -count=1 ./...`（48 个包 ok）、`go test -race -count=1 ./internal/workflow ./internal/policy`、internal/app 和 internal/webui 相关测试的 `go test -race`、linux、windows、darwin/arm64 的相关包 `go vet`、`scripts/check-i18n.py`、`scripts/build-webui.py --check`、`node --check` 通过。
+- **界面**：工作流执行页 `#/workflow-runs/<id>` 的状态和超时原因文字，无布局变更。截图：/workspace/tidebot-shots/2027-01-02-workflow-task-timeout-zh-CN-graphite.png、-zh-CN-tide.png、-zh-CN-midnight.png、-en-graphite.png（1024×655，无横向滚动，无页面错误）。
+- **借鉴**：无。沿用项目内工作流自身超时记录为 failed 的做法。
+
+**心得**：之前的修正只区分了节点运行的停止原因，工作流本身仍复用用户停止的文字。区分取消原因时，要同时检查父运行、子运行和由它们生成的通知。
+
+**后续想法**：
+- 调用方取消工作流任务（不是超时）时，工作流本身仍记录为 `workflow stopped by user`，可评估是否改为通用的取消说明（例如命令行断开连接）。
+- 每日摘要和免打扰结束后的合并通知直接读取原通知的 body，合并结果不另存为通知；迁移 061 已清理等待发送的原通知。可检查是否还有其他历史副本，例如事件或审计记录。

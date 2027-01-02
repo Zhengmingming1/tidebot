@@ -2743,6 +2743,7 @@
   "wfe.wf_task_accounting": "上一笔花费还在写入账本，工作流已停止。尚未开始的定时运行会等写入完成后照常运行，任务不会被暂停。",
   "wfe.wf_canceled": "执行中被停止。",
   "wfe.wf_deadline": "工作流超时。",
+  "wfe.wf_task_timeout": "运行到了任务设定的最长时长（{minutes} 分钟），已停止，不会自动重试。需要更久可在任务设置里调大最长时长或改为不限。",
   "wfe.wf_panic": "执行器内部出错。",
   "wfe.wf_child_run": "步骤运行{status}：{detail}",
   "wfe.wf_record_versions": "无法记录技能版本：{detail}",

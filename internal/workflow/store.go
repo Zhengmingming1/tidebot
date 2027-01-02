@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Zhengmingming1/tidebot/internal/id"
+	"github.com/Zhengmingming1/tidebot/internal/policy"
 )
 
 type Service struct {
@@ -425,8 +426,8 @@ func (s *Service) listRuns(ctx context.Context, wid, taskID string, limit int) (
 	return out, rows.Err()
 }
 
-// errStoppedWithCaller: the task's time limit or its caller's context ended the
-// workflow run. The workflow run itself ends as it does for Stop, but its node runs
+// errStoppedWithCaller: the caller's context ended the workflow run. The workflow
+// run itself ends as it does for Stop, but its node runs
 // were not stopped by the owner, so the runner keeps their generic cancellation.
 var errStoppedWithCaller = errors.New("workflow stopped by user")
 
@@ -435,10 +436,26 @@ func (s *Service) Stop(rid string) error {
 	return s.stop(rid, ErrCanceled)
 }
 
-// StopWithCaller stops a workflow run whose caller no longer waits for it: the task
-// reached its time limit or the caller's context ended.
+// StopWithCaller stops a workflow run whose caller no longer waits for it: the
+// caller's context ended.
 func (s *Service) StopWithCaller(rid string) error {
 	return s.stop(rid, errStoppedWithCaller)
+}
+
+// taskTimeoutCause records which limit ended a workflow run. It is not
+// ErrCanceled, so the node runs are not recorded as stopped by the owner.
+type taskTimeoutCause string
+
+func (e taskTimeoutCause) Error() string { return string(e) }
+
+// StopWithTimeout stops a workflow run at its task's optional time limit (minutes
+// > 0) or at its caller's deadline (minutes == 0).
+func (s *Service) StopWithTimeout(rid string, minutes int) error {
+	cause := taskTimeoutCause(policy.WorkflowTimeoutMsg)
+	if minutes > 0 {
+		cause = taskTimeoutCause(fmt.Sprintf("%s (%d min)", policy.TaskTimeoutMsg, minutes))
+	}
+	return s.stop(rid, cause)
 }
 
 func (s *Service) stop(rid string, cause error) error {

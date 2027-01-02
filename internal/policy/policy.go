@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"math/rand"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -246,6 +247,13 @@ func ownTimeLimit(m string) bool {
 	if m == "context deadline exceeded" || m == "run timed out" || m == WorkflowTimeoutMsg ||
 		strings.HasSuffix(m, ": "+WorkflowTimeoutMsg) {
 		return true
+	}
+	if strings.HasPrefix(m, TaskTimeoutMsg+" (") && strings.HasSuffix(m, " min)") {
+		// the workflow run itself stores the task's limit
+		n := strings.TrimSuffix(strings.TrimPrefix(m, TaskTimeoutMsg+" ("), " min)")
+		if v, err := strconv.Atoi(n); err == nil && v > 0 && strconv.Itoa(v) == n {
+			return true
+		}
 	}
 	return strings.Contains(m, ": "+TaskTimeoutMsg+" (")
 }

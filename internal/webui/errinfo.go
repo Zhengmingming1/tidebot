@@ -104,6 +104,7 @@ var errPatterns = func() []errPattern {
 		p("wf_task_accounting", `workflow stopped: accounting pending`),
 		p("wf_canceled", `context canceled`),
 		p("wf_deadline", `workflow timeout|context deadline exceeded`),
+		p("wf_task_timeout", `task timeout \(([0-9]+) min\)`, "minutes"),
 		p("wf_panic", `workflow executor panicked`),
 		p("wf_child_run", `node run (\w+): (.*)`, "status", "detail"),
 		p("wf_record_versions", `cannot record skill versions: (.*)`, "detail"),

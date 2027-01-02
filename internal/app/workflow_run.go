@@ -386,7 +386,11 @@ func (a *App) waitTaskWorkflow(ctx context.Context, rid string, spec tasksvc.Spe
 		defer done()
 	}
 	if err := a.Workflows.WaitRun(wait, rid); err != nil {
-		_ = a.Workflows.StopWithCaller(rid)
+		if errors.Is(err, context.DeadlineExceeded) {
+			_ = a.Workflows.StopWithTimeout(rid, spec.TimeoutMinutes)
+		} else {
+			_ = a.Workflows.StopWithCaller(rid)
+		}
 		c, done := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = a.Workflows.WaitRun(c, rid)
 		done()

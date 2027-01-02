@@ -2743,6 +2743,7 @@
   "wfe.wf_task_accounting": "A finished run's cost was still being written to the ledger, so the workflow stopped. A scheduled run that had not started waits and goes once the write lands; the task isn't paused.",
   "wfe.wf_canceled": "Stopped while running.",
   "wfe.wf_deadline": "The workflow timed out.",
+  "wfe.wf_task_timeout": "The run reached the task's max duration ({minutes} min) and was stopped; it is not retried automatically. To allow longer, raise the max duration in the task settings or set it to unlimited.",
   "wfe.wf_panic": "The executor crashed.",
   "wfe.wf_child_run": "Step run {status}: {detail}",
   "wfe.wf_record_versions": "Couldn't record skill versions: {detail}",

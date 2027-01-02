@@ -205,9 +205,9 @@ func TestWorkflowStopRecordsQueuedNodeRunStoppedByUser(t *testing.T) {
 	}
 }
 
-// A workflow task stopped because its caller stopped waiting (or its time limit
-// ended) is still a canceled workflow run, but its node run was not stopped by the
-// owner: keep the generic cancellation.
+// A workflow task whose caller stopped waiting is a canceled workflow run; one whose
+// time limit ended is a failed one. Neither node run was stopped by the owner: keep
+// the generic cancellation.
 func TestWorkflowCallerCancelKeepsNodeRunGenericCancellation(t *testing.T) {
 	for _, deadline := range []bool{false, true} {
 		t.Run(map[bool]string{false: "caller canceled", true: "deadline"}[deadline], func(t *testing.T) {
@@ -257,8 +257,12 @@ func TestWorkflowCallerCancelKeepsNodeRunGenericCancellation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if w.Status != "canceled" || w.Error != workflow.ErrCanceled.Error() {
-				t.Errorf("workflow run %s %q, want canceled %q", w.Status, w.Error, workflow.ErrCanceled.Error())
+			wantStatus, wantError := "canceled", workflow.ErrCanceled.Error()
+			if deadline {
+				wantStatus, wantError = "failed", policy.WorkflowTimeoutMsg
+			}
+			if w.Status != wantStatus || w.Error != wantError {
+				t.Errorf("workflow run %s %q, want %s %q", w.Status, w.Error, wantStatus, wantError)
 			}
 		})
 	}
