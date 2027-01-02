@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -178,6 +179,7 @@ func pollIMAP(ctx context.Context, cfg map[string]any, st *State, first bool) ([
 	}()
 	var out []Item
 	maxUID := st.UID
+	deferred := false
 	for m := range ch {
 		if m.Uid <= st.UID { // "n:*" always returns the last message
 			continue
@@ -205,15 +207,38 @@ func pollIMAP(ctx context.Context, cfg map[string]any, st *State, first bool) ([
 			}
 			body = decodedMailBody(headers, b)
 		}
-		if MailMatch(cfg, from, subject, body) && len(out) < 20 {
-			out = append(out, Item{"uid": m.Uid, "from": from, "subject": subject, "date": date, "snippet": snippet(body, 1500)})
+		if MailMatch(cfg, from, subject, body) {
+			item := Item{"uid": m.Uid, "from": from, "subject": subject, "date": date, "snippet": snippet(body, 1500)}
+			if st.preview {
+				if len(out) < 20 {
+					out = append(out, item)
+				}
+				continue
+			}
+			// Retain only the earliest matching messages, independent of the order
+			// in which the IMAP server returns them.
+			i := len(out)
+			for i > 0 && out[i-1]["uid"].(uint32) > m.Uid {
+				i--
+			}
+			out = slices.Insert(out, i, item)
+			if len(out) > 20 {
+				out[20] = nil
+				out = out[:20]
+				deferred = true
+			}
 		}
 	}
 	if err := <-done; err != nil {
 		return nil, err
 	}
 	if !st.preview {
-		st.UID = maxUID
+		if deferred {
+			// Leave later matching messages for the next poll.
+			st.UID = out[len(out)-1]["uid"].(uint32)
+		} else {
+			st.UID = maxUID
+		}
 	}
 	return out, nil
 }
